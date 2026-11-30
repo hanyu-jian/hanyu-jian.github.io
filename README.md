@@ -378,7 +378,7 @@ token 只在服务端，不会发给浏览器；数据不会进入本仓库，�
 
 *结算口径*（每 15 分钟，单一不平衡价，所以系统方向不影响总额；和 `py/analysis/tokaj_da_idc_settlement.py`、工作簿核对过的那一版一致）
 - H = DA 预测（vcom `production forecast` 的 I 列，用 POA + 我们的公式算出）；AH = 理论发电量（实测 POA 算出，含 AC 限值）；D = DA bid % × H（DA 报量）。
-- F = 提前 L 分钟的超短期预测（UST，提前量 ≥ L 里最小的一档；每个格子 live > replay > hindcast 取第一个有值的）。
+- F = 提前 L 分钟的超短期预测（UST，提前量 ≥ L 里最小的一档；每个格子按日期分段取第一个有值的来源：2026-11-29 及以前 replay > hindcast > live（事后版本优先，没有 replay 的日期用 hindcast），2026-11-29 之后 live > replay > hindcast；分界日是 `gate/worker.js` 里的 `UST_REPLAY_FIRST_UNTIL`，只影响展示，R2 里的三份数据都不改）。
 - Rest = IDC：最终仓位 = F，没有 F 的时段 = D（不交易）；Rest = imbalance：最终仓位 = D，不交易。
 - DA revenue = P·D/1000；IDC revenue = AA·(最终仓位 − D)/1000；**Imbalance cost = −(最终仓位 − AH)·Pimb/1000**（负 = 成本，正 = 收入）；Revenue (prior to imbalance cost) = DA + IDC；**Total revenue (post imbalance cost) = DA + IDC + Imbalance cost**；**Imbalance % = Imbalance cost / Revenue (prior to imbalance cost)**，即工作簿汇总区的 AQ ÷ AF（不平衡费用合计 ÷ 不平衡前收入合计，月度行用当月合计相除，全年行是先合计再相除，不是各月百分比的平均）；负数表示不平衡侵蚀了这个比例的收入，核对过 Putnok 1–8 月 = −333,839 / 2,441,198 = −13.68%。
 - P = 日前价，AA = ID3 指数价，Pimb = 不平衡价，EUR/MWh。100% 报量 + IDC 就是对过工作簿的那一版。

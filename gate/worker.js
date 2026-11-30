@@ -234,7 +234,7 @@ const UST_COLUMNS = ["theoretical_kwh", "ust_kwh", "ust_horizon_min", "da_kwh"];
 //   live     = ust/          实时影子运行（2026-10-29 起）；实测输入有时陈旧
 //   replay   = ust-replay/   乙方事后回放（2026-10-25 起）
 //   hindcast = ust-hindcast/ 乙方回测（2026-01-01 ~ 2026-10-25）
-// 同一个时段多个来源都有值时，按下面的顺序取第一个（live 优先：它是真实运行时拿得到的值），缺了才用后面的。
+// 同一个时段多个来源都有值时，按日期分段的顺序取第一个（见下面 UST_REPLAY_FIRST_UNTIL：分界日及以前事后版本优先，之后 live 优先），缺了才用后面的。
 // 月份范围只用来少读 R2（范围外的月份肯定没有该来源的文件）。
 const UST_SOURCES = {
   live: { prefix: "ust", from: "2026-10", to: "9999-12" },
@@ -242,6 +242,41 @@ const UST_SOURCES = {
   hindcast: { prefix: "ust-hindcast", from: "2024-01", to: "2026-10" },     // 乙方回测：2025 年已导入（2024 年有就读，没有就是读不到文件，不影响）
 };
 const UST_SOURCE_ORDER = ["live", "replay", "hindcast"];
+
+// 前端展示的来源顺序，按日期分段（只改「展示时取哪个来源」，R2 里的 live / replay / hindcast 数据都不动，随时可以改回）：
+//   <= UST_REPLAY_FIRST_UNTIL：事后版本优先——replay，没有 replay 的日期用 hindcast，live 垫底
+//   >  UST_REPLAY_FIRST_UNTIL：live 优先，replay、hindcast 垫底
+// 注意 live 只有 2026-10-29 起、replay 只有 2026-10-26 起，更早的日期本来就只有 hindcast。
+const UST_REPLAY_FIRST_UNTIL = "2026-11-29";
+const UST_ORDER_REPLAY_FIRST = ["replay", "hindcast", "live"];
+const prevDay = (d) => new Date(Date.parse(d + "T00:00:00Z") - 86400000).toISOString().slice(0, 10);
+
+// [startKey, endKey)（"YYYY-MM-DD HH:MM:SS"，endKey 不含）按分界日切成一到两段，每段带自己的来源顺序。
+// order 给定（比如用户指定了单一来源）时，两段都用它。
+function ustSegments(startKey, endKey, order = null) {
+  const cut = `${nextDay(UST_REPLAY_FIRST_UNTIL)} 00:00:00`;
+  const segs = [];
+  if (startKey < cut) segs.push({ startKey, endKey: endKey < cut ? endKey : cut, order: order || UST_ORDER_REPLAY_FIRST });
+  if (endKey > cut) segs.push({ startKey: startKey > cut ? startKey : cut, endKey, order: order || UST_SOURCE_ORDER });
+  return segs;
+}
+
+// 按分段顺序依次把各来源的视图交给 fn(text, segStartKey, segEndKey)。同一个月份文件在一次请求里只读一次。
+async function eachUstView(env, site, startKey, endKey, fn, order = null) {
+  const cache = new Map();
+  for (const seg of ustSegments(startKey, endKey, order)) {
+    for (const src of seg.order) {
+      const cfg = UST_SOURCES[src];
+      for (const month of monthsBetween(seg.startKey.slice(0, 10), prevDay(seg.endKey.slice(0, 10)))) {
+        if (month < cfg.from || month > cfg.to) continue;
+        const ck = `${cfg.prefix}/${month}`;
+        if (!cache.has(ck)) cache.set(ck, await loadUstView(env, month, site, cfg.prefix));
+        const text = cache.get(ck);
+        if (text) fn(text, seg.startKey, seg.endKey);
+      }
+    }
+  }
+}
 
 async function loadUstView(env, month, site, prefix = "ust") {
   const obj = await env.UST.get(`${prefix}/view/${month}/${site}.csv`);
@@ -293,7 +328,7 @@ async function handleUst(url, env) {
   const end = q.get("end") || start;
   const resolution = q.get("resolution") || "15min";
   const horizon = q.get("horizon") === null ? UST_DEFAULT_H : Number(q.get("horizon"));
-  const source = q.get("source") || "all";   // all = live > replay > hindcast 合并；也可单独指定一个来源（排查用）
+  const source = q.get("source") || "all";   // all = 按日期分段的顺序合并（<= 2026-11-29 为 replay > hindcast > live，之后 live > replay > hindcast）；也可单独指定一个来源（排查用）
 
   if (source !== "all" && !(source in UST_SOURCES)) return json({ error: `source must be all / ${Object.keys(UST_SOURCES).join(" / ")}` }, 400);
   if (!SITES.includes(site)) return json({ error: `site must be one of ${SITES.join(" / ")}` }, 400);
@@ -324,15 +359,8 @@ async function handleUst(url, env) {
   }
   // 超短期：只有 15min 视图；hourly 在这里由 4 个 15min 相加
   const ust15 = new Map();
-  const sources = source === "all" ? UST_SOURCE_ORDER : [source];
-  for (const month of monthsBetween(start, end)) {
-    for (const src of sources) {
-      const cfg = UST_SOURCES[src];
-      if (month < cfg.from || month > cfg.to) continue;
-      const text = await loadUstView(env, month, site, cfg.prefix);
-      if (text) sliceUst(text, startKey, endKey, horizon, ust15, true);
-    }
-  }
+  await eachUstView(env, site, startKey, endKey, (text, a, b) => sliceUst(text, a, b, horizon, ust15, true),
+    source === "all" ? null : [source]);
   if (resolution === "15min") {
     for (const [t, v] of ust15) {
       let row = merged.get(t);
@@ -373,7 +401,7 @@ async function handleUst(url, env) {
 
 // ── /ust-range：一段日期的理论发电量 + DA + 16 档提前量的 UST 预测（给「滑块 + 热力图」用）──────────────
 // 返回 columns = ["Date","theoretical_kwh","da_kwh","h15",...,"h240"]，kWh per interval，布达佩斯当地时间、区间起点。
-// 每个 (时段, 提前量) 单元格独立取值：live > replay > hindcast，缺了才用后面的来源；不做「退到更大提前量」的回退，
+// 每个 (时段, 提前量) 单元格独立取值，来源顺序按日期分段（<= 2026-11-29 为 replay > hindcast > live，之后 live > replay > hindcast），缺了才用后面的来源；不做「退到更大提前量」的回退，
 // 因为热力图每一行就是一个确定的提前量。页面拖滑块时只在浏览器里换列，不再请求。
 // hourly：理论发电量 / DA 取 hourly 文件；16 档由 15min 相加（4 个齐全才算），起点标签。
 const UST_RANGE_MAX_DAYS = 62;
@@ -426,14 +454,7 @@ async function handleUstRange(url, env) {
     if (fc) sliceRows(fc, startKey, endKey, [1], merged, 1, width);
   }
   const ust15 = new Map();
-  for (const month of monthsBetween(start, end)) {
-    for (const src of UST_SOURCE_ORDER) {
-      const cfg = UST_SOURCES[src];
-      if (month < cfg.from || month > cfg.to) continue;
-      const text = await loadUstView(env, month, site, cfg.prefix);
-      if (text) ustRangeFill(text, startKey, endKey, ust15);
-    }
-  }
+  await eachUstView(env, site, startKey, endKey, (text, a, b) => ustRangeFill(text, a, b, ust15));
   if (resolution === "15min") {
     for (const [t, v] of ust15) {
       let row = merged.get(t);
@@ -472,7 +493,7 @@ async function handleUstRange(url, env) {
 // ── /imbalance：逐 15 分钟的结算输入（DA 预测、理论发电量、提前 L 分钟的超短期预测、三个价格）────────────────
 // 结算本身（DA 报量百分比、剩余部分在 IDC 平仓还是留在不平衡里）在页面里算，这样改参数不用再请求；这里只负责把数据对齐：
 //   H = DA 预测（vcom production forecast 的 I 列，kWh）   AH = 理论发电量（kWh）
-//   F = 提前 L 分钟的超短期预测（提前量 >= L 里最小的一档，没有则为空；live > replay > hindcast 逐单元格取）
+//   F = 提前 L 分钟的超短期预测（提前量 >= L 里最小的一档，没有则为空；来源顺序按日期分段，逐单元格取，见 UST_REPLAY_FIRST_UNTIL）
 //   P = 日前价，AA = ID3 指数价，PI = 不平衡价（单一价格），EUR/MWh；缺失为空。只返回 AH 和 H 都有值的时段。
 // 价格来自 build_hu_combined.py 每天整合的 15 分钟表（福林已换算成欧元）：优先读 R2 的 market/prices_HU_<年>.csv，其次 hu-market-data 仓库的 HU_<年>.csv，列：
 //   "DA Price (EUR/MWh)"、"ID3 Price (EUR/MWh)"、"Imbalance Price (EUR/MWh)"。走仓库时要用 PRICE_TOKEN（没配就用 GITHUB_TOKEN）对该仓库有读权限（env.PRICE_REPO 可改仓库）。
@@ -551,14 +572,7 @@ async function handleImbalance(url, env) {
     if (theo) sliceRows(theo, startKey, endKey, [3], merged, 0, width);
     if (fc) sliceRows(fc, startKey, endKey, [1], merged, 1, width);
   }
-  for (const month of monthsBetween(start, end)) {
-    for (const src of UST_SOURCE_ORDER) {
-      const cfg = UST_SOURCES[src];
-      if (month < cfg.from || month > cfg.to) continue;
-      const text = await loadUstView(env, month, site, cfg.prefix);
-      if (text) ustRangeFill(text, startKey, endKey, merged);
-    }
-  }
+  await eachUstView(env, site, startKey, endKey, (text, a, b) => ustRangeFill(text, a, b, merged));
   const prices = new Map();            // 时段 -> [P, AA, PI]
   for (let y = y0; y <= y1; y++) {
     const got = await loadPriceTable(env, y);

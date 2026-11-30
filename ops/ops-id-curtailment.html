@@ -104,8 +104,8 @@ tr.total td { font-weight: 700; background: #fafbfc; }
     <div class="chart-card">
       <div class="chart-card-header">
         <div>
-          <h3 id="fullTitle">Meter vs Theoretical vs EB reference at ≥95 setpoint</h3>
-          <div class="subtitle">Only 15-min intervals where the inverter setpoint is ≥ 95 %. Uses the Daily / Weekly / Monthly and Year selection above.</div>
+          <h3 id="fullTitle">Meter vs Theoretical vs EB reference at ≥ setpoint</h3>
+          <div class="subtitle">Only 15-min intervals where the inverter setpoint is ≥ the setpoint threshold set above the Summary table. Uses the Daily / Weekly / Monthly and Year selection above.</div>
         </div>
       </div>
       <div id="chartFull" style="width:100%;height:420px;"></div>
@@ -131,7 +131,7 @@ const $ = id => document.getElementById(id);
 const URLQ = new URLSearchParams(location.search);
 const qget = (k, ok) => { const v = URLQ.get(k); return v != null && ok(v) ? v : null; };
 function syncUrl() {
-  try { const p = new URLSearchParams(); for (const [k, v] of Object.entries({ site: state.site, year: state.year, freq: state.freq, loss: state.loss || "", tol: state.tol, thr: state.thr || "", op: state.op === "le" ? "" : state.op })) if (v) p.set(k, v);
+  try { const p = new URLSearchParams(); for (const [k, v] of Object.entries({ site: state.site, year: state.year, freq: state.freq, loss: state.loss || "", tol: state.tol, sp: state.sp === 95 ? "" : state.sp, thr: state.thr || "", op: state.op === "le" ? "" : state.op })) if (v) p.set(k, v);
     history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* the address bar is only a convenience */ }
 }
 const state = {
@@ -140,6 +140,7 @@ const state = {
   freq: qget("freq", v => ["daily", "weekly", "monthly"].includes(v)) || "daily",
   loss: +(qget("loss", v => v.trim() !== "" && Number.isFinite(+v) && +v >= 0 && +v < 100) ?? 0),   // optional loss applied to the vcom theoretical production (workbook: 1.8 %)
   tol: +(qget("tol", v => v.trim() !== "" && Number.isFinite(+v)) ?? 1),     // per-site, per-15-min threshold (workbook default 1 MWh)
+  sp: +(qget("sp", v => v.trim() !== "" && Number.isFinite(+v) && +v >= 0 && +v <= 100) ?? 95),   // setpoint threshold (%) for the "uncurtailed" statistics
   thr: +(qget("thr", v => v.trim() !== "" && Number.isFinite(+v)) ?? 0),     // economic curtailment price threshold (EUR/MWh; workbook: 0)
   op: qget("op", v => v === "lt" || v === "le") || "le",                      // "le": price <= threshold, "lt": price < threshold (workbook: <=)
 };
@@ -222,7 +223,7 @@ async function load() {
 
 /* ── Calculation (one record per 15-min interval of a site) ── */
 function computeSite(site, year) {
-  const ck = site + year + "|" + state.loss + "|" + state.thr + "|" + state.op; if (cache[ck]) return cache[ck];
+  const ck = site + year + "|" + state.loss + "|" + state.thr + "|" + state.op + "|" + state.sp; if (cache[ck]) return cache[ck];
   const d = data[site], P = params[site], recs = [];
   let last = ""; for (const k of d.me.keys()) if (k > last) last = k;            // the workbook only has rows up to the last meter reading
   const keys = new Set([...d.th.keys(), ...d.me.keys()]);
@@ -240,8 +241,8 @@ function computeSite(site, year) {
     const sp = d.inv.get(k);
     const U = sp === undefined ? 0 : (W <= sp * P.cap / 100 ? 0 : W - sp * P.cap / 100);   // inverter actions (MWh)
     const rem = sp > SETPOINT_LIMIT ? 0 : W - af - mt - M - econ;               // an empty setpoint is not > 95 -> calculated
-    // theoretical (or EB reference) - inverter actions - economic curtailment - aFRR - maintenance - meter, only where the inverter is (nearly) uncurtailed (setpoint >= 95 %)
-    const gapOk = sp !== undefined && sp >= SETPOINT_LIMIT;
+    // theoretical (or EB reference) - inverter actions - economic curtailment - aFRR - maintenance - meter, only where the inverter is (nearly) uncurtailed (setpoint >= the chosen threshold, default 95 %)
+    const gapOk = sp !== undefined && sp >= state.sp;
     recs.push({ k, date: k.slice(0, 10), T: W, M, ref, af, mt, econ, U, rem, gapOk, gap: gapOk ? W - U - af - mt - M - econ : 0, gapRef: gapOk ? ref - U - af - mt - M - econ : 0 });
   }
   return (cache[ck] = { recs });
@@ -317,11 +318,11 @@ function renderFullChart() {
     dataZoom: x.length > 60 ? [{ type: 'inside' }, { type: 'slider', height: 22, bottom: 14 }] : [],
     series: [ln('Meter', 'fM', '#2c7fb8'), ln('Theoretical', 'fT', '#e67e22'), ln('EB reference', 'fR', '#27ae60')],
   }, true);
-  $("fullTitle").textContent = `Meter vs Theoretical vs EB reference at ≥95 setpoint – ${state.site === "ALL" ? "All sites" : state.site}`;
+  $("fullTitle").textContent = `Meter vs Theoretical vs EB reference at ≥${state.sp}% setpoint – ${state.site === "ALL" ? "All sites" : state.site}`;
 }
 
 /* ── Summary table (months of the selected year) ───────────── */
-const COLS = [["T", "Theoretical"], ["ref", "EB reference"], ["M", "Meter"], ["af", "aFRR"], ["mt", "Maintenance"], ["econ", "Economic curt."], ["U", "Inverter actions"], ["net", "Remaining"], ["pct", "Remaining (%)"], ["gap", "Theo. − Meter at ≥95 setpoint"], ["gapRef", "EB ref. − Meter at ≥95 setpoint"]];
+const COLS = [["T", "Theoretical"], ["ref", "EB reference"], ["M", "Meter"], ["af", "aFRR"], ["mt", "Maintenance"], ["econ", "Economic curt."], ["U", "Inverter actions"], ["net", "Remaining"], ["pct", "Remaining (%)"], ["gap", "Theo. − Meter at ≥ setpoint"], ["gapRef", "EB ref. − Meter at ≥ setpoint"]];
 let sumRows = [];
 function renderTable() {
   const g = aggregate(state.site, state.year, r => r.date.slice(5, 7)), tot = emptyAgg();
@@ -337,7 +338,7 @@ function renderTable() {
     const cls = k === "net" || k === "pct" || k === "gap" || k === "gapRef" ? (v > 0.05 ? "pos" : v < -0.05 ? "neg" : "") : "";
     return `<td class="${cls}">${k === "pct" ? (v == null ? "–" : v.toFixed(1) + "%") : fmt(v)}</td>`;
   };
-  $("headRow").innerHTML = `<th>${state.year}</th>${COLS.map(c => `<th>${c[1]}</th>`).join("")}`;
+  $("headRow").innerHTML = `<th>${state.year}</th>${COLS.map(c => `<th>${c[1].replace("≥ setpoint", "≥" + state.sp + "% setpoint")}</th>`).join("")}`;
   $("sumBody").innerHTML = sumRows.map(([n, a], i) => `<tr class="${i === sumRows.length - 1 ? "total" : ""}"><td>${n}</td>${COLS.map(c => cell(c[0], a)).join("")}</tr>`).join("");
 }
 
@@ -568,7 +569,7 @@ function buildControls() {
   const ys = []; for (let y = THIS_YEAR; y >= FIRST_YEAR; y--) ys.push(y);
   $("yearSelect").innerHTML = ys.map(y => `<option value="${y}">${y}</option>`).join("");
   $("yearSelect").value = state.year;
-  const PARAMS = { econ: ["Price (EUR/MWh) / condition", "thr", "", "0.1", ""], T: ["Loss (%)", "loss", "0", "0.1", "100"], net: ["Tolerance (MWh)", "tol", "", "0.1", ""] };   // each input sits above the column it changes
+  const PARAMS = { gap: ["Setpoint ≥ (%)", "sp", "0", "1", "100"], econ: ["Price (EUR/MWh) / condition", "thr", "", "0.1", ""], T: ["Loss (%)", "loss", "0", "0.1", "100"], net: ["Tolerance (MWh)", "tol", "", "0.1", ""] };   // each input sits above the column it changes
   $("paramRow").innerHTML = `<th class="param"></th>` + COLS.map(c => PARAMS[c[0]] ? `<th class="param"><span class="plabel">${PARAMS[c[0]][0]}</span><span style="display:inline-flex;gap:4px;align-items:center">${c[0] === "econ" ? `<select class="ctrl-select" id="op" style="height:32px;padding:0 4px" title="Economic curtailment when day-ahead price is below (or equal to) the amount"><option value="le">&lt;=</option><option value="lt">&lt;</option></select>` : ""}<input class="pinput" id="${PARAMS[c[0]][1]}" type="number" step="0.1"></span></th>` : `<th class="param"></th>`).join("");
   $("loss").value = state.loss;
   $("loss").oninput = e => { const v = parseFloat(e.target.value); if (Number.isFinite(v) && v >= 0 && v < 100) { state.loss = v; render(); } };
@@ -576,6 +577,8 @@ function buildControls() {
   $("thr").oninput = e => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) { state.thr = v; render(); } };
   $("op").value = state.op;
   $("op").onchange = e => { state.op = e.target.value; render(); };
+  $("sp").value = state.sp;
+  $("sp").oninput = e => { const v = parseFloat(e.target.value); if (Number.isFinite(v) && v >= 0 && v <= 100) { state.sp = v; render(); } };
   $("tol").value = state.tol;
   $("tol").oninput = e => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) { state.tol = v; render(); } };
   $("yearSelect").onchange = e => { state.year = e.target.value; render(); };

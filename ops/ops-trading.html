@@ -40,7 +40,7 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
 .chart-card-header .subtitle { font-size: 12px; color: #888; margin-top: 4px; padding-left: 16px; }
 .note { font-size: 12px; color: #888; line-height: 1.6; margin-top: 10px; }
 
-.kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; }
+.kpis { display: grid; gap: 14px; }
 .kpi { border: 1px solid #e6e9ed; border-radius: 8px; padding: 12px 14px; background: #fafbfc; }
 .kpi .k { font-size: 12px; color: #888; }
 .kpi .v { font-size: 22px; font-weight: 600; color: #2c3e50; margin-top: 4px; white-space: nowrap; }
@@ -62,11 +62,18 @@ tr.next td:first-child { box-shadow: inset 3px 0 0 #e67e22; }
 .tag.sell { background: #e3f4e9; color: #1e8449; } .tag.buy { background: #fbe7e4; color: #c0392b; }
 .tag.hold { background: #eef0f3; color: #7b8794; } .tag.none { background: #fff; color: #bbb; border: 1px dashed #ddd; }
 tr.closed .tag { opacity: .45; }
+.dim { color: #b9770e; }
 .pos { color: #1e8449; } .neg { color: #c0392b; }
+.tag.st-booked { background: #e3f4e9; color: #1e8449; } .tag.st-pending { background: #fdf1e1; color: #b9770e; } .tag.st-quoted { background: #e8effd; color: #2563eb; } .tag.st-expired { background: #eef0f3; color: #7b8794; }
 .gate { color: #888; font-size: 12px; }
 .gate.open { color: #e67e22; font-weight: 600; }
 
-@media (max-width: 1100px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.banner { margin-top: 12px; padding: 9px 12px; background: #fff8e6; border: 1px solid #f3dfa2; border-radius: 6px; font-size: 12.5px; color: #7a5c00; line-height: 1.6; }
+.sel { font-size: 13px; color: #2c3e50; background: #f3f5f7; border-radius: 6px; padding: 8px 12px; margin-bottom: 10px; min-height: 36px; }
+tr.pick td { background: #eef3ff; }
+tbody tr { cursor: pointer; }
+@media (max-width: 700px) { .kpis { grid-template-columns: 1fr !important; } }
 @media (max-width: 700px) {
   body { padding: 8px; }
   .controls { flex-direction: column; align-items: stretch; padding: 16px; }
@@ -103,6 +110,7 @@ tr.closed .tag { opacity: .45; }
       <input type="text" id="thr" inputmode="decimal" autocomplete="off" title="Smaller gaps between the UST forecast and the DA bid are shown as Hold"></div>
     <label class="check"><input type="checkbox" id="day" checked> Daylight only</label>
     <label class="check"><input type="checkbox" id="openOnly"> Open intervals only (table)</label>
+    <label class="check"><input type="checkbox" id="sim" checked> Simulated intraday trades</label>
   </div>
   <div class="status" id="status"></div>
 
@@ -116,23 +124,23 @@ tr.closed .tag { opacity: .45; }
 
     <div class="chart-card">
       <div class="chart-card-header">
-        <div><h3>Position today</h3><div class="subtitle" id="kpiSub">Day-ahead bid vs latest ultra-short-term forecast · MWh</div></div>
+        <div><h3>Position</h3><div class="subtitle" id="kpiSub"></div></div>
       </div>
       <div class="kpis" id="kpis"></div>
+      <div class="banner" id="simBanner">Intraday trades are <b>simulated</b> after the Axpo DMA flow: <i>requestQuote</i> &rarr; offer valid for 5 min &rarr; <i>acceptQuote</i> (1&ndash;3 min later; about 1 in 10 offers is let expire) &rarr;
+        deal with <code>confirmedBooked = false</code> &rarr; <i>booked</i> 8&ndash;15 min after the acceptance. Each interval is requested up to twice, 90 and 30 min before delivery, for 60&ndash;100% of the gap between the position and the UST forecast of that time.
+        Accepted deals (booked or pending) count towards the position. Same day and site always give the same trades.</div>
     </div>
 
     <div class="chart-card">
       <div class="chart-card-header">
-        <div><h3>Day-ahead bid vs intraday forecast</h3>
-          <div class="subtitle">MWh per 15 min · Budapest local time, interval start · bottom panel = what to trade (forecast &minus; DA bid)</div></div>
+        <div><h3>Position vs forecast</h3>
+          <div class="subtitle">MWh per 15 min · Budapest local time, interval start · click a bar or a table row to select an interval</div></div>
       </div>
       <div id="chart"></div>
       <p class="note">
-        <b>DA bid</b> (grey) is the day-ahead volume we declared, taken from the supplier&rsquo;s DA forecast (column I of <code>production forecast</code>), converted with our own formula.
-        <b>UST</b> (orange) is the newest ultra-short-term forecast: for every interval the shortest lead time of at least 45 min that already has a value, see the note below the table.
-        <b>Bottom panel</b>: forecast &minus; DA bid. Above zero (green) the plant is expected to produce more than it sold day-ahead, so the extra volume would be <b>sold</b> intraday;
-        below zero (red) it is expected to produce less, so the shortfall would be <b>bought</b> back. Bars smaller than the minimum adjustment are grey (Hold).
-        The orange dotted line is the current time, the shaded area on the left is already behind the gate.
+        Bars = position being sold = <b>DA bid</b> (grey) <b>+ sold</b> (green, on top) <b>&minus; bought back</b> (red, the part taken off the top of the DA bar). Orange line = latest <b>UST forecast</b>. Bottom panel = <b>forecast &minus; position</b>:
+        above zero the plant is expected to produce more than it has sold, so <b>sell</b>; below zero, <b>buy</b> back. Gaps below the minimum adjustment are grey. Dotted line = now, shaded = gate already closed.
       </p>
     </div>
 
@@ -140,15 +148,20 @@ tr.closed .tag { opacity: .45; }
       <div class="chart-card-header">
         <div><h3>Interval detail</h3><div class="subtitle">Display only: nothing is sent to the market from here</div></div>
       </div>
+      <div class="sel" id="selBox"></div>
       <div class="scroll"><table id="tbl"></table></div>
       <p class="note">
-        <b>Gate</b>: the intraday market closes <b>15 minutes</b> before delivery, so the interval starting at 14:00 can be traded until 13:45. &ldquo;Closed&rdquo; rows are dimmed; the highlighted row is the next one that can still be traded and needs an adjustment.
-        <b>Lead</b>: how many minutes before the interval the UST forecast used in that row was issued. Each issue is available about 26 minutes after its issue time and the gate closes 15 minutes before delivery,
-        so 45 min is the shortest lead that is still tradable; shorter leads only exist after the gate and are not used.
-        &ldquo;Latest available&rdquo; therefore shows, for each interval, the freshest forecast that could be known by now. Pick a fixed lead (e.g. 120 min) to see what the same decision would have looked like earlier.
-        The UST forecast is a shadow forecast, not a declaration basis. In the All sites view every site needs a value for an interval, the adjustment is the sum of the five sites.
-        Volumes are plant output only, with no price view and no imbalance settlement: prices and the imbalance cost are on the other pages.
+        <b>Gate</b> closes 15 min before delivery. <b>Lead</b> = minutes between the issue of the UST forecast used and the interval start; 45 min is the shortest that can still be traded (an issue is available ~26 min after its issue time).
+        &ldquo;Latest available&rdquo; shows the freshest forecast that could be known now; a fixed lead shows what the decision looked like earlier. UST is a shadow forecast, not a declaration basis.
+        All sites: sums of the five sites, an interval counts only if every site has a value.
       </p>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-card-header">
+        <div><h3>Intraday trades</h3><div class="subtitle" id="logSub"></div></div>
+      </div>
+      <div class="scroll" style="max-height:320px"><table id="log"></table></div>
     </div>
   </div>
 </div>
@@ -160,6 +173,11 @@ const MIN_TRADE_H = 45;          // shortest lead that is still tradable (issue 
 const GATE_MIN = 15;             // the intraday gate closes this many minutes before the interval starts
 const DEFAULT_THR = 0.2;         // MWh per 15 min
 const REFRESH_MS = 120000;
+// Simulated intraday trades: round 1 at T-90 min on the 120-min-lead forecast, round 2 at T-30 min on the 60-min-lead forecast
+const SIM_ROUNDS = [{ before: 90, lead: 120 }, { before: 30, lead: 60 }];
+const SIM_MIN_GAP = 0.15;        // MWh per site and interval: smaller gaps are not traded
+// Axpo DMA flow: requestQuote -> offer valid for 5 min -> acceptQuote -> deal with confirmedBooked=false -> viewDeals shows confirmedBooked=true some minutes later
+const QUOTE_VALID_MIN = 5, ACCEPT_AFTER = [1, 3], BOOK_AFTER = [8, 15], EXPIRE_SHARE = 0.1;
 const $ = id => document.getElementById(id);
 const URLQ = new URLSearchParams(location.search);
 const qget = (k, ok) => { const v = URLQ.get(k); return v != null && ok(v) ? v : null; };
@@ -169,7 +187,7 @@ function syncUrl() {
     history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* only a convenience */ }
 }
 
-let selected = "ALL", store = {}, chart, loadSeq = 0, timer = null, updatedAt = null;
+let selected = "ALL", store = {}, chart, loadSeq = 0, timer = null, updatedAt = null, pick = null, view = [], trades = [];
 
 // Budapest wall clock as "YYYY-MM-DD HH:MM:SS" (data timestamps are Budapest local time, so "now" must be too)
 function budapestNow() {
@@ -180,10 +198,19 @@ function budapestNow() {
 const budapestToday = () => budapestNow().slice(0, 10);
 const addDays = (iso, n) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const minutes = s => Date.parse(s.replace(" ", "T") + "Z") / 60000;      // wall-clock string -> minutes (a wall-clock difference, not real elapsed time on DST days)
+const hm = m => { const d = new Date(m * 60000); return d.toISOString().slice(11, 16); };
 const nf = (v, d = 2) => v == null || isNaN(v) ? "–" : v.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d });
 const sgn = (v, d = 2) => v == null || isNaN(v) ? "–" : (v > 0 ? "+" : "") + nf(v, d);
 const thr = () => { const v = parseFloat(String($("thr").value).replace(",", ".")); return isFinite(v) && v >= 0 ? v : DEFAULT_THR; };
 function setStatus(text, err = false) { $("status").className = err ? "status err" : "status"; $("status").textContent = text; }
+
+// deterministic pseudo-random in [0,1) from a string (same day / site / interval / round -> same number)
+function rand01(str) {
+  let h = 1779033703 ^ str.length;
+  for (let i = 0; i < str.length; i++) { h = Math.imul(h ^ str.charCodeAt(i), 3432918353); h = (h << 13) | (h >>> 19); }
+  h = Math.imul(h ^ (h >>> 16), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
 
 // ───────────── data ─────────────
 async function fetchDay(site, date) {
@@ -195,43 +222,78 @@ async function fetchDay(site, date) {
   return j;       // rows: [Date, theoretical_kwh, da_kwh, h15 ... h240]
 }
 
-// One site -> [{t, da, ust, h}] in MWh. "latest": shortest lead >= 45 min that has a value; otherwise the chosen fixed lead only.
-function siteSeries(payload, mode) {
+// One site -> [{t, da, ust, h, sold, bought}] in MWh. "latest": shortest lead >= 45 min that has a value; otherwise the chosen fixed lead only.
+// sold / bought: simulated intraday fills (only rounds whose time has already passed).
+function siteSeries(site, payload, mode, nowMin, withSim) {
+  const col = (r, h) => { const j = HORIZONS.indexOf(h); return j < 0 || r[3 + j] == null ? null : r[3 + j] / 1000; };
   return payload.rows.map(r => {
     let ust = null, h = null;
     if (mode === "latest") {
-      for (let j = 0; j < HORIZONS.length; j++) if (HORIZONS[j] >= MIN_TRADE_H && r[3 + j] != null) { ust = r[3 + j]; h = HORIZONS[j]; break; }
-    } else {
-      const j = HORIZONS.indexOf(+mode); if (j >= 0 && r[3 + j] != null) { ust = r[3 + j]; h = +mode; }
+      for (let j = 0; j < HORIZONS.length; j++) if (HORIZONS[j] >= MIN_TRADE_H && r[3 + j] != null) { ust = r[3 + j] / 1000; h = HORIZONS[j]; break; }
+    } else { ust = col(r, +mode); if (ust != null) h = +mode; }
+    const da = r[2] == null ? null : r[2] / 1000, T = minutes(r[0]);
+    const x = { t: r[0], da, ust, h, sold: 0, bought: 0, pend: 0, fills: [] };
+    if (withSim && da != null) {
+      let pos = da;
+      SIM_ROUNDS.forEach((rd, k) => {
+        const at = T - rd.before, f = col(r, rd.lead);          // at = requestQuote time
+        if (at > nowMin || f == null) return;                     // not requested yet / no forecast to trade on
+        const gap = f - pos;
+        if (Math.abs(gap) < SIM_MIN_GAP) return;
+        const key = `${r[0].slice(0, 10)}|${site}|${r[0]}|${k}`;
+        const frac = 0.6 + 0.4 * rand01(key + "|f");
+        const vol = Math.round(Math.abs(gap) * frac * 20) / 20;   // 0.05 MWh lots
+        if (vol <= 0) return;
+        const side = gap > 0 ? "sell" : "buy";
+        const validThrough = at + QUOTE_VALID_MIN;
+        const acceptedAt = at + ACCEPT_AFTER[0] + (ACCEPT_AFTER[1] - ACCEPT_AFTER[0]) * rand01(key + "|a");
+        const bookedAt = acceptedAt + BOOK_AFTER[0] + (BOOK_AFTER[1] - BOOK_AFTER[0]) * rand01(key + "|b");
+        const expired = rand01(key + "|e") < EXPIRE_SHARE;        // quote not accepted in time -> no deal
+        let status;
+        if (expired) status = nowMin > validThrough ? "expired" : "quoted";
+        else if (nowMin < acceptedAt) status = "quoted";           // offer received, still deciding
+        else if (nowMin < bookedAt) status = "pending";            // accepted, confirmedBooked = false
+        else status = "booked";                                    // confirmedBooked = true
+        if (status === "pending" || status === "booked") {         // accepted deals count towards the position
+          if (side === "sell") { x.sold += vol; pos += vol; } else { x.bought += vol; pos -= vol; }
+          if (status === "pending") x.pend += vol;
+        }
+        x.fills.push({ at, t: r[0], site, side, vol, status, validThrough, acceptedAt, bookedAt });
+      });
     }
-    return { t: r[0], da: r[2] == null ? null : r[2] / 1000, ust: ust == null ? null : ust / 1000, h };
+    return x;
   });
 }
 // All sites: sum per interval; a value counts only if every site has it.
 function series() {
-  const mode = $("lead").value;
+  const mode = $("lead").value, withSim = $("sim").checked;
   const sites = selected === "ALL" ? SITES : [selected];
   if (sites.some(s => !store[s])) return null;
-  const per = sites.map(s => siteSeries(store[s], mode));
-  const m = new Map();
+  const nowMin = minutes(budapestNow());
+  const per = sites.map(s => siteSeries(s, store[s], mode, nowMin, withSim));
+  const m = new Map(); trades = [];
   per.forEach(rows => rows.forEach(x => {
-    let o = m.get(x.t); if (!o) { o = { t: x.t, da: 0, ust: 0, h: 0, nd: 0, nu: 0 }; m.set(x.t, o); }
+    let o = m.get(x.t); if (!o) { o = { t: x.t, da: 0, ust: 0, h: 0, nd: 0, nu: 0, sold: 0, bought: 0, pend: 0 }; m.set(x.t, o); }
     if (x.da != null) { o.da += x.da; o.nd++; }
     if (x.ust != null) { o.ust += x.ust; o.nu++; o.h = Math.max(o.h, x.h); }
+    o.sold += x.sold; o.bought += x.bought; o.pend += x.pend; trades.push(...x.fills);
   }));
   const need = sites.length;
   let rows = [...m.values()].sort((a, b) => a.t < b.t ? -1 : 1).map(o => ({
-    t: o.t, da: o.nd === need ? o.da : null, ust: o.nu === need ? o.ust : null, h: o.nu === need ? o.h : null }));
+    t: o.t, da: o.nd === need ? o.da : null, ust: o.nu === need ? o.ust : null, h: o.nu === need ? o.h : null, sold: o.sold, bought: o.bought, pend: o.pend }));
   if ($("day").checked) rows = rows.filter(x => (x.da || 0) > 0 || (x.ust || 0) > 0);
+  trades.sort((a, b) => b.at - a.at);
   return rows;
 }
 
-// Decorate each row: adjustment, action, gate state (against Budapest "now")
+// Decorate each row: position, remaining gap, action, gate state (against Budapest "now")
+// position = DA + sold - bought (the volume we are committed to deliver); gap = forecast - position
 function decorate(rows) {
   const now = minutes(budapestNow()), th = thr();
   let nextT = null;
   rows.forEach(x => {
-    x.adj = x.da != null && x.ust != null ? x.ust - x.da : null;
+    x.pos = x.da == null ? null : x.da + x.sold - x.bought;
+    x.adj = x.pos != null && x.ust != null ? x.ust - x.pos : null;
     x.act = x.adj == null ? "none" : Math.abs(x.adj) < th ? "hold" : x.adj > 0 ? "sell" : "buy";
     x.left = minutes(x.t) - GATE_MIN - now;          // minutes until the gate closes; <= 0 = closed
     x.closed = x.left <= 0;
@@ -249,26 +311,24 @@ function fmtLeft(m) {
 }
 function paint() {
   const raw = series();
-  if (!raw) { $("kpis").innerHTML = ""; $("tbl").innerHTML = ""; chart.clear(); return; }
-  const rows = decorate(raw);
-  paintKpis(rows); paintChart(rows); paintTable(rows);
+  if (!raw) { $("kpis").innerHTML = ""; $("tbl").innerHTML = ""; $("log").innerHTML = ""; chart.clear(); return; }
+  view = decorate(raw);
+  if (pick && !view.some(x => x.t === pick)) pick = null;
+  $("simBanner").style.display = $("sim").checked ? "" : "none";
+  paintKpis(view); paintChart(view); paintSel(); paintTable(view); paintLog();
 }
 function paintKpis(rows) {
-  const sum = (f) => rows.reduce((a, x) => a + (f(x) || 0), 0);
-  const both = rows.filter(x => x.da != null && x.ust != null);
-  const daT = sum(x => x.da), ustT = both.reduce((a, x) => a + x.ust, 0), daB = both.reduce((a, x) => a + x.da, 0);
+  const ok = rows.filter(x => x.da != null);
+  const da = ok.reduce((a, x) => a + x.da, 0), sold = ok.reduce((a, x) => a + x.sold, 0), bought = ok.reduce((a, x) => a + x.bought, 0);
   const open = rows.filter(x => !x.closed && (x.act === "sell" || x.act === "buy"));
-  const sell = open.filter(x => x.act === "sell"), buy = open.filter(x => x.act === "buy");
-  const sS = sell.reduce((a, x) => a + x.adj, 0), sB = buy.reduce((a, x) => a + x.adj, 0);
-  const nxt = rows.find(x => x.next);
-  const day = $("date").value === budapestToday();
-  $("kpiSub").textContent = (day ? "Today" : $("date").value) + " · day-ahead bid vs latest ultra-short-term forecast · MWh";
+  const sS = open.filter(x => x.act === "sell").reduce((a, x) => a + x.adj, 0), sB = open.filter(x => x.act === "buy").reduce((a, x) => a + x.adj, 0);
+  const nS = open.filter(x => x.act === "sell").length, nB = open.filter(x => x.act === "buy").length;
+  const pend = rows.reduce((a, x) => a + x.pend, 0), nxt = rows.find(x => x.next), day = $("date").value === budapestToday();
+  $("kpiSub").textContent = `${day ? "Today" : $("date").value} · MWh · position = DA bid + sold − bought`;
   const card = (cls, k, v, u, s) => `<div class="kpi ${cls}"><div class="k">${k}</div><div class="v">${v}<span class="u">${u}</span></div><div class="s">${s}</div></div>`;
   $("kpis").innerHTML =
-    card("", "DA bid, whole day", nf(daT), "MWh", `${rows.filter(x => x.da != null).length} intervals`) +
-    card("", "UST forecast, same intervals", nf(ustT), "MWh", both.length ? `${sgn(ustT - daB)} MWh vs DA (${sgn(daB ? (ustT - daB) / daB * 100 : null, 1)}%)` : "No UST forecast yet") +
-    card("sell", "Still to sell (open)", nf(sS), "MWh", `${sell.length} intervals`) +
-    card("buy", "Still to buy (open)", nf(Math.abs(sB)), "MWh", `${buy.length} intervals`) +
+    card("", "Position, whole day", nf(da + sold - bought), "MWh", `DA ${nf(da)} · sold ${nf(sold)} · bought ${nf(bought)}${pend > 0.0005 ? " · pending " + nf(pend) : ""}`) +
+    card("", "Still to trade (open intervals)", `<span class="pos">sell ${nf(sS)}</span> / <span class="neg">buy ${nf(Math.abs(sB))}</span>`, "MWh", `${nS} intervals to sell · ${nB} to buy`) +
     card("next", "Next action", nxt ? nxt.t.slice(11, 16) : "–", nxt ? (nxt.act === "sell" ? "SELL " : "BUY ") + nf(Math.abs(nxt.adj)) : "",
       nxt ? `gate closes in ${fmtLeft(nxt.left)}` : (day ? "nothing to trade right now" : "–"));
 }
@@ -281,41 +341,61 @@ function paintChart(rows) {
   const markNow = isToday && nowIdx >= 0 ? { silent: true, symbol: "none", label: { formatter: "now", color: "#e67e22" },
     lineStyle: { color: "#e67e22", type: "dotted", width: 2 }, data: [{ xAxis: nowIdx }] } : undefined;
   const closedArea = isToday && gateIdx >= 0 ? { silent: true, itemStyle: { color: "rgba(120,130,140,.10)" }, data: [[{ xAxis: 0 }, { xAxis: gateIdx }]] } : undefined;
+  const pickIdx = pick ? rows.findIndex(x => x.t === pick) : -1;
+  const net = x => x.sold - x.bought;
   chart.setOption({
     animation: false,
     grid: [{ left: 64, right: 30, top: 36, height: 250 }, { left: 64, right: 30, top: 330, height: 130 }],
-    legend: { top: 0, data: ["DA bid", "UST forecast"] },
+    legend: { top: 0, data: ["DA bid", "Sold intraday", "Bought back", "UST forecast"] },
     axisPointer: { link: [{ xAxisIndex: "all" }] },
     tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, formatter: ps => {
-      const i = ps[0].dataIndex, x = rows[i];
+      const x = rows[ps[0].dataIndex];
       const act = x.act === "sell" ? `<b style="color:#1e8449">SELL ${nf(x.adj)}</b>` : x.act === "buy" ? `<b style="color:#c0392b">BUY ${nf(Math.abs(x.adj))}</b>` : x.act === "hold" ? "Hold" : "no UST forecast";
-      return `<b>${x.t.slice(11, 16)}</b> ${x.closed ? "(closed)" : "(gate in " + fmtLeft(x.left) + ")"}<br>DA bid: ${nf(x.da)} MWh<br>UST: ${nf(x.ust)} MWh${x.h ? " (" + x.h + " min lead)" : ""}<br>${act}`; } },
+      return `<b>${x.t.slice(11, 16)}</b> ${x.closed ? "(closed)" : "(gate in " + fmtLeft(x.left) + ")"}<br>DA bid ${nf(x.da)} · sold ${nf(x.sold)} · bought ${nf(x.bought)}<br>Position ${nf(x.pos)} MWh<br>UST ${nf(x.ust)} MWh${x.h ? " (" + x.h + " min lead)" : ""}<br>${act}`; } },
     xAxis: [{ type: "category", data: cat, gridIndex: 0, axisLabel: { show: false }, axisTick: { show: false } },
             { type: "category", data: cat, gridIndex: 1, axisLabel: { interval: 3 } }],
     yAxis: [{ type: "value", gridIndex: 0, name: "MWh / 15 min", nameGap: 46, nameLocation: "middle", min: 0, splitLine: { lineStyle: { color: "#eef0f3" } } },
-            { type: "value", gridIndex: 1, name: "Trade, MWh", nameGap: 46, nameLocation: "middle", splitLine: { lineStyle: { color: "#eef0f3" } } }],
+            { type: "value", gridIndex: 1, name: "To trade, MWh", nameGap: 46, nameLocation: "middle", splitLine: { lineStyle: { color: "#eef0f3" } } }],
     dataZoom: [{ type: "inside", xAxisIndex: [0, 1] }],
     series: [
-      { name: "DA bid", type: "bar", xAxisIndex: 0, yAxisIndex: 0, data: rows.map(x => x.da), itemStyle: { color: "#b8c0c8" }, barGap: "-100%", barCategoryGap: "20%",
-        markArea: closedArea },
+      { name: "DA bid", type: "bar", stack: "pos", xAxisIndex: 0, yAxisIndex: 0, barCategoryGap: "20%", itemStyle: { color: "#b8c0c8" },
+        data: rows.map(x => x.da == null ? null : Math.min(x.da, x.pos)), markArea: closedArea },
+      { name: "Sold intraday", type: "bar", stack: "pos", xAxisIndex: 0, yAxisIndex: 0, itemStyle: { color: "#27ae60" }, data: rows.map(x => x.da == null ? null : Math.max(net(x), 0)) },
+      { name: "Bought back", type: "bar", stack: "pos", xAxisIndex: 0, yAxisIndex: 0, itemStyle: { color: "#e6a39b" }, data: rows.map(x => x.da == null ? null : Math.max(-net(x), 0)) },
       { name: "UST forecast", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: rows.map(x => x.ust), connectNulls: false, showSymbol: false, step: "end",
         lineStyle: { color: "#e67e22", width: 2.2 }, itemStyle: { color: "#e67e22" }, markLine: markNow },
-      { name: "Trade", type: "bar", xAxisIndex: 1, yAxisIndex: 1, data: rows.map(x => x.adj == null ? null : { value: x.adj, itemStyle: { color: colorOf(x), opacity: x.closed ? 0.4 : 1 } }),
+      { name: "To trade", type: "bar", xAxisIndex: 1, yAxisIndex: 1, data: rows.map(x => x.adj == null ? null : { value: x.adj, itemStyle: { color: colorOf(x), opacity: x.closed ? 0.4 : 1 } }),
+        markArea: pickIdx >= 0 ? { silent: true, itemStyle: { color: "rgba(44,62,80,.10)" }, data: [[{ xAxis: pickIdx }, { xAxis: pickIdx }]] } : undefined,
         markLine: { silent: true, symbol: "none", label: { show: false }, lineStyle: { color: "#2c3e50", width: 1 }, data: [{ yAxis: 0 }, ...(th > 0 ? [{ yAxis: th, lineStyle: { type: "dashed", color: "#bbb" } }, { yAxis: -th, lineStyle: { type: "dashed", color: "#bbb" } }] : [])] } },
     ],
   }, true);
 }
+function paintSel() {
+  const x = view.find(v => v.t === pick);
+  if (!x) { $("selBox").innerHTML = `<span style="color:#888">Click a bar or a row to see one interval.</span>`; return; }
+  const fills = trades.filter(f => f.t === x.t);
+  const act = x.act === "sell" ? `<b class="pos">Sell ${nf(x.adj)} MWh</b>` : x.act === "buy" ? `<b class="neg">Buy ${nf(Math.abs(x.adj))} MWh</b>` : x.act === "hold" ? "Hold" : "no UST forecast";
+  $("selBox").innerHTML = `<b>${x.t.slice(11, 16)}</b> · ${x.closed ? "closed" : "gate closes in " + fmtLeft(x.left)} · DA ${nf(x.da)} + sold ${nf(x.sold)} − bought ${nf(x.bought)} = position <b>${nf(x.pos)}</b> · UST ${nf(x.ust)}${x.h ? " (" + x.h + " min lead)" : ""} → ${act}` +
+    (fills.length ? `<br><span style="color:#888">Fills: ${fills.map(f => `${hm(f.at)} ${f.side} ${nf(f.vol)} ${statusTxt(f)}${selected === "ALL" ? " (" + f.site + ")" : ""}`).join(" · ")}</span>` : "");
+}
 function paintTable(rows) {
-  const only = $("openOnly").checked;
-  const list = only ? rows.filter(x => !x.closed) : rows;
+  const list = $("openOnly").checked ? rows.filter(x => !x.closed) : rows;
   const tag = x => `<span class="tag ${x.act}">${{ sell: "SELL", buy: "BUY", hold: "Hold", none: "–" }[x.act]}</span>`;
-  const body = list.map(x => `<tr class="${x.closed ? "closed" : ""} ${x.next ? "next" : ""}">
-    <td>${x.t.slice(11, 16)}</td><td>${nf(x.da)}</td><td>${nf(x.ust)}</td><td>${x.h ? x.h + " min" : "–"}</td>
+  const body = list.map(x => `<tr data-t="${x.t}" class="${x.closed ? "closed" : ""} ${x.next ? "next" : ""} ${x.t === pick ? "pick" : ""}">
+    <td>${x.t.slice(11, 16)}</td><td>${nf(x.da)}</td><td class="pos">${x.sold ? "+" + nf(x.sold) : ""}</td><td class="neg">${x.bought ? "−" + nf(x.bought) : ""}</td><td class="dim">${x.pend ? nf(x.pend) : ""}</td><td><b>${nf(x.pos)}</b></td>
+    <td>${nf(x.ust)}</td><td>${x.h ? x.h + " min" : "–"}</td>
     <td class="${x.adj > 0 ? "pos" : x.adj < 0 ? "neg" : ""}">${sgn(x.adj)}</td>
-    <td>${x.adj != null && x.da > 0 ? sgn(x.adj / x.da * 100, 1) + "%" : "–"}</td>
     <td class="act">${tag(x)}</td>
     <td class="gate ${!x.closed ? "open" : ""}">${x.closed ? "Closed" : "closes in " + fmtLeft(x.left)}</td></tr>`).join("");
-  $("tbl").innerHTML = `<thead><tr><th>Interval</th><th>DA bid, MWh</th><th>UST forecast, MWh</th><th>Lead</th><th>Forecast &minus; DA, MWh</th><th>% of DA</th><th class="act">Action</th><th>Gate</th></tr></thead><tbody>${body || `<tr><td colspan="8" style="text-align:center;color:#888">No intervals to show.</td></tr>`}</tbody>`;
+  $("tbl").innerHTML = `<thead><tr><th>Interval</th><th>DA bid</th><th>Sold</th><th>Bought</th><th>Pending</th><th>Position</th><th>UST forecast</th><th>Lead</th><th>To trade</th><th class="act">Action</th><th>Gate</th></tr></thead><tbody>${body || `<tr><td colspan="11" style="text-align:center;color:#888">No intervals to show.</td></tr>`}</tbody>`;
+}
+const statusTxt = f => ({ quoted: `quote open until ${hm(f.validThrough)}`, pending: `accepted ${hm(f.acceptedAt)}, not booked yet`, booked: `booked ${hm(f.bookedAt)}`, expired: "quote expired" }[f.status]);
+function paintLog() {
+  const on = $("sim").checked, all = selected === "ALL";
+  $("logSub").textContent = on ? "Simulated RFQ deals, newest first · volume in MWh per 15 min and as MW (what the API takes)" : "Simulation is switched off";
+  const body = trades.slice(0, 150).map(f => `<tr class="${f.status === "expired" ? "closed" : ""}"><td>${hm(f.at)}</td><td>${f.t.slice(11, 16)}</td>${all ? `<td>${f.site}</td>` : ""}<td class="act"><span class="tag ${f.side}">${f.side === "sell" ? "SELL" : "BUY"}</span></td><td>${nf(f.vol)}</td><td>${nf(f.vol * 4, 1)}</td>
+    <td class="act"><span class="tag st-${f.status}">${{ quoted: "Quote open", pending: "Pending", booked: "Booked", expired: "Expired" }[f.status]}</span></td><td class="gate">${statusTxt(f)}</td></tr>`).join("");
+  $("log").innerHTML = `<thead><tr><th>Requested</th><th>Interval</th>${all ? "<th>Site</th>" : ""}<th class="act">Side</th><th>MWh</th><th>MW</th><th class="act">Status</th><th>Detail</th></tr></thead><tbody>${body || `<tr><td colspan="8" style="text-align:center;color:#888">No trades yet.</td></tr>`}</tbody>`;
 }
 
 // ───────────── load ─────────────
@@ -348,12 +428,20 @@ function init() {
   const ql = qget("lead", v => v === "latest" || (HORIZONS.includes(+v) && +v >= MIN_TRADE_H)); if (ql) $("lead").value = ql;
   const qt = qget("thr", v => isFinite(parseFloat(v))); $("thr").value = qt || String(DEFAULT_THR);
   $("date").value = qget("date", isDate) || budapestToday();
-  $("date").onchange = () => schedule();
-  $("prev").onclick = () => { $("date").value = addDays($("date").value, -1); schedule(0); };
-  $("next").onclick = () => { $("date").value = addDays($("date").value, 1); schedule(0); };
-  $("today").onclick = () => { $("date").value = budapestToday(); schedule(0); };
-  $("lead").onchange = repaint; $("thr").oninput = repaint; $("day").onchange = repaint; $("openOnly").onchange = repaint;
+  $("date").onchange = () => { pick = null; schedule(); };
+  $("prev").onclick = () => { $("date").value = addDays($("date").value, -1); pick = null; schedule(0); };
+  $("next").onclick = () => { $("date").value = addDays($("date").value, 1); pick = null; schedule(0); };
+  $("today").onclick = () => { $("date").value = budapestToday(); pick = null; schedule(0); };
+  $("lead").onchange = repaint; $("thr").oninput = repaint; $("day").onchange = repaint; $("openOnly").onchange = repaint; $("sim").onchange = repaint;
+  $("tbl").onclick = e => { const tr = e.target.closest("tr[data-t]"); if (!tr) return; pick = pick === tr.dataset.t ? null : tr.dataset.t; paint(); };
   chart = echarts.init($("chart"));
+  chart.getZr().on("click", e => {
+    const p = [e.offsetX, e.offsetY];
+    if (!chart.containPixel("grid", p)) return;
+    const i = chart.convertFromPixel({ gridIndex: 0 }, p)[0] ?? chart.convertFromPixel({ gridIndex: 1 }, p)[0];
+    const x = view[Math.round(i)]; if (!x) return;
+    pick = pick === x.t ? null : x.t; paint();
+  });
   window.addEventListener("resize", () => chart.resize());
   // the gate state moves with the clock: repaint every minute, reload the data every 2 min (today only)
   setInterval(() => { if (store && Object.keys(store).length) paint(); }, 60000);

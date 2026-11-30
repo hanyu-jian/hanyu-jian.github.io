@@ -239,7 +239,7 @@ function computeSite(site, year) {
     const econ = econHit(price.get(k)) ? W : 0;                                   // economic curtailment = W while the price is below (<=) the threshold
     const sp = d.inv.get(k);
     const U = sp === undefined ? 0 : (W <= sp * P.cap / 100 ? 0 : W - sp * P.cap / 100);   // inverter actions (MWh)
-    const rem = sp > state.sp ? 0 : W - af - mt - M - econ;               // an empty setpoint is not > threshold -> calculated
+    const rem = sp >= state.sp ? 0 : W - af - mt - M - econ;               // an empty setpoint is not >= threshold -> calculated
     // theoretical (or EB reference) - economic curtailment - aFRR - maintenance - meter, only where the inverter is (nearly) uncurtailed (setpoint >= the chosen threshold, default 95 %)
     const gapOk = sp !== undefined && sp >= state.sp;
     recs.push({ k, date: k.slice(0, 10), T: W, M, ref, af, mt, econ, U, rem, gapOk, gap: gapOk ? W - af - mt - M - econ : 0, gapRef: gapOk ? ref - af - mt - M - econ : 0 });
@@ -401,7 +401,7 @@ function calcRow(i, key, irr, lastKey, priceCut) {
     if (me !== undefined) R[g("me")] = me;
     const lim = sp === undefined ? 0 : (w <= sp * P.cap / 100 ? 0 : w - P.cap * sp / 100);
     const econ = econHit(pr) ? w : 0;
-    const rem = sp !== undefined && sp > state.sp ? 0 : w - (inp.af || 0) - (inp.mt || 0) - (me || 0) - econ;
+    const rem = sp !== undefined && sp >= state.sp ? 0 : w - (inp.af || 0) - (inp.mt || 0) - (me || 0) - econ;
     const chk = rem > tol ? "check" : "", flag = chk === "check" ? rem : "";
     if (chk) any = true;
     Object.assign(R, { [g("th")]: th, [g("irr")]: irrV, [g("w")]: w, [g("u")]: lim, [g("econ")]: econ, [g("rem")]: rem, [g("chk")]: chk, [g("flag")]: flag,
@@ -471,7 +471,7 @@ function dataSpecs() {
       { c: g("af"), s: st(g("af")) }, { c: g("mt"), s: st(g("mt")) }, { c: g("me"), s: st(g("me")) },
       { c: g("econ"), s: st(g("econ")), f: r => `IF(AY${r}${state.op === "lt" ? "<" : "<="}${state.thr},${g("w")}${r},0)` },
       { c: g("pct"), s: st(g("pct")), f: r => `IFERROR(IF(${g("flag")}${r}="",0,${g("flag")}${r})/${g("w")}${r},"")` },
-      { c: g("rem"), s: st(g("rem")), f: r => `IF(${g("sp")}${r}>${state.sp},0,${g("w")}${r}-${g("af")}${r}-${g("mt")}${r}-${g("me")}${r}-${g("econ")}${r})` },
+      { c: g("rem"), s: st(g("rem")), f: r => `IF(${g("sp")}${r}>=${state.sp},0,${g("w")}${r}-${g("af")}${r}-${g("mt")}${r}-${g("me")}${r}-${g("econ")}${r})` },
       { c: g("chk"), s: st(g("chk")), f: r => `IF(${g("rem")}${r}>${g("chk")}$5,"check","")` },
       { c: g("flag"), s: st(g("flag")), f: r => `IF(${g("chk")}${r}="check",${g("rem")}${r},"")` },
       { c: g("eur"), s: st(g("eur")), f: r => `IFERROR(${g("flag")}${r}*AY${r},"")` });

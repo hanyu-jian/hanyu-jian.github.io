@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Operations Trading</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<script src="/ops/nav.js"></script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f0f2f5; padding: 20px; }
+.container { max-width: 1600px; margin: 0 auto; background: white; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,.1); overflow: hidden; }
+
+.sub-nav { background: #f8f9fa; border-bottom: 2px solid #e6e9ed; padding: 0 30px; display: flex; }
+.sub-nav-link { display: inline-block; padding: 14px 22px; font-size: 14px; font-weight: 600; color: #6c757d; text-decoration: none;
+  border-bottom: 3px solid transparent; margin-bottom: -2px; transition: color .2s, border-color .2s; white-space: nowrap; cursor: pointer; }
+.sub-nav-link:hover { color: #2c3e50; }
+.sub-nav-link.active { color: #2c3e50; border-bottom-color: #2c3e50; }
+
+.controls { padding: 20px 30px; display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-end; background: #fff; border-bottom: 1px solid #e6e9ed; }
+.control-group { display: flex; flex-direction: column; gap: 6px; }
+.control-group label { font-size: 13px; font-weight: 600; color: #2c3e50; white-space: nowrap; }
+.control-group select, .control-group input[type=date], .control-group input[type=text] { font-family: inherit; height: 36px; padding: 0 12px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; color: #2c3e50; background: #fff; }
+.control-group select { min-width: 150px; cursor: pointer; }
+.control-group input[type=text] { width: 90px; }
+.check { display: flex; align-items: center; gap: 6px; height: 36px; font-size: 13px; color: #2c3e50; cursor: pointer; white-space: nowrap; }
+.btn-group-inline { display: flex; border: 1px solid #ccc; border-radius: 6px; overflow: hidden; height: 36px; }
+.btn-group-inline button { padding: 0 13px; font-size: 13px; font-family: inherit; font-weight: 500; background: #fff; border: none; border-right: 1px solid #ccc; cursor: pointer; color: #555; transition: background .15s, color .15s; white-space: nowrap; }
+.btn-group-inline button:last-child { border-right: none; }
+.btn-group-inline button:hover { background: #f0f2f5; color: #2c3e50; }
+.btn-group-inline button.active { background: #2c3e50; color: #fff; }
+.status { padding: 10px 30px 0; font-size: 13px; color: #888; min-height: 28px; }
+.status.err { color: #e74c3c; }
+
+.chart-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 24px 30px 30px; }
+.chart-card { background: #fff; border-radius: 8px; border: 1px solid #e6e9ed; padding: 16px; }
+.chart-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.chart-card-header h3 { font-size: 18px; font-weight: 500; color: #2c3e50; border-left: 4px solid #2c3e50; padding-left: 12px; margin: 0; line-height: 1.3; }
+.chart-card-header .subtitle { font-size: 12px; color: #888; margin-top: 4px; padding-left: 16px; }
+.note { font-size: 12px; color: #888; line-height: 1.6; margin-top: 10px; }
+
+.kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; }
+.kpi { border: 1px solid #e6e9ed; border-radius: 8px; padding: 12px 14px; background: #fafbfc; }
+.kpi .k { font-size: 12px; color: #888; }
+.kpi .v { font-size: 22px; font-weight: 600; color: #2c3e50; margin-top: 4px; white-space: nowrap; }
+.kpi .u { font-size: 12px; font-weight: 400; color: #888; margin-left: 4px; }
+.kpi .s { font-size: 12px; color: #888; margin-top: 2px; min-height: 16px; }
+.kpi.sell .v { color: #1e8449; } .kpi.buy .v { color: #c0392b; } .kpi.next .v { color: #e67e22; }
+
+#chart { height: 520px; }
+.scroll { overflow: auto; max-height: 560px; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { padding: 7px 10px; text-align: right; border-bottom: 1px solid #eef0f3; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { background: #f3f5f7; font-size: 12px; color: #4a5560; position: sticky; top: 0; z-index: 1; }
+td.act, th.act { text-align: center; }
+tr.closed td { color: #aaa; }
+tr.next td { background: #fff4e0; }
+tr.next td:first-child { box-shadow: inset 3px 0 0 #e67e22; }
+.tag { display: inline-block; min-width: 56px; padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; text-align: center; }
+.tag.sell { background: #e3f4e9; color: #1e8449; } .tag.buy { background: #fbe7e4; color: #c0392b; }
+.tag.hold { background: #eef0f3; color: #7b8794; } .tag.none { background: #fff; color: #bbb; border: 1px dashed #ddd; }
+tr.closed .tag { opacity: .45; }
+.pos { color: #1e8449; } .neg { color: #c0392b; }
+.gate { color: #888; font-size: 12px; }
+.gate.open { color: #e67e22; font-weight: 600; }
+
+@media (max-width: 1100px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) {
+  body { padding: 8px; }
+  .controls { flex-direction: column; align-items: stretch; padding: 16px; }
+  .chart-grid { padding: 16px; }
+  .sub-nav { padding: 0 10px; overflow-x: auto; }
+  .sub-nav-link { padding: 14px 14px; font-size: 13px; }
+  .control-group select, .control-group input[type=text] { width: 100%; }
+}
+</style>
+</head>
+<body>
+<div class="container">
+
+  <div class="sub-nav">
+    <a class="sub-nav-link" href="/ops/overview">Overview</a>
+    <a class="sub-nav-link" href="/ops/capture-price">Capture Price</a>
+    <a class="sub-nav-link" href="/ops/imbalance">Imbalance</a>
+    <a class="sub-nav-link" href="/ops/go">GO</a>
+    <a class="sub-nav-link" href="/ops/id-curtailment">ID Curtailment</a>
+    <a class="sub-nav-link active" href="/ops/trading">Trading</a>
+  </div>
+
+  <div class="controls">
+    <div class="control-group"><label>Delivery day</label>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <div class="btn-group-inline"><button id="prev" title="Previous day">&lsaquo;</button><button id="today" title="Today">Today</button><button id="next" title="Next day">&rsaquo;</button></div>
+        <input type="date" id="date">
+      </div></div>
+    <div class="control-group"><label>UST forecast used</label>
+      <select id="lead">
+        <option value="latest">Latest available (&ge; 45 min lead)</option>
+      </select></div>
+    <div class="control-group"><label>Min. adjustment, MWh / 15 min</label>
+      <input type="text" id="thr" inputmode="decimal" autocomplete="off" title="Smaller gaps between the UST forecast and the DA bid are shown as Hold"></div>
+    <label class="check"><input type="checkbox" id="day" checked> Daylight only</label>
+    <label class="check"><input type="checkbox" id="openOnly"> Open intervals only (table)</label>
+  </div>
+  <div class="status" id="status"></div>
+
+  <div class="chart-grid">
+    <div class="chart-card">
+      <div class="chart-card-header" style="margin-bottom:0;align-items:center;">
+        <div><h3>Site</h3></div>
+        <div class="btn-group-inline" id="sites"></div>
+      </div>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-card-header">
+        <div><h3>Position today</h3><div class="subtitle" id="kpiSub">Day-ahead bid vs latest ultra-short-term forecast · MWh</div></div>
+      </div>
+      <div class="kpis" id="kpis"></div>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-card-header">
+        <div><h3>Day-ahead bid vs intraday forecast</h3>
+          <div class="subtitle">MWh per 15 min · Budapest local time, interval start · bottom panel = what to trade (forecast &minus; DA bid)</div></div>
+      </div>
+      <div id="chart"></div>
+      <p class="note">
+        <b>DA bid</b> (grey) is the day-ahead volume we declared, taken from the supplier&rsquo;s DA forecast (column I of <code>production forecast</code>), converted with our own formula.
+        <b>UST</b> (orange) is the newest ultra-short-term forecast: for every interval the shortest lead time of at least 45 min that already has a value, see the note below the table.
+        <b>Bottom panel</b>: forecast &minus; DA bid. Above zero (green) the plant is expected to produce more than it sold day-ahead, so the extra volume would be <b>sold</b> intraday;
+        below zero (red) it is expected to produce less, so the shortfall would be <b>bought</b> back. Bars smaller than the minimum adjustment are grey (Hold).
+        The orange dotted line is the current time, the shaded area on the left is already behind the gate.
+      </p>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-card-header">
+        <div><h3>Interval detail</h3><div class="subtitle">Display only: nothing is sent to the market from here</div></div>
+      </div>
+      <div class="scroll"><table id="tbl"></table></div>
+      <p class="note">
+        <b>Gate</b>: the intraday market closes <b>15 minutes</b> before delivery, so the interval starting at 14:00 can be traded until 13:45. &ldquo;Closed&rdquo; rows are dimmed; the highlighted row is the next one that can still be traded and needs an adjustment.
+        <b>Lead</b>: how many minutes before the interval the UST forecast used in that row was issued. Each issue is available about 26 minutes after its issue time and the gate closes 15 minutes before delivery,
+        so 45 min is the shortest lead that is still tradable; shorter leads only exist after the gate and are not used.
+        &ldquo;Latest available&rdquo; therefore shows, for each interval, the freshest forecast that could be known by now. Pick a fixed lead (e.g. 120 min) to see what the same decision would have looked like earlier.
+        The UST forecast is a shadow forecast, not a declaration basis. In the All sites view every site needs a value for an interval, the adjustment is the sum of the five sites.
+        Volumes are plant output only, with no price view and no imbalance settlement: prices and the imbalance cost are on the other pages.
+      </p>
+    </div>
+  </div>
+</div>
+
+<script>
+const SITES = ["Putnok", "Serenyfalva", "Sajokaza", "Szuhakálló 1", "Szuhakálló 2"];
+const HORIZONS = [15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225, 240];
+const MIN_TRADE_H = 45;          // shortest lead that is still tradable (issue available ~26 min after issue time, gate 15 min before delivery)
+const GATE_MIN = 15;             // the intraday gate closes this many minutes before the interval starts
+const DEFAULT_THR = 0.2;         // MWh per 15 min
+const REFRESH_MS = 120000;
+const $ = id => document.getElementById(id);
+const URLQ = new URLSearchParams(location.search);
+const qget = (k, ok) => { const v = URLQ.get(k); return v != null && ok(v) ? v : null; };
+const isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && new Date(v + "T00:00:00Z").toISOString().slice(0, 10) === v;
+function syncUrl() {
+  try { const p = new URLSearchParams({ site: selected, date: $("date").value, lead: $("lead").value, thr: $("thr").value });
+    history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* only a convenience */ }
+}
+
+let selected = "ALL", store = {}, chart, loadSeq = 0, timer = null, updatedAt = null;
+
+// Budapest wall clock as "YYYY-MM-DD HH:MM:SS" (data timestamps are Budapest local time, so "now" must be too)
+function budapestNow() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Budapest", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    .formatToParts(new Date()).map(x => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
+}
+const budapestToday = () => budapestNow().slice(0, 10);
+const addDays = (iso, n) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const minutes = s => Date.parse(s.replace(" ", "T") + "Z") / 60000;      // wall-clock string -> minutes (a wall-clock difference, not real elapsed time on DST days)
+const nf = (v, d = 2) => v == null || isNaN(v) ? "–" : v.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d });
+const sgn = (v, d = 2) => v == null || isNaN(v) ? "–" : (v > 0 ? "+" : "") + nf(v, d);
+const thr = () => { const v = parseFloat(String($("thr").value).replace(",", ".")); return isFinite(v) && v >= 0 ? v : DEFAULT_THR; };
+function setStatus(text, err = false) { $("status").className = err ? "status err" : "status"; $("status").textContent = text; }
+
+// ───────────── data ─────────────
+async function fetchDay(site, date) {
+  const r = await fetch(`/ops/api/ust-range?site=${encodeURIComponent(site)}&start=${date}&end=${date}&resolution=15min`, { credentials: "same-origin" });
+  if (r.status === 401) { location.href = "/ops/login?next=" + encodeURIComponent(location.pathname + location.search); throw new Error("Session expired"); }
+  if (r.status === 404) return null;
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`${site}: ${j.error || r.status}`);
+  return j;       // rows: [Date, theoretical_kwh, da_kwh, h15 ... h240]
+}
+
+// One site -> [{t, da, ust, h}] in MWh. "latest": shortest lead >= 45 min that has a value; otherwise the chosen fixed lead only.
+function siteSeries(payload, mode) {
+  return payload.rows.map(r => {
+    let ust = null, h = null;
+    if (mode === "latest") {
+      for (let j = 0; j < HORIZONS.length; j++) if (HORIZONS[j] >= MIN_TRADE_H && r[3 + j] != null) { ust = r[3 + j]; h = HORIZONS[j]; break; }
+    } else {
+      const j = HORIZONS.indexOf(+mode); if (j >= 0 && r[3 + j] != null) { ust = r[3 + j]; h = +mode; }
+    }
+    return { t: r[0], da: r[2] == null ? null : r[2] / 1000, ust: ust == null ? null : ust / 1000, h };
+  });
+}
+// All sites: sum per interval; a value counts only if every site has it.
+function series() {
+  const mode = $("lead").value;
+  const sites = selected === "ALL" ? SITES : [selected];
+  if (sites.some(s => !store[s])) return null;
+  const per = sites.map(s => siteSeries(store[s], mode));
+  const m = new Map();
+  per.forEach(rows => rows.forEach(x => {
+    let o = m.get(x.t); if (!o) { o = { t: x.t, da: 0, ust: 0, h: 0, nd: 0, nu: 0 }; m.set(x.t, o); }
+    if (x.da != null) { o.da += x.da; o.nd++; }
+    if (x.ust != null) { o.ust += x.ust; o.nu++; o.h = Math.max(o.h, x.h); }
+  }));
+  const need = sites.length;
+  let rows = [...m.values()].sort((a, b) => a.t < b.t ? -1 : 1).map(o => ({
+    t: o.t, da: o.nd === need ? o.da : null, ust: o.nu === need ? o.ust : null, h: o.nu === need ? o.h : null }));
+  if ($("day").checked) rows = rows.filter(x => (x.da || 0) > 0 || (x.ust || 0) > 0);
+  return rows;
+}
+
+// Decorate each row: adjustment, action, gate state (against Budapest "now")
+function decorate(rows) {
+  const now = minutes(budapestNow()), th = thr();
+  let nextT = null;
+  rows.forEach(x => {
+    x.adj = x.da != null && x.ust != null ? x.ust - x.da : null;
+    x.act = x.adj == null ? "none" : Math.abs(x.adj) < th ? "hold" : x.adj > 0 ? "sell" : "buy";
+    x.left = minutes(x.t) - GATE_MIN - now;          // minutes until the gate closes; <= 0 = closed
+    x.closed = x.left <= 0;
+    if (!x.closed && (x.act === "sell" || x.act === "buy") && nextT == null) nextT = x.t;
+  });
+  rows.forEach(x => { x.next = x.t === nextT; });
+  return rows;
+}
+
+// ───────────── paint ─────────────
+function fmtLeft(m) {
+  if (m <= 0) return "Closed";
+  const h = Math.floor(m / 60), mm = Math.round(m % 60);
+  return h ? `${h} h ${mm} min` : `${mm} min`;
+}
+function paint() {
+  const raw = series();
+  if (!raw) { $("kpis").innerHTML = ""; $("tbl").innerHTML = ""; chart.clear(); return; }
+  const rows = decorate(raw);
+  paintKpis(rows); paintChart(rows); paintTable(rows);
+}
+function paintKpis(rows) {
+  const sum = (f) => rows.reduce((a, x) => a + (f(x) || 0), 0);
+  const both = rows.filter(x => x.da != null && x.ust != null);
+  const daT = sum(x => x.da), ustT = both.reduce((a, x) => a + x.ust, 0), daB = both.reduce((a, x) => a + x.da, 0);
+  const open = rows.filter(x => !x.closed && (x.act === "sell" || x.act === "buy"));
+  const sell = open.filter(x => x.act === "sell"), buy = open.filter(x => x.act === "buy");
+  const sS = sell.reduce((a, x) => a + x.adj, 0), sB = buy.reduce((a, x) => a + x.adj, 0);
+  const nxt = rows.find(x => x.next);
+  const day = $("date").value === budapestToday();
+  $("kpiSub").textContent = (day ? "Today" : $("date").value) + " · day-ahead bid vs latest ultra-short-term forecast · MWh";
+  const card = (cls, k, v, u, s) => `<div class="kpi ${cls}"><div class="k">${k}</div><div class="v">${v}<span class="u">${u}</span></div><div class="s">${s}</div></div>`;
+  $("kpis").innerHTML =
+    card("", "DA bid, whole day", nf(daT), "MWh", `${rows.filter(x => x.da != null).length} intervals`) +
+    card("", "UST forecast, same intervals", nf(ustT), "MWh", both.length ? `${sgn(ustT - daB)} MWh vs DA (${sgn(daB ? (ustT - daB) / daB * 100 : null, 1)}%)` : "No UST forecast yet") +
+    card("sell", "Still to sell (open)", nf(sS), "MWh", `${sell.length} intervals`) +
+    card("buy", "Still to buy (open)", nf(Math.abs(sB)), "MWh", `${buy.length} intervals`) +
+    card("next", "Next action", nxt ? nxt.t.slice(11, 16) : "–", nxt ? (nxt.act === "sell" ? "SELL " : "BUY ") + nf(Math.abs(nxt.adj)) : "",
+      nxt ? `gate closes in ${fmtLeft(nxt.left)}` : (day ? "nothing to trade right now" : "–"));
+}
+function paintChart(rows) {
+  const cat = rows.map(x => x.t.slice(11, 16)), th = thr();
+  const colorOf = x => x.act === "sell" ? "#27ae60" : x.act === "buy" ? "#c0392b" : "#c3c9d0";
+  const nowHM = budapestNow().slice(11, 16), isToday = $("date").value === budapestToday();
+  let nowIdx = -1; rows.forEach((x, i) => { if (x.t.slice(11, 16) <= nowHM) nowIdx = i; });
+  const gateIdx = rows.reduce((a, x, i) => x.closed ? i : a, -1);
+  const markNow = isToday && nowIdx >= 0 ? { silent: true, symbol: "none", label: { formatter: "now", color: "#e67e22" },
+    lineStyle: { color: "#e67e22", type: "dotted", width: 2 }, data: [{ xAxis: nowIdx }] } : undefined;
+  const closedArea = isToday && gateIdx >= 0 ? { silent: true, itemStyle: { color: "rgba(120,130,140,.10)" }, data: [[{ xAxis: 0 }, { xAxis: gateIdx }]] } : undefined;
+  chart.setOption({
+    animation: false,
+    grid: [{ left: 64, right: 30, top: 36, height: 250 }, { left: 64, right: 30, top: 330, height: 130 }],
+    legend: { top: 0, data: ["DA bid", "UST forecast"] },
+    axisPointer: { link: [{ xAxisIndex: "all" }] },
+    tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, formatter: ps => {
+      const i = ps[0].dataIndex, x = rows[i];
+      const act = x.act === "sell" ? `<b style="color:#1e8449">SELL ${nf(x.adj)}</b>` : x.act === "buy" ? `<b style="color:#c0392b">BUY ${nf(Math.abs(x.adj))}</b>` : x.act === "hold" ? "Hold" : "no UST forecast";
+      return `<b>${x.t.slice(11, 16)}</b> ${x.closed ? "(closed)" : "(gate in " + fmtLeft(x.left) + ")"}<br>DA bid: ${nf(x.da)} MWh<br>UST: ${nf(x.ust)} MWh${x.h ? " (" + x.h + " min lead)" : ""}<br>${act}`; } },
+    xAxis: [{ type: "category", data: cat, gridIndex: 0, axisLabel: { show: false }, axisTick: { show: false } },
+            { type: "category", data: cat, gridIndex: 1, axisLabel: { interval: 3 } }],
+    yAxis: [{ type: "value", gridIndex: 0, name: "MWh / 15 min", nameGap: 46, nameLocation: "middle", min: 0, splitLine: { lineStyle: { color: "#eef0f3" } } },
+            { type: "value", gridIndex: 1, name: "Trade, MWh", nameGap: 46, nameLocation: "middle", splitLine: { lineStyle: { color: "#eef0f3" } } }],
+    dataZoom: [{ type: "inside", xAxisIndex: [0, 1] }],
+    series: [
+      { name: "DA bid", type: "bar", xAxisIndex: 0, yAxisIndex: 0, data: rows.map(x => x.da), itemStyle: { color: "#b8c0c8" }, barGap: "-100%", barCategoryGap: "20%",
+        markArea: closedArea },
+      { name: "UST forecast", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: rows.map(x => x.ust), connectNulls: false, showSymbol: false, step: "end",
+        lineStyle: { color: "#e67e22", width: 2.2 }, itemStyle: { color: "#e67e22" }, markLine: markNow },
+      { name: "Trade", type: "bar", xAxisIndex: 1, yAxisIndex: 1, data: rows.map(x => x.adj == null ? null : { value: x.adj, itemStyle: { color: colorOf(x), opacity: x.closed ? 0.4 : 1 } }),
+        markLine: { silent: true, symbol: "none", label: { show: false }, lineStyle: { color: "#2c3e50", width: 1 }, data: [{ yAxis: 0 }, ...(th > 0 ? [{ yAxis: th, lineStyle: { type: "dashed", color: "#bbb" } }, { yAxis: -th, lineStyle: { type: "dashed", color: "#bbb" } }] : [])] } },
+    ],
+  }, true);
+}
+function paintTable(rows) {
+  const only = $("openOnly").checked;
+  const list = only ? rows.filter(x => !x.closed) : rows;
+  const tag = x => `<span class="tag ${x.act}">${{ sell: "SELL", buy: "BUY", hold: "Hold", none: "–" }[x.act]}</span>`;
+  const body = list.map(x => `<tr class="${x.closed ? "closed" : ""} ${x.next ? "next" : ""}">
+    <td>${x.t.slice(11, 16)}</td><td>${nf(x.da)}</td><td>${nf(x.ust)}</td><td>${x.h ? x.h + " min" : "–"}</td>
+    <td class="${x.adj > 0 ? "pos" : x.adj < 0 ? "neg" : ""}">${sgn(x.adj)}</td>
+    <td>${x.adj != null && x.da > 0 ? sgn(x.adj / x.da * 100, 1) + "%" : "–"}</td>
+    <td class="act">${tag(x)}</td>
+    <td class="gate ${!x.closed ? "open" : ""}">${x.closed ? "Closed" : "closes in " + fmtLeft(x.left)}</td></tr>`).join("");
+  $("tbl").innerHTML = `<thead><tr><th>Interval</th><th>DA bid, MWh</th><th>UST forecast, MWh</th><th>Lead</th><th>Forecast &minus; DA, MWh</th><th>% of DA</th><th class="act">Action</th><th>Gate</th></tr></thead><tbody>${body || `<tr><td colspan="8" style="text-align:center;color:#888">No intervals to show.</td></tr>`}</tbody>`;
+}
+
+// ───────────── load ─────────────
+async function load() {
+  const seq = ++loadSeq, date = $("date").value;
+  if (!isDate(date)) return setStatus("Pick a delivery day.", true);
+  setStatus("Loading…");
+  try {
+    const out = await Promise.all(SITES.map(async s => [s, await fetchDay(s, date)]));
+    if (seq !== loadSeq) return;
+    store = Object.fromEntries(out.filter(([, j]) => j));
+    const n = Object.keys(store).length;
+    updatedAt = new Date();
+    setStatus(n ? `Loaded ${n} of ${SITES.length} sites · updated ${updatedAt.toLocaleTimeString("en-GB", { timeZone: "Europe/Budapest" })} (Budapest)${date === budapestToday() ? " · refreshes every 2 min" : ""}`
+      : "No data for this day.", !n);
+    paint();
+  } catch (e) {
+    if (seq === loadSeq) setStatus("Failed to load: " + e.message, true);
+  }
+}
+function schedule(delay = 200) { syncUrl(); clearTimeout(timer); timer = setTimeout(load, delay); }
+const repaint = () => { syncUrl(); paint(); };
+
+function init() {
+  $("lead").innerHTML += HORIZONS.filter(h => h >= MIN_TRADE_H).map(h => `<option value="${h}">Fixed ${h} min lead</option>`).join("");
+  $("sites").innerHTML = ["ALL", ...SITES].map(s => `<button data-s="${s}">${s === "ALL" ? "All sites" : s}</button>`).join("");
+  const markSite = () => document.querySelectorAll("#sites button").forEach(b => b.classList.toggle("active", b.dataset.s === selected));
+  $("sites").onclick = e => { const b = e.target.closest("button"); if (!b) return; selected = b.dataset.s; markSite(); repaint(); };
+  const qs = qget("site", v => v === "ALL" || SITES.includes(v)); if (qs) selected = qs; markSite();
+  const ql = qget("lead", v => v === "latest" || (HORIZONS.includes(+v) && +v >= MIN_TRADE_H)); if (ql) $("lead").value = ql;
+  const qt = qget("thr", v => isFinite(parseFloat(v))); $("thr").value = qt || String(DEFAULT_THR);
+  $("date").value = qget("date", isDate) || budapestToday();
+  $("date").onchange = () => schedule();
+  $("prev").onclick = () => { $("date").value = addDays($("date").value, -1); schedule(0); };
+  $("next").onclick = () => { $("date").value = addDays($("date").value, 1); schedule(0); };
+  $("today").onclick = () => { $("date").value = budapestToday(); schedule(0); };
+  $("lead").onchange = repaint; $("thr").oninput = repaint; $("day").onchange = repaint; $("openOnly").onchange = repaint;
+  chart = echarts.init($("chart"));
+  window.addEventListener("resize", () => chart.resize());
+  // the gate state moves with the clock: repaint every minute, reload the data every 2 min (today only)
+  setInterval(() => { if (store && Object.keys(store).length) paint(); }, 60000);
+  setInterval(() => { if ($("date").value === budapestToday() && !document.hidden) load(); }, REFRESH_MS);
+  load();
+}
+init();
+</script>
+</body>
+</html>

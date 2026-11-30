@@ -1,5 +1,5 @@
-// /ops/api/ust-range：一段日期的理论发电量 + DA + 16 档提前量。每个 (时段, 提前量) 单元格独立按 live > replay > hindcast 取值，
-// 不做「退到更大提前量」的回退；hourly 由 15min 相加（4 个齐全才算）。用假 GitHub + 假 R2 验证。
+// /ops/api/ust-range：一段日期的理论发电量 + DA + 16 档提前量。每个 (时段, 提前量) 单元格独立取值，来源顺序按日期分段：
+// <= 2026-11-29 为 replay > hindcast > live，之后为 live > replay > hindcast，不做「退到更大提前量」的回退；hourly 由 15min 相加（4 个齐全才算）。用假 GitHub + 假 R2 验证。
 // 运行：node gate/tests/worker_ust_range.test.mjs
 import fs from "node:fs";
 import assert from "node:assert/strict";
@@ -20,6 +20,8 @@ const R2 = {
   ]),
   "ust-replay/view/2026-11/Putnok.csv": view([["2026-11-05 12:00:00", { 15: 99, 30: 31, 60: 99 }], ["2026-11-05 12:15:00", { 240: 241 }]]),
   "ust-hindcast/view/2026-10/Putnok.csv": view([["2026-10-20 12:00:00", { 60: 6 }]]),
+  "ust/view/2026-12/Putnok.csv": view([["2026-12-01 12:00:00", { 15: 1000, 60: 1060 }]]),
+  "ust-replay/view/2026-12/Putnok.csv": view([["2026-12-01 12:00:00", { 15: 2000, 30: 2030 }]]),
 };
 const GH = {
   "data/theoretical production/2026/15min/Putnok.csv": "Date,POA avg [W/m²],Theoretical production [MWh],Theoretical production [kWh]\n2026-11-05 12:00:00,300,0.1,100\n2026-11-05 12:15:00,310,0.1,110\n2026-11-06 09:00:00,10,0,7\n2026-10-20 12:00:00,300,0.1,50\n",
@@ -43,16 +45,23 @@ assert.deepEqual(j.columns.slice(0, 5), ["Date", "theoretical_kwh", "da_kwh", "h
 assert.equal(j.columns.length, 1 + 2 + 16);
 assert.equal(cell(j, "2026-11-05 12:00:00", "theoretical_kwh"), 100);
 assert.equal(cell(j, "2026-11-05 12:00:00", "da_kwh"), 90);
-assert.equal(cell(j, "2026-11-05 12:00:00", "h15"), 11, "live 优先");
-assert.equal(cell(j, "2026-11-05 12:00:00", "h30"), 31, "live 缺这一档 -> replay");
-assert.equal(cell(j, "2026-11-05 12:00:00", "h60"), 61, "同一档 live 有值就不被 replay 覆盖");
+assert.equal(cell(j, "2026-11-05 12:00:00", "h15"), 99, "分界日及以前：replay 优先于 live");
+assert.equal(cell(j, "2026-11-05 12:00:00", "h30"), 31, "replay 有这一档");
+assert.equal(cell(j, "2026-11-05 12:00:00", "h60"), 99, "同一档 replay 有值就不被 live 覆盖");
 assert.equal(cell(j, "2026-11-05 12:00:00", "h45"), null, "没有回退到更大提前量");
 assert.equal(cell(j, "2026-11-05 12:15:00", "h240"), 241);
+assert.equal(cell(j, "2026-11-05 12:15:00", "h15"), 12, "replay 没有的单元格用 live 垫底");
 // 多日 + 跨来源
 [st, j] = await get("site=Putnok&start=2026-10-20&end=2026-11-06");
 assert.equal(cell(j, "2026-10-20 12:00:00", "h60"), 6, "只有 hindcast 的日子");
 assert.equal(cell(j, "2026-11-06 09:00:00", "h15"), 5, "跨日");
-assert.equal(cell(j, "2026-11-05 12:00:00", "h15"), 11);
+assert.equal(cell(j, "2026-11-05 12:00:00", "h15"), 99);
+// 分界日之后：live 优先，缺的档才用 replay
+[st, j] = await get("site=Putnok&start=2026-12-01");
+assert.equal(st, 200);
+assert.equal(cell(j, "2026-12-01 12:00:00", "h15"), 1000, "分界日之后 live 优先于 replay");
+assert.equal(cell(j, "2026-12-01 12:00:00", "h30"), 2030, "live 缺这一档 -> replay");
+assert.equal(cell(j, "2026-12-01 12:00:00", "h60"), 1060);
 // 只读该来源能覆盖的月份
 reads.length = 0;
 [st, j] = await get("site=Putnok&start=2026-01-15&end=2026-01-15");
@@ -71,4 +80,4 @@ assert.equal(cell(j, "2026-11-07 11:00:00", "h15"), null, "只有 3 个 15min ->
 [st] = await get("site=Putnok&start=2026-13-45"); assert.equal(st, 400);
 [st] = await get("site=Putnok&start=2026-11-05&end=2026-11-01"); assert.equal(st, 400);
 [st] = await get("site=Putnok&start=2026-11-05&resolution=weekly"); assert.equal(st, 400);
-console.log("全部通过（单日 / 多日、逐单元格 live > replay > hindcast、无提前量回退、hourly 4 个齐全、按月份少读 R2、参数校验）");
+console.log("全部通过（单日 / 多日、逐单元格按日期分段的来源顺序、无提前量回退、hourly 4 个齐全、按月份少读 R2、参数校验）");

@@ -102,6 +102,16 @@ tr.total td { font-weight: 700; background: #fafbfc; }
     </div>
 
     <div class="chart-card">
+      <div class="chart-card-header">
+        <div>
+          <h3 id="fullTitle">Meter vs Theoretical vs EB reference at ≥95 setpoint</h3>
+          <div class="subtitle">Only 15-min intervals where the inverter setpoint is ≥ 95 %. Uses the Daily / Weekly / Monthly and Year selection above.</div>
+        </div>
+      </div>
+      <div id="chartFull" style="width:100%;height:420px;"></div>
+    </div>
+
+    <div class="chart-card">
       <div class="chart-card-header" style="margin-bottom:10px;align-items:center;">
         <div><h3>Summary</h3></div>
       </div>
@@ -121,7 +131,7 @@ const $ = id => document.getElementById(id);
 const URLQ = new URLSearchParams(location.search);
 const qget = (k, ok) => { const v = URLQ.get(k); return v != null && ok(v) ? v : null; };
 function syncUrl() {
-  try { const p = new URLSearchParams(); for (const [k, v] of Object.entries({ site: state.site, year: state.year, freq: state.freq, loss: state.loss || "", tol: state.tol })) if (v) p.set(k, v);
+  try { const p = new URLSearchParams(); for (const [k, v] of Object.entries({ site: state.site, year: state.year, freq: state.freq, loss: state.loss || "", tol: state.tol, thr: state.thr || "", op: state.op === "le" ? "" : state.op })) if (v) p.set(k, v);
     history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* the address bar is only a convenience */ }
 }
 const state = {
@@ -130,8 +140,12 @@ const state = {
   freq: qget("freq", v => ["daily", "weekly", "monthly"].includes(v)) || "daily",
   loss: +(qget("loss", v => v.trim() !== "" && Number.isFinite(+v) && +v >= 0 && +v < 100) ?? 0),   // optional loss applied to the vcom theoretical production (workbook: 1.8 %)
   tol: +(qget("tol", v => v.trim() !== "" && Number.isFinite(+v)) ?? 1),     // per-site, per-15-min threshold (workbook default 1 MWh)
+  thr: +(qget("thr", v => v.trim() !== "" && Number.isFinite(+v)) ?? 0),     // economic curtailment price threshold (EUR/MWh; workbook: 0)
+  op: qget("op", v => v === "lt" || v === "le") || "le",                      // "le": price <= threshold, "lt": price < threshold (workbook: <=)
 };
-let chart = null, price = null, params = {}, data = {}, notes = {}, cache = {};
+// Economic curtailment applies when the day-ahead price is below (or equal to) the threshold; an empty price counts as 0, as in the workbook.
+const econHit = pr => { const p = pr === undefined ? 0 : pr; return state.op === "lt" ? p < state.thr : p <= state.thr; };
+let chart = null, chartFull = null, price = null, params = {}, data = {}, notes = {}, cache = {};
 
 /* ── Loading ─────────────────────────────────────────────── */
 async function getText(url) {
@@ -208,7 +222,7 @@ async function load() {
 
 /* ── Calculation (one record per 15-min interval of a site) ── */
 function computeSite(site, year) {
-  const ck = site + year + "|" + state.loss; if (cache[ck]) return cache[ck];
+  const ck = site + year + "|" + state.loss + "|" + state.thr + "|" + state.op; if (cache[ck]) return cache[ck];
   const d = data[site], P = params[site], recs = [];
   let last = ""; for (const k of d.me.keys()) if (k > last) last = k;            // the workbook only has rows up to the last meter reading
   const keys = new Set([...d.th.keys(), ...d.me.keys()]);
@@ -222,18 +236,21 @@ function computeSite(site, year) {
     const M = d.me.get(k) || 0;                            // vcom theoretical production already includes the DC-to-AC limit; blank = 0
     const inp = d.inp.get(k) || {};
     const ref = inp.ref || 0, af = inp.af || 0, mt = inp.mt || 0;
-    const pr = price.get(k), econ = pr === undefined || pr <= 0 ? W : 0;        // economic curtailment = W (an empty price counts as <= 0, as in the workbook)
+    const econ = econHit(price.get(k)) ? W : 0;                                   // economic curtailment = W while the price is below (<=) the threshold
     const sp = d.inv.get(k);
     const U = sp === undefined ? 0 : (W <= sp * P.cap / 100 ? 0 : W - sp * P.cap / 100);   // inverter actions (MWh)
     const rem = sp > SETPOINT_LIMIT ? 0 : W - af - mt - M - econ;               // an empty setpoint is not > 95 -> calculated
-    recs.push({ k, date: k.slice(0, 10), T: W, M, ref, af, mt, econ, U, rem });
+    // theoretical (or EB reference) - inverter actions - economic curtailment - aFRR - maintenance - meter, only where the inverter is (nearly) uncurtailed (setpoint >= 95 %)
+    const gapOk = sp !== undefined && sp >= SETPOINT_LIMIT;
+    recs.push({ k, date: k.slice(0, 10), T: W, M, ref, af, mt, econ, U, rem, gapOk, gap: gapOk ? W - U - af - mt - M - econ : 0, gapRef: gapOk ? ref - U - af - mt - M - econ : 0 });
   }
   return (cache[ck] = { recs });
 }
-const emptyAgg = () => ({ T: 0, ref: 0, M: 0, af: 0, mt: 0, econ: 0, U: 0, pos: 0, neg: 0, n: 0 });
+const emptyAgg = () => ({ T: 0, ref: 0, M: 0, af: 0, mt: 0, econ: 0, U: 0, pos: 0, neg: 0, gap: 0, gapRef: 0, fT: 0, fM: 0, fR: 0, n: 0 });
 function addRec(g, r) {
   g.T += r.T; g.ref += r.ref; g.M += r.M; g.af += r.af; g.mt += r.mt; g.econ += r.econ; g.U += r.U;
   if (r.rem > state.tol) { if (r.rem > 0) g.pos += r.rem; else g.neg += r.rem; }   // only intervals above the tolerance are flagged ("check")
+  if (r.gapOk) { g.gap += r.gap; g.gapRef += r.gapRef; g.fT += r.T; g.fM += r.M; g.fR += r.ref; }
   g.n++;
 }
 function getISOWeek(dateStr) {
@@ -285,8 +302,26 @@ function renderChart() {
   return rows;
 }
 
+function renderFullChart() {
+  const rows = sortedEntries(aggregate(state.site, state.year, r => groupKey(r.date, state.freq)));
+  const x = rows.map(r => r[0]), col = k => rows.map(r => +r[1][k].toFixed(3));
+  if (!chartFull) { chartFull = echarts.init($("chartFull")); window.addEventListener("resize", () => chartFull.resize()); }
+  const ln = (name, k, color) => ({ name, type: 'line', data: col(k), symbol: x.length > 40 ? 'none' : 'circle', symbolSize: 6, lineStyle: { color, width: 1.8 }, itemStyle: { color } });
+  chartFull.setOption({
+    animation: false,
+    legend: { top: 0, textStyle: { color: '#6c757d' } },
+    grid: { left: 60, right: 30, top: 40, bottom: x.length > 60 ? 80 : 40 },
+    tooltip: { trigger: 'axis', valueFormatter: v => fmt(v) + " MWh" },
+    xAxis: { type: 'category', data: x, ...axisStyle, axisLabel: { color: '#6c757d', fontSize: 11, hideOverlap: true } },
+    yAxis: { type: 'value', name: 'MWh', nameTextStyle: { color: '#6c757d', fontSize: 11 }, ...axisStyle },
+    dataZoom: x.length > 60 ? [{ type: 'inside' }, { type: 'slider', height: 22, bottom: 14 }] : [],
+    series: [ln('Meter', 'fM', '#2c7fb8'), ln('Theoretical', 'fT', '#e67e22'), ln('EB reference', 'fR', '#27ae60')],
+  }, true);
+  $("fullTitle").textContent = `Meter vs Theoretical vs EB reference at ≥95 setpoint – ${state.site === "ALL" ? "All sites" : state.site}`;
+}
+
 /* ── Summary table (months of the selected year) ───────────── */
-const COLS = [["T", "Theoretical"], ["ref", "EB reference"], ["M", "Meter"], ["af", "aFRR"], ["mt", "Maintenance"], ["econ", "Economic curt."], ["U", "Inverter actions"], ["net", "Remaining"], ["pct", "Remaining (%)"]];
+const COLS = [["T", "Theoretical"], ["ref", "EB reference"], ["M", "Meter"], ["af", "aFRR"], ["mt", "Maintenance"], ["econ", "Economic curt."], ["U", "Inverter actions"], ["net", "Remaining"], ["pct", "Remaining (%)"], ["gap", "Theo. − Meter at ≥95 setpoint"], ["gapRef", "EB ref. − Meter at ≥95 setpoint"]];
 let sumRows = [];
 function renderTable() {
   const g = aggregate(state.site, state.year, r => r.date.slice(5, 7)), tot = emptyAgg();
@@ -299,7 +334,7 @@ function renderTable() {
   sumRows.push(["Year", tot]);
   const cell = (k, a) => {
     const v = k === "net" ? a.pos + a.neg : k === "pct" ? (a.T ? (a.pos + a.neg) / a.T * 100 : null) : a[k];
-    const cls = k === "net" || k === "pct" ? (v > 0.05 ? "pos" : v < -0.05 ? "neg" : "") : "";
+    const cls = k === "net" || k === "pct" || k === "gap" || k === "gapRef" ? (v > 0.05 ? "pos" : v < -0.05 ? "neg" : "") : "";
     return `<td class="${cls}">${k === "pct" ? (v == null ? "–" : v.toFixed(1) + "%") : fmt(v)}</td>`;
   };
   $("headRow").innerHTML = `<th>${state.year}</th>${COLS.map(c => `<th>${c[1]}</th>`).join("")}`;
@@ -365,7 +400,7 @@ function calcRow(i, key, irr, lastKey, priceCut) {
     if (sp !== undefined) R[g("sp")] = sp;
     if (me !== undefined) R[g("me")] = me;
     const lim = sp === undefined ? 0 : (w <= sp * P.cap / 100 ? 0 : w - P.cap * sp / 100);
-    const econ = pr === undefined || pr <= 0 ? w : 0;
+    const econ = econHit(pr) ? w : 0;
     const rem = sp !== undefined && sp > SETPOINT_LIMIT ? 0 : w - (inp.af || 0) - (inp.mt || 0) - (me || 0) - econ;
     const chk = rem > tol ? "check" : "", flag = chk === "check" ? rem : "";
     if (chk) any = true;
@@ -434,7 +469,7 @@ function dataSpecs() {
       { c: g("ref"), s: st(g("ref")) }, { c: g("sp"), s: st(g("sp")) },
       { c: g("u"), s: st(g("u")), f: r => { const sp = g("sp") + r, w = g("w") + r, cap = `$${g("u")}$6`; return `IF(${sp}="",0,(${w}<=(${sp}*${cap}/100))*0+(${w}>(${sp}*${cap}/100))*(-${cap}*${sp}/100+${w}))`; } },
       { c: g("af"), s: st(g("af")) }, { c: g("mt"), s: st(g("mt")) }, { c: g("me"), s: st(g("me")) },
-      { c: g("econ"), s: st(g("econ")), f: r => `IF(AY${r}<=0,${g("w")}${r},0)` },
+      { c: g("econ"), s: st(g("econ")), f: r => `IF(AY${r}${state.op === "lt" ? "<" : "<="}${state.thr},${g("w")}${r},0)` },
       { c: g("pct"), s: st(g("pct")), f: r => `IFERROR(IF(${g("flag")}${r}="",0,${g("flag")}${r})/${g("w")}${r},"")` },
       { c: g("rem"), s: st(g("rem")), f: r => `IF(${g("sp")}${r}>95,0,${g("w")}${r}-${g("af")}${r}-${g("mt")}${r}-${g("me")}${r}-${g("econ")}${r})` },
       { c: g("chk"), s: st(g("chk")), f: r => `IF(${g("rem")}${r}>${g("chk")}$5,"check","")` },
@@ -524,7 +559,7 @@ $("xlsxBtn").onclick = async () => {
 };
 
 /* ── Controls ────────────────────────────────────────────── */
-function render() { syncUrl(); renderChart(); renderTable(); renderStatus(); }
+function render() { syncUrl(); renderChart(); renderFullChart(); renderTable(); renderStatus(); }
 function buildControls() {
   const names = [["ALL", "All sites"], ...SITES.map(s => [s, s])];
   $("sites").innerHTML = names.map(([v, l]) => `<button data-site="${v}" class="${v === state.site ? "active" : ""}">${l}</button>`).join("");
@@ -533,10 +568,14 @@ function buildControls() {
   const ys = []; for (let y = THIS_YEAR; y >= FIRST_YEAR; y--) ys.push(y);
   $("yearSelect").innerHTML = ys.map(y => `<option value="${y}">${y}</option>`).join("");
   $("yearSelect").value = state.year;
-  const PARAMS = { T: ["Loss (%)", "loss", "0", "0.1", "100"], net: ["Tolerance (MWh)", "tol", "", "0.1", ""] };   // each input sits above the column it changes
-  $("paramRow").innerHTML = `<th class="param"></th>` + COLS.map(c => PARAMS[c[0]] ? `<th class="param"><span class="plabel">${PARAMS[c[0]][0]}</span><input class="pinput" id="${PARAMS[c[0]][1]}" type="number" step="0.1"></th>` : `<th class="param"></th>`).join("");
+  const PARAMS = { econ: ["Price (EUR/MWh) / condition", "thr", "", "0.1", ""], T: ["Loss (%)", "loss", "0", "0.1", "100"], net: ["Tolerance (MWh)", "tol", "", "0.1", ""] };   // each input sits above the column it changes
+  $("paramRow").innerHTML = `<th class="param"></th>` + COLS.map(c => PARAMS[c[0]] ? `<th class="param"><span class="plabel">${PARAMS[c[0]][0]}</span><span style="display:inline-flex;gap:4px;align-items:center">${c[0] === "econ" ? `<select class="ctrl-select" id="op" style="height:32px;padding:0 4px" title="Economic curtailment when day-ahead price is below (or equal to) the amount"><option value="le">&lt;=</option><option value="lt">&lt;</option></select>` : ""}<input class="pinput" id="${PARAMS[c[0]][1]}" type="number" step="0.1"></span></th>` : `<th class="param"></th>`).join("");
   $("loss").value = state.loss;
   $("loss").oninput = e => { const v = parseFloat(e.target.value); if (Number.isFinite(v) && v >= 0 && v < 100) { state.loss = v; render(); } };
+  $("thr").value = state.thr;
+  $("thr").oninput = e => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) { state.thr = v; render(); } };
+  $("op").value = state.op;
+  $("op").onchange = e => { state.op = e.target.value; render(); };
   $("tol").value = state.tol;
   $("tol").oninput = e => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) { state.tol = v; render(); } };
   $("yearSelect").onchange = e => { state.year = e.target.value; render(); };

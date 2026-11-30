@@ -241,9 +241,9 @@ function computeSite(site, year) {
     const sp = d.inv.get(k);
     const U = sp === undefined ? 0 : (W <= sp * P.cap / 100 ? 0 : W - sp * P.cap / 100);   // inverter actions (MWh)
     const rem = sp > SETPOINT_LIMIT ? 0 : W - af - mt - M - econ;               // an empty setpoint is not > 95 -> calculated
-    // theoretical (or EB reference) - inverter actions - economic curtailment - aFRR - maintenance - meter, only where the inverter is (nearly) uncurtailed (setpoint >= the chosen threshold, default 95 %)
+    // theoretical (or EB reference) - economic curtailment - aFRR - maintenance - meter, only where the inverter is (nearly) uncurtailed (setpoint >= the chosen threshold, default 95 %)
     const gapOk = sp !== undefined && sp >= state.sp;
-    recs.push({ k, date: k.slice(0, 10), T: W, M, ref, af, mt, econ, U, rem, gapOk, gap: gapOk ? W - U - af - mt - M - econ : 0, gapRef: gapOk ? ref - U - af - mt - M - econ : 0 });
+    recs.push({ k, date: k.slice(0, 10), T: W, M, ref, af, mt, econ, U, rem, gapOk, gap: gapOk ? W - af - mt - M - econ : 0, gapRef: gapOk ? ref - af - mt - M - econ : 0 });
   }
   return (cache[ck] = { recs });
 }

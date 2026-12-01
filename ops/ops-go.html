@@ -206,7 +206,7 @@ function renderDue() {
     const S = ds.reduce((a, d) => a + d.sig, 0), D = ds.reduce((a, d) => a + d.del, 0), U = S - D, P = +y <= THIS_YEAR ? stock(+y) : null;
     out += `<tr class="total"><td class="l">${y} total</td><td>${nf(S, 0)}</td><td>${nf(D, 0)}</td><td class="${U > 0.005 ? "neg" : "zero"}">${nf(U, 0)}</td>`
       + (PR == null ? `<td>–</td>` : `<td>${nf(PR, 0)}${+y === THIS_YEAR ? ' <span class="zero" style="font-weight:400">(to date)</span>' : ""}</td>`)
-      + (P == null ? `<td>–</td>` : `<td class="${cls(P)}">${sgn(P)}</td>`) + `<td></td></tr>`;
+      + (+y < THIS_YEAR ? `<td></td>` : P == null ? `<td>–</td>` : `<td class="${cls(P)}">${sgn(P)}</td>`) + `<td></td></tr>`;
   });
   $("dueTable").innerHTML = `<tr><th class="l">Delivery date</th><th>Signed GO (MWh)</th><th>Delivered GO (MWh)</th><th>Yet-to-be-delivered GO (MWh)</th><th title="Meter production of the five sites in the year (2024: Aug–Dec; current year: complete months to date; months whose GO are still pending are left out)">Production (MWh)</th><th title="GO in hand at the end of the year that can still be delivered: what is left of the production of this year and of the previous year (five sites, complete months, without the pending months) after the deliveries made up to the end of the year. GO older than that are not counted.">Available to deliver (MWh)</th><th class="l">Buyer</th></tr>` + out;
   $("dueTable").querySelectorAll("tr.pick").forEach(tr => tr.onclick = () => pickDue(tr.dataset.key));

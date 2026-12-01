@@ -130,7 +130,7 @@ tr.closed .sig { opacity: .55; }
         <div class="btn-group-inline"><button id="prev" title="Previous day">&lsaquo;</button><button id="today" title="Today">Today</button><button id="next" title="Next day">&rsaquo;</button></div>
         <input type="date" id="date">
       </div></div>
-    <div class="control-group"><label>Site</label><div class="btn-group-inline" id="sites"></div></div>
+    <div class="control-group" id="siteBox"><label>Site</label><div class="btn-group-inline" id="sites"></div></div>
     <div class="control-group"><label>Min. adjustment, MW</label>
       <input type="text" id="thr" inputmode="decimal" autocomplete="off" title="A remaining gap smaller than this is shown as Hold"></div>
     <label class="check"><input type="checkbox" id="day" checked> Daylight only</label>
@@ -141,7 +141,7 @@ tr.closed .sig { opacity: .55; }
   <div class="body">
     <div class="term">
       <div class="term-head">
-        <span class="ttl">Intraday 15-min contracts <small>HUPX local quarterly product · volume only · UST forecast with 60 min lead</small></span>
+        <span class="ttl">Putnok · intraday 15-min contracts <small>HUPX local quarterly product · volume only · UST forecast with 60 min lead</small></span>
         <span class="stat">Position<b id="sPos">–</b></span>
         <span class="stat">To sell<b class="g" id="sSell">–</b></span>
         <span class="stat">To buy<b class="r" id="sBuy">–</b></span>
@@ -182,13 +182,12 @@ tr.closed .sig { opacity: .55; }
       is <span class="g">Open</span> from then until the gate, and <span class="m">Closed</span> after: a decision window of about 19 minutes per quarter.
       <b>Gate</b>: 15 min before the quarter starts, from the HUPX product page; the cross-border quarterly product may use a different gate, check the current Market Rules (Annex III.B).
       <b>Remaining</b> = UST &minus; position; <b>Signal</b> is Sell above +threshold, Buy below &minus;threshold, otherwise Hold. Nothing is sent to the market from this page.
-      All sites: sums of the five sites; a quarter counts only if every site has a value.
     </p>
   </div>
 </div>
 
 <script>
-const SITES = ["Putnok", "Serenyfalva", "Sajokaza", "Szuhakálló 1", "Szuhakálló 2"];
+const SITES = ["Putnok"];        // only Putnok for now; add sites here and the site selector and the "All sites" sum come back
 const HORIZONS = [15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225, 240];
 const LEAD = 60;                 // UST lead used for the decision, minutes before the quarter start
 const AVAIL_MIN = 34;            // an issue is available ~26 min after its issue time (+ a few minutes of sync): UST60 of a quarter is known from quarter start - 34 min
@@ -208,7 +207,7 @@ function syncUrl() {
     history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* only a convenience */ }
 }
 
-let scrolledFor = null, selected = "ALL", store = {}, chart, loadSeq = 0, timer = null, updatedAt = null, pick = null, userPicked = false, view = [], trades = [], perSite = {}, tab = "pos";
+let scrolledFor = null, selected = SITES[0], store = {}, chart, loadSeq = 0, timer = null, updatedAt = null, pick = null, userPicked = false, view = [], trades = [], perSite = {}, tab = "pos";
 
 // Budapest wall clock as "YYYY-MM-DD HH:MM:SS" (data timestamps are Budapest local time, so "now" must be too)
 function budapestNow() {
@@ -474,10 +473,11 @@ const repaint = () => { syncUrl(); paint(); };
 const choose = t => { pick = pick === t && userPicked ? pick : t; userPicked = true; paint(); };
 
 function init() {
-  $("sites").innerHTML = ["ALL", ...SITES].map(s => `<button data-s="${s}">${s === "ALL" ? "All sites" : s}</button>`).join("");
+  $("siteBox").style.display = SITES.length > 1 ? "" : "none";
+  $("sites").innerHTML = (SITES.length > 1 ? ["ALL", ...SITES] : SITES).map(s => `<button data-s="${s}">${s === "ALL" ? "All sites" : s}</button>`).join("");
   const markSite = () => document.querySelectorAll("#sites button").forEach(b => b.classList.toggle("active", b.dataset.s === selected));
   $("sites").onclick = e => { const b = e.target.closest("button"); if (!b) return; selected = b.dataset.s; markSite(); repaint(); };
-  const qs = qget("site", v => v === "ALL" || SITES.includes(v)); if (qs) selected = qs; markSite();
+  const qs = qget("site", v => (SITES.length > 1 && v === "ALL") || SITES.includes(v)); if (qs) selected = qs; markSite();
   const qt = qget("thr", v => isFinite(parseFloat(v))); $("thr").value = qt || String(DEFAULT_THR);
   $("date").value = qget("date", isDate) || budapestToday();
   const newDay = () => { pick = null; userPicked = false; schedule(0); };

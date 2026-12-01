@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Operations Trading</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<script src="/ops/nav.js"></script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f0f2f5; padding: 20px; }
+.container { max-width: 1600px; margin: 0 auto; background: white; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,.1); overflow: hidden; }
+
+.sub-nav { background: #f8f9fa; border-bottom: 2px solid #e6e9ed; padding: 0 30px; display: flex; }
+.sub-nav-link { display: inline-block; padding: 14px 22px; font-size: 14px; font-weight: 600; color: #6c757d; text-decoration: none;
+  border-bottom: 3px solid transparent; margin-bottom: -2px; transition: color .2s, border-color .2s; white-space: nowrap; cursor: pointer; }
+.sub-nav-link:hover { color: #2c3e50; }
+.sub-nav-link.active { color: #2c3e50; border-bottom-color: #2c3e50; }
+
+.controls { padding: 20px 30px; display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-end; background: #fff; border-bottom: 1px solid #e6e9ed; }
+.control-group { display: flex; flex-direction: column; gap: 6px; }
+.control-group label { font-size: 13px; font-weight: 600; color: #2c3e50; white-space: nowrap; }
+.control-group input[type=date], .control-group input[type=text] { font-family: inherit; height: 36px; padding: 0 12px; border: 1px solid #ccc; font-size: 14px; color: #2c3e50; background: #fff; border-radius: 6px; }
+.control-group input[type=text] { width: 90px; }
+.check { display: flex; align-items: center; gap: 6px; height: 36px; font-size: 13px; color: #2c3e50; cursor: pointer; white-space: nowrap; }
+.btn-group-inline { display: flex; border: 1px solid #ccc; border-radius: 6px; overflow: hidden; height: 36px; }
+.btn-group-inline button { padding: 0 13px; font-size: 13px; font-family: inherit; font-weight: 500; background: #fff; border: none; border-right: 1px solid #ccc; cursor: pointer; color: #555; transition: background .15s, color .15s; white-space: nowrap; }
+.btn-group-inline button:last-child { border-right: none; }
+.btn-group-inline button:hover { background: #f0f2f5; color: #2c3e50; }
+.btn-group-inline button.active { background: #2c3e50; color: #fff; }
+.status { padding: 10px 30px 0; font-size: 13px; color: #888; min-height: 28px; }
+.status.err { color: #e74c3c; }
+
+.body { padding: 14px 30px 30px; display: flex; flex-direction: column; gap: 24px; }
+.chart-card { background: #fff; border-radius: 8px; border: 1px solid #e6e9ed; padding: 16px; }
+.chart-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.chart-card-header h3 { font-size: 18px; font-weight: 500; color: #2c3e50; border-left: 4px solid #2c3e50; padding-left: 12px; margin: 0; line-height: 1.3; }
+.chart-card-header .subtitle { font-size: 12px; color: #888; margin-top: 4px; padding-left: 16px; }
+.note { font-size: 12px; color: #888; line-height: 1.6; margin-top: 10px; }
+.note code, .banner code { background: #f3f5f7; padding: 0 4px; border-radius: 3px; }
+.banner { padding: 9px 12px; background: #fff8e6; border: 1px solid #f3dfa2; border-radius: 6px; font-size: 12.5px; color: #7a5c00; line-height: 1.6; }
+#chart { height: 480px; }
+
+/* ── contract terminal (same look as the other ops tables) ── */
+.term { background: #fff; color: #2c3e50; font-size: 13px; border: 1px solid #e6e9ed; border-radius: 8px; overflow: hidden; }
+.term-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; padding: 14px 16px; background: #fff; border-bottom: 1px solid #e6e9ed; }
+.term-head .ttl { font-size: 18px; font-weight: 500; color: #2c3e50; border-left: 4px solid #2c3e50; padding-left: 12px; line-height: 1.3; }
+.term-head .ttl small { display: block; font-size: 12px; font-weight: 400; color: #888; margin-top: 2px; }
+.stat { color: #888; font-size: 12px; } .stat b { color: #2c3e50; font-size: 14px; font-weight: 600; margin-left: 4px; font-variant-numeric: tabular-nums; }
+.stat b.g { color: #1e8449; } .stat b.r { color: #c0392b; } .stat b.o { color: #e67e22; }
+.clock { margin-left: auto; font-size: 13px; color: #888; font-variant-numeric: tabular-nums; }
+.tscroll { overflow: auto; max-height: 560px; }
+.term table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.term th, .term td { padding: 8px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid #eef0f3; }
+.term th { position: sticky; top: 0; z-index: 1; background: #f3f5f7; color: #4a5560; font-weight: 600; font-size: 12px; }
+.term th:first-child, .term td:first-child, .term th.l, .term td.l { text-align: left; }
+.term td.c, .term th.c { text-align: center; }
+.term tbody tr { cursor: pointer; }
+.term tbody tr:hover td { background: #f7f9fb; }
+.term tbody tr.sel td { background: #f1f4ff; }
+.term tbody tr.next td { background: #fff4e0; }
+.term tbody tr.next td:first-child { box-shadow: inset 3px 0 0 #e67e22; }
+.term tr.closed td { color: #aaa; }
+.term .code { color: #2c3e50; font-weight: 600; }
+.term tr.closed .code { color: #aaa; font-weight: 400; }
+.term .hidx { color: #aaa; font-size: 11px; font-weight: 400; margin-left: 4px; }
+.g { color: #1e8449; } .r { color: #c0392b; } .o { color: #e67e22; } .m { color: #aaa; }
+.sig { display: inline-block; min-width: 82px; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; text-align: center; }
+.sig.sell { background: #e3f4e9; color: #1e8449; } .sig.buy { background: #fbe7e4; color: #c0392b; }
+.sig.hold { background: #eef0f3; color: #7b8794; } .sig.none { color: #ccc; }
+tr.closed .sig { opacity: .55; }
+.st { font-size: 12px; } .st.open { color: #1e8449; font-weight: 600; } .st.wait { color: #e67e22; } .st.closed { color: #aaa; }
+
+.term-bottom { display: grid; grid-template-columns: minmax(0, 1fr) 380px; border-top: 1px solid #e6e9ed; }
+.tabs { display: flex; padding: 0 12px; background: #f8f9fa; border-bottom: 2px solid #e6e9ed; }
+.tabs button { background: none; border: none; border-bottom: 3px solid transparent; margin-bottom: -2px; color: #6c757d; font: inherit; font-size: 14px; font-weight: 600; padding: 12px 20px; cursor: pointer; }
+.tabs button:hover { color: #2c3e50; }
+.tabs button.on { color: #2c3e50; border-bottom-color: #2c3e50; }
+.pane { max-height: 360px; overflow: auto; }
+.ticket { border-left: 1px solid #e6e9ed; padding: 14px 16px; background: #fafbfc; }
+.ticket h4 { font-size: 12px; font-weight: 600; color: #4a5560; margin: 0 0 8px; }
+.ticket .big { font-size: 16px; font-weight: 600; color: #2c3e50; }
+.ticket .row { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid #eef0f3; font-size: 12.5px; }
+.ticket .row span:first-child { color: #888; }
+.ticket .dir { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin: 10px 0; border: 1px solid #ccc; border-radius: 6px; overflow: hidden; }
+.ticket .dir div { text-align: center; padding: 7px 0; background: #fff; color: #aaa; font-weight: 600; }
+.ticket .dir div + div { border-left: 1px solid #ccc; }
+.ticket .dir div.on.sell { background: #1e8449; color: #fff; }
+.ticket .dir div.on.buy { background: #c0392b; color: #fff; }
+.ticket .vol { display: flex; align-items: baseline; justify-content: space-between; background: #fff; border: 1px solid #e6e9ed; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; }
+.ticket .vol b { font-size: 22px; color: #2c3e50; font-variant-numeric: tabular-nums; } .ticket .vol span { color: #888; font-size: 12px; font-weight: 400; }
+.ticket .go { width: 100%; margin-top: 10px; padding: 9px 0; border: 1px solid #ccc; border-radius: 6px; background: #f3f5f7; color: #aaa; font: inherit; font-weight: 600; cursor: not-allowed; }
+.ticket pre { background: #f3f5f7; border: 1px solid #e6e9ed; border-radius: 6px; padding: 8px 10px; font-size: 11.5px; line-height: 1.45; color: #4a5560; overflow-x: auto; margin: 6px 0 8px; font-family: Consolas, 'SF Mono', monospace; }
+.ticket .sub { margin-top: 16px; }
+.ticket table { width: 100%; font-size: 12px; border-collapse: collapse; }
+.ticket th, .ticket td { padding: 4px 6px; background: none; position: static; }
+.ticket th { background: #f3f5f7; }
+.ticket tr.sel td { background: #f1f4ff; font-weight: 600; }
+.tag { display: inline-block; min-width: 62px; padding: 2px 7px; border-radius: 4px; font-size: 11.5px; font-weight: 600; text-align: center; }
+.tag.sell { background: #e3f4e9; color: #1e8449; } .tag.buy { background: #fbe7e4; color: #c0392b; }
+.tag.st-booked { background: #e3f4e9; color: #1e8449; } .tag.st-pending { background: #fdf1e1; color: #b9770e; } .tag.st-quoted { background: #e8effd; color: #2563eb; } .tag.st-expired { background: #eef0f3; color: #7b8794; }
+.empty { padding: 18px; text-align: center; color: #888; }
+
+@media (max-width: 1100px) { .term-bottom { grid-template-columns: 1fr; } .ticket { border-left: none; border-top: 1px solid #e6e9ed; } }
+@media (max-width: 700px) {
+  body { padding: 8px; }
+  .controls { flex-direction: column; align-items: stretch; padding: 16px; }
+  .body { padding: 16px; }
+  .sub-nav { padding: 0 10px; overflow-x: auto; }
+  .sub-nav-link { padding: 14px 14px; font-size: 13px; }
+}
+</style>
+</head>
+<body>
+<div class="container">
+
+  <div class="sub-nav">
+    <a class="sub-nav-link" href="/ops/overview">Overview</a>
+    <a class="sub-nav-link" href="/ops/capture-price">Capture Price</a>
+    <a class="sub-nav-link" href="/ops/imbalance">Imbalance</a>
+    <a class="sub-nav-link" href="/ops/go">GO</a>
+    <a class="sub-nav-link" href="/ops/id-curtailment">ID Curtailment</a>
+    <a class="sub-nav-link active" href="/ops/trading">Trading</a>
+  </div>
+
+  <div class="controls">
+    <div class="control-group"><label>Delivery day</label>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <div class="btn-group-inline"><button id="prev" title="Previous day">&lsaquo;</button><button id="today" title="Today">Today</button><button id="next" title="Next day">&rsaquo;</button></div>
+        <input type="date" id="date">
+      </div></div>
+    <div class="control-group" id="siteBox"><label>Site</label><div class="btn-group-inline" id="sites"></div></div>
+    <div class="control-group"><label>Min. adjustment, MW</label>
+      <input type="text" id="thr" inputmode="decimal" autocomplete="off" title="A remaining gap smaller than this is shown as Hold"></div>
+    <label class="check"><input type="checkbox" id="day" checked> Daylight only</label>
+    <label class="check"><input type="checkbox" id="sim" checked> Simulated intraday deals</label>
+  </div>
+  <div class="status" id="status"></div>
+
+  <div class="body">
+    <div class="term">
+      <div class="term-head">
+        <span class="ttl">Putnok · intraday 15-min contracts <small>HUPX local quarterly product · volume only · UST forecast with 60 min lead</small></span>
+        <span class="stat">Position<b id="sPos">–</b></span>
+        <span class="stat">To sell<b class="g" id="sSell">–</b></span>
+        <span class="stat">To buy<b class="r" id="sBuy">–</b></span>
+        <span class="stat">Next<b class="o" id="sNext">–</b></span>
+        <span class="clock" id="clock"></span>
+      </div>
+      <div class="tscroll"><table id="tbl"></table></div>
+
+      <div class="term-bottom">
+        <div>
+          <div class="tabs"><button data-tab="pos" class="on">Positions</button><button data-tab="log">Deals</button></div>
+          <div class="pane"><table id="pane"></table></div>
+        </div>
+        <div class="ticket" id="ticket"></div>
+      </div>
+    </div>
+
+    <div class="banner" id="simBanner">Intraday deals are <b>simulated</b> after the Axpo DMA flow: for each quarter one <i>requestQuote</i> goes out 18&ndash;32 min before it starts (right after the 60-min-lead UST is available),
+      the offer is valid for 5 min, <i>acceptQuote</i> follows 1&ndash;3 min later (about 1 in 10 offers is let expire), the deal shows <code>confirmedBooked = false</code> and is booked 8&ndash;15 min after the acceptance.
+      The volume is 60&ndash;100% of the gap between the position and the UST forecast, in 0.1 MW lots (the HUPX minimum lot). Accepted deals (booked or pending) count towards the position. Same day and site always give the same deals.</div>
+
+    <div class="chart-card">
+      <div class="chart-card-header">
+        <div><h3>Position vs forecast</h3>
+          <div class="subtitle">MW per 15-min contract (MWh = MW × 0.25) · Budapest local time, quarter start · click a bar to select a contract</div></div>
+      </div>
+      <div id="chart"></div>
+      <p class="note">
+        Bars = volume being sold = <b>DA bid</b> (grey) <b>+ sold</b> intraday (green, on top) <b>&minus; bought back</b> (light red, the part taken off the top of the DA bar). Orange line = <b>UST forecast, 60 min lead</b>.
+        Bottom panel = <b>UST &minus; position</b>: above zero the plant is expected to produce more than it has sold, so <b>sell</b>; below zero, <b>buy</b> back. Gaps below the minimum adjustment are grey. Dotted line = now, shaded = gate already closed.
+      </p>
+    </div>
+
+    <p class="note" style="margin-top:0">
+      <b>Contract</b>: the HUPX local quarterly intraday product (<code>Quarter_Hour_Power_Local</code>), one per 15-minute delivery period, code <code>HU</code> + date + start time + <code>Q</code>. The volume is the average power of the quarter in MW (MWh = MW &times; 0.25);
+      DA and UST come as kWh per 15 min and are converted with MW = kWh / 250. The minimum lot is 0.1 MW.
+      <b>UST 60</b>: the forecast issued 60 min before the quarter starts. An issue is available about 26 min after its issue time, so a contract shows <span class="o">Waiting</span> until then (quarter start &minus; 34 min),
+      is <span class="g">Open</span> from then until the gate, and <span class="m">Closed</span> after: a decision window of about 19 minutes per quarter.
+      <b>Gate</b>: 15 min before the quarter starts, from the HUPX product page; the cross-border quarterly product may use a different gate, check the current Market Rules (Annex III.B).
+      <b>Remaining</b> = UST &minus; position; <b>Signal</b> is Sell above +threshold, Buy below &minus;threshold, otherwise Hold. Nothing is sent to the market from this page.
+    </p>
+  </div>
+</div>
+
+<script>
+const SITES = ["Putnok"];        // only Putnok for now; add sites here and the site selector and the "All sites" sum come back
+const HORIZONS = [15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225, 240];
+const LEAD = 60;                 // UST lead used for the decision, minutes before the quarter start
+const AVAIL_MIN = 34;            // an issue is available ~26 min after its issue time (+ a few minutes of sync): UST60 of a quarter is known from quarter start - 34 min
+const GATE_MIN = 15;             // HUPX local quarterly product (Quarter_Hour_Power_Local): gate closure 15 min before the delivery period starts
+const DEFAULT_THR = 0.5;         // MW
+const REFRESH_MS = 120000;
+const LADDER = [240, 210, 180, 150, 120, 105, 90, 75, 60, 45];   // leads shown in the ticket
+// Simulated deal: one requestQuote 18-32 min before the quarter, on the UST60 gap. Axpo DMA flow: offer valid 5 min -> acceptQuote -> confirmedBooked=false -> booked later.
+const SIM_MIN_GAP = 0.6;         // MW per site and quarter: smaller gaps are not traded
+const QUOTE_VALID_MIN = 5, ACCEPT_AFTER = [1, 3], BOOK_AFTER = [8, 15], EXPIRE_SHARE = 0.1, REQ_BEFORE = [32, 18];
+const $ = id => document.getElementById(id);
+const URLQ = new URLSearchParams(location.search);
+const qget = (k, ok) => { const v = URLQ.get(k); return v != null && ok(v) ? v : null; };
+const isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && new Date(v + "T00:00:00Z").toISOString().slice(0, 10) === v;
+function syncUrl() {
+  try { const p = new URLSearchParams({ site: selected, date: $("date").value, thr: $("thr").value });
+    history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* only a convenience */ }
+}
+
+let scrolledFor = null, selected = SITES[0], store = {}, chart, loadSeq = 0, timer = null, updatedAt = null, pick = null, userPicked = false, view = [], trades = [], perSite = {}, tab = "pos";
+
+// Budapest wall clock as "YYYY-MM-DD HH:MM:SS" (data timestamps are Budapest local time, so "now" must be too)
+function budapestNow() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Budapest", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    .formatToParts(new Date()).map(x => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
+}
+const budapestToday = () => budapestNow().slice(0, 10);
+const addDays = (iso, n) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const minutes = s => Date.parse(s.replace(" ", "T") + "Z") / 60000;      // wall-clock string -> minutes (a wall-clock difference, not real elapsed time on DST days)
+const hm = m => new Date(m * 60000).toISOString().slice(11, 16);
+const nf = (v, d = 2) => v == null || isNaN(v) ? "–" : v.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d });
+const sgn = (v, d = 2) => v == null || isNaN(v) ? "–" : (v > 0 ? "+" : "") + nf(v, d);
+const thr = () => { const v = parseFloat(String($("thr").value).replace(",", ".")); return isFinite(v) && v >= 0 ? v : DEFAULT_THR; };
+const code = t => `HU${t.slice(2, 4)}${t.slice(5, 7)}${t.slice(8, 10)}.${t.slice(11, 13)}${t.slice(14, 16)}Q`;
+function setStatus(text, err = false) { $("status").className = err ? "status err" : "status"; $("status").textContent = text; }
+function fmtLeft(m) {
+  if (m <= 0) return "Closed";
+  const h = Math.floor(m / 60), mm = Math.round(m % 60);
+  return h ? `${h} h ${mm} min` : `${mm} min`;
+}
+
+// deterministic pseudo-random in [0,1) from a string (same day / site / quarter -> same number)
+function rand01(str) {
+  let h = 1779033703 ^ str.length;
+  for (let i = 0; i < str.length; i++) { h = Math.imul(h ^ str.charCodeAt(i), 3432918353); h = (h << 13) | (h >>> 19); }
+  h = Math.imul(h ^ (h >>> 16), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+// ───────────── data ─────────────
+async function fetchDay(site, date) {
+  const r = await fetch(`/ops/api/ust-range?site=${encodeURIComponent(site)}&start=${date}&end=${date}&resolution=15min`, { credentials: "same-origin" });
+  if (r.status === 401) { location.href = "/ops/login?next=" + encodeURIComponent(location.pathname + location.search); throw new Error("Session expired"); }
+  if (r.status === 404) return null;
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`${site}: ${j.error || r.status}`);
+  return j;       // rows: [Date, theoretical_kwh, da_kwh, h15 ... h240]
+}
+
+// One site -> 15-min contracts [{t, da, ust, sold, bought, pend, fills}] in MW (HUPX local quarterly product, volume = average power of the quarter; MWh = MW x 0.25).
+// The data are kWh per 15 min, so MW = kWh / 250. UST with lead L: the forecast of the quarter issued L min before it starts (null until that issue exists).
+function siteSeries(site, payload, L, nowMin, withSim) {
+  const j = HORIZONS.indexOf(L);
+  return payload.rows.map(r => {
+    const t = r[0], T = minutes(t);
+    const da = r[2] == null ? null : r[2] / 250;
+    const ust = j < 0 || r[3 + j] == null ? null : r[3 + j] / 250;
+    const x = { t, da, ust, sold: 0, bought: 0, pend: 0, fills: [] };
+    if (withSim && da != null && ust != null) {
+      const key = `${t.slice(0, 10)}|${site}|${t}`;
+      const at = T - REQ_BEFORE[0] + (REQ_BEFORE[0] - REQ_BEFORE[1]) * rand01(key + "|r");   // requestQuote time
+      const gap = ust - da;
+      if (at <= nowMin && Math.abs(gap) >= SIM_MIN_GAP) {
+        const vol = Math.round(Math.abs(gap) * (0.6 + 0.4 * rand01(key + "|f")) * 10) / 10;   // 0.1 MW lots (HUPX minimum lot)
+        if (vol > 0) {
+          const side = gap > 0 ? "sell" : "buy";
+          const validThrough = at + QUOTE_VALID_MIN;
+          const acceptedAt = at + ACCEPT_AFTER[0] + (ACCEPT_AFTER[1] - ACCEPT_AFTER[0]) * rand01(key + "|a");
+          const bookedAt = acceptedAt + BOOK_AFTER[0] + (BOOK_AFTER[1] - BOOK_AFTER[0]) * rand01(key + "|b");
+          const expired = rand01(key + "|e") < EXPIRE_SHARE;         // quote not accepted in time -> no deal
+          let status;
+          if (expired) status = nowMin > validThrough ? "expired" : "quoted";
+          else if (nowMin < acceptedAt) status = "quoted";            // offer received, still deciding
+          else if (nowMin < bookedAt) status = "pending";             // accepted, confirmedBooked = false
+          else status = "booked";                                     // confirmedBooked = true
+          if (status === "pending" || status === "booked") {          // accepted deals count towards the position
+            if (side === "sell") x.sold += vol; else x.bought += vol;
+            if (status === "pending") x.pend += vol;
+          }
+          x.fills.push({ at, t, site, side, vol, status, validThrough, acceptedAt, bookedAt });
+        }
+      }
+    }
+    return x;
+  });
+}
+// All sites: sum per quarter; a value counts only if every site has it.
+function series() {
+  const withSim = $("sim").checked;
+  const sites = selected === "ALL" ? SITES : [selected];
+  if (sites.some(s => !store[s])) return null;
+  const nowMin = minutes(budapestNow());
+  perSite = {}; trades = [];
+  const per = sites.map(s => { const rows = siteSeries(s, store[s], LEAD, nowMin, withSim); perSite[s] = new Map(rows.map(x => [x.t, x])); return rows; });
+  const m = new Map();
+  per.forEach(rows => rows.forEach(x => {
+    let o = m.get(x.t); if (!o) { o = { t: x.t, da: 0, ust: 0, nd: 0, nu: 0, sold: 0, bought: 0, pend: 0 }; m.set(x.t, o); }
+    if (x.da != null) { o.da += x.da; o.nd++; }
+    if (x.ust != null) { o.ust += x.ust; o.nu++; }
+    o.sold += x.sold; o.bought += x.bought; o.pend += x.pend; trades.push(...x.fills);
+  }));
+  const need = sites.length;
+  let rows = [...m.values()].sort((a, b) => a.t < b.t ? -1 : 1).map(o => ({
+    t: o.t, da: o.nd === need ? o.da : null, ust: o.nu === need ? o.ust : null, sold: o.sold, bought: o.bought, pend: o.pend }));
+  if ($("day").checked) rows = rows.filter(x => (x.da || 0) > 0 || (x.ust || 0) > 0);
+  trades.sort((a, b) => b.at - a.at);
+  return rows;
+}
+
+// position = DA + sold - bought (the volume we are committed to deliver); remaining = UST - position
+function decorate(rows) {
+  const now = minutes(budapestNow()), th = thr();
+  let nextT = null;
+  rows.forEach(x => {
+    const H = minutes(x.t);
+    x.pos = x.da == null ? null : x.da + x.sold - x.bought;
+    x.adj = x.pos != null && x.ust != null ? x.ust - x.pos : null;
+    x.dgap = x.da != null && x.ust != null ? x.ust - x.da : null;      // UST60 vs DA: what the decision rule saw
+    x.act = x.adj == null ? "none" : Math.abs(x.adj) < th ? "hold" : x.adj > 0 ? "sell" : "buy";
+    x.left = H - GATE_MIN - now;                                        // minutes until the gate closes; <= 0 = closed
+    x.closed = x.left <= 0;
+    x.state = x.closed ? "closed" : x.ust == null ? "wait" : "open";
+    x.availAt = H - AVAIL_MIN;
+    if (x.state === "open" && (x.act === "sell" || x.act === "buy") && nextT == null) nextT = x.t;
+  });
+  rows.forEach(x => { x.next = x.t === nextT; });
+  return rows;
+}
+
+// ───────────── paint ─────────────
+function paint() {
+  const raw = series();
+  if (!raw) { $("tbl").innerHTML = ""; $("pane").innerHTML = ""; $("ticket").innerHTML = ""; chart.clear(); return; }
+  view = decorate(raw);
+  if (!view.some(x => x.t === pick)) { pick = null; userPicked = false; }
+  if (!pick) { const n = view.find(x => x.next) || view.find(x => x.state === "open") || view.find(x => !x.closed); pick = n ? n.t : null; }
+  $("simBanner").style.display = $("sim").checked ? "" : "none";
+  $("clock").textContent = "Budapest " + budapestNow().slice(11, 19);
+  paintHead(view); paintTable(view); paintPane(); paintTicket(); paintChart(view);
+}
+function paintHead(rows) {
+  const ok = rows.filter(x => x.da != null);
+  const pos = ok.reduce((a, x) => a + x.pos, 0) / 4, da = ok.reduce((a, x) => a + x.da, 0) / 4;     // MW per quarter -> MWh
+  const open = rows.filter(x => x.state === "open" && (x.act === "sell" || x.act === "buy"));
+  const sS = open.filter(x => x.act === "sell").reduce((a, x) => a + x.adj, 0), sB = open.filter(x => x.act === "buy").reduce((a, x) => a + x.adj, 0);
+  const nxt = rows.find(x => x.next);
+  $("sPos").textContent = `${nf(pos)} MWh (DA ${nf(da)})`;
+  $("sSell").textContent = `${nf(sS / 4)} MWh · ${open.filter(x => x.act === "sell").length} × 15 min`;
+  $("sBuy").textContent = `${nf(Math.abs(sB) / 4)} MWh · ${open.filter(x => x.act === "buy").length} × 15 min`;
+  $("sNext").textContent = nxt ? `${nxt.t.slice(11, 16)} ${nxt.act === "sell" ? "SELL" : "BUY"} ${nf(Math.abs(nxt.adj), 1)} MW · gate in ${fmtLeft(nxt.left)}` : (rows.some(x => x.state === "wait") && $("date").value === budapestToday() ? "waiting for the next UST" : "–");
+}
+function paintTable(rows) {
+  const stTxt = x => x.state === "closed" ? `<span class="st closed">Closed</span>` : x.state === "open" ? `<span class="st open">Open · ${fmtLeft(x.left)}</span>` : `<span class="st wait">Waiting · UST from ${hm(x.availAt)}</span>`;
+  const sig = x => x.state === "wait" ? `<span class="sig none">–</span>` : `<span class="sig ${x.act}">${{ sell: "SELL " + nf(x.adj, 1), buy: "BUY " + nf(Math.abs(x.adj), 1), hold: "Hold", none: "–" }[x.act]}</span>`;
+  const body = rows.map(x => `<tr data-t="${x.t}" class="${x.closed ? "closed" : ""} ${x.next ? "next" : ""} ${x.t === pick ? "sel" : ""}">
+    <td class="code">${code(x.t)}</td><td class="l">${stTxt(x)}</td>
+    <td>${nf(x.da)}</td><td>${nf(x.ust)}</td><td class="${x.dgap > 0 ? "g" : x.dgap < 0 ? "r" : ""}">${sgn(x.dgap)}</td>
+    <td class="g">${x.sold ? "+" + nf(x.sold, 1) : ""}</td><td class="r">${x.bought ? "−" + nf(x.bought, 1) : ""}</td><td class="o">${x.pend ? nf(x.pend, 1) : ""}</td>
+    <td><b>${nf(x.pos)}</b></td><td class="${x.adj > 0 ? "g" : x.adj < 0 ? "r" : ""}">${sgn(x.adj)}</td>
+    <td class="c">${sig(x)}</td></tr>`).join("");
+  const keepTop = $("tbl").parentElement.scrollTop;
+  $("tbl").innerHTML = `<thead><tr><th>Contract</th><th class="l">Status</th><th>DA bid</th><th>UST 60</th><th>UST − DA</th><th>Sell</th><th>Buy</th><th>Pending</th><th>Position</th><th>Remaining</th><th class="c">Signal</th></tr></thead><tbody>${body || `<tr><td colspan="11" class="empty">No contracts to show.</td></tr>`}</tbody>`;
+  const box = $("tbl").parentElement, tr = $("tbl").querySelector("tr.sel");
+  if (scrolledFor !== $("date").value + selected && tr) { box.scrollTop = Math.max(0, tr.offsetTop - 140); scrolledFor = $("date").value + selected; }
+  else box.scrollTop = keepTop;
+}
+const statusTxt = f => ({ quoted: `quote open until ${hm(f.validThrough)}`, pending: `accepted ${hm(f.acceptedAt)}, not booked yet`, booked: `booked ${hm(f.bookedAt)}`, expired: "quote expired" }[f.status]);
+function paintPane() {
+  document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  const all = selected === "ALL";
+  if (tab === "pos") {
+    // like viewTotalPositions: per contract the buy and sell volumes of the intraday deals and the resulting position
+    const rows = view.filter(x => x.sold || x.bought);
+    $("pane").innerHTML = `<thead><tr><th>Contract</th><th>Delivery</th><th>DA sell, MW</th><th>Intraday sell</th><th>Intraday buy</th><th>Net position, MW</th><th>of which pending</th></tr></thead><tbody>` +
+      (rows.map(x => `<tr data-t="${x.t}" class="${x.t === pick ? "sel" : ""}"><td class="code">${code(x.t)}</td><td class="l">${x.t.slice(11, 16)}–${hm(minutes(x.t) + 15)}</td><td>${nf(x.da)}</td><td class="g">${nf(x.sold)}</td><td class="r">${nf(x.bought)}</td><td><b>${nf(x.pos)}</b></td><td class="o">${x.pend ? nf(x.pend) : ""}</td></tr>`).join("") ||
+        `<tr><td colspan="7" class="empty">${$("sim").checked ? "No intraday deals yet." : "Simulation is switched off."}</td></tr>`) + "</tbody>";
+  } else {
+    $("pane").innerHTML = `<thead><tr><th>Requested</th><th>Contract</th>${all ? "<th class='l'>Site</th>" : ""}<th class="c">Side</th><th>MW</th><th class="c">Status</th><th class="l">Detail</th></tr></thead><tbody>` +
+      (trades.slice(0, 150).map(f => `<tr data-t="${f.t}" class="${f.status === "expired" ? "closed" : ""} ${f.t === pick ? "sel" : ""}"><td>${hm(f.at)}</td><td class="code">${code(f.t)}</td>${all ? `<td class="l">${f.site}</td>` : ""}<td class="c"><span class="tag ${f.side}">${f.side === "sell" ? "SELL" : "BUY"}</span></td><td>${nf(f.vol, 1)}</td>
+        <td class="c"><span class="tag st-${f.status}">${{ quoted: "Quote open", pending: "Pending", booked: "Booked", expired: "Expired" }[f.status]}</span></td><td class="l m">${statusTxt(f)}</td></tr>`).join("") ||
+        `<tr><td colspan="7" class="empty">${$("sim").checked ? "No deals yet." : "Simulation is switched off."}</td></tr>`) + "</tbody>";
+  }
+}
+// Order ticket (display only): what would be requested for the selected contract, and how the forecast of that quarter moved with the lead time
+function paintTicket() {
+  const x = view.find(v => v.t === pick), el = $("ticket");
+  if (!x) { el.innerHTML = `<div class="empty">Select a contract.</div>`; return; }
+  const sites = selected === "ALL" ? SITES : [selected];
+  const reqs = sites.map(s => { const r = perSite[s] && perSite[s].get(x.t); if (!r || r.ust == null || r.da == null) return null;
+    const g = r.ust - (r.da + r.sold - r.bought); return { site: s, g, vol: Math.round(Math.abs(g) * 10) / 10 }; }).filter(r => r && r.vol >= 0.1);
+  const side = x.act === "sell" || x.act === "buy" ? x.act : null;
+  const H = minutes(x.t);
+  const stats = [["Delivery", `${x.t.slice(0, 10)} ${x.t.slice(11, 16)}–${hm(H + 15)}`], ["Gate", x.closed ? "closed" : "in " + fmtLeft(x.left)], ["UST 60", nf(x.ust) + " MW"], ["Position", nf(x.pos) + " MW"], ["Remaining", sgn(x.adj) + " MW"]];
+  const payload = reqs.filter(r => side && r.g > 0 === (side === "sell")).map(r => ({ market: "MARKET_HU", strike: "<strike>", portfolio: selected === "ALL" ? r.site : "<portfolio>",
+    instruments: [{ startTime: x.t.replace(" ", "T"), volume: r.vol, tenorInHours: 0.25 }] }));
+  const ladder = LADDER.map(L => {
+    let sum = 0;
+    for (const s of sites) { const r = siteSeries(s, store[s], L, 0, false).find(v => v.t === x.t); if (!r || r.ust == null) { sum = null; break; } sum += r.ust; }
+    return { L, v: sum };
+  });
+  el.innerHTML = `<h4>Order ticket · display only</h4>
+    <div class="big">${code(x.t)}</div>
+    <div class="dir"><div class="sell ${side === "sell" ? "on" : ""}">SELL</div><div class="buy ${side === "buy" ? "on" : ""}">BUY</div></div>
+    <div class="vol"><span>Suggested volume</span><b>${side ? nf(Math.abs(x.adj), 1) : "–"}<span> MW</span></b></div>
+    ${stats.map(([k, v]) => `<div class="row"><span>${k}</span><span>${v}</span></div>`).join("")}
+    <button class="go" disabled>Request quote · not connected</button>
+    <div class="sub"><h4>requestQuote body (preview)</h4>
+      <pre>${payload.length ? JSON.stringify(payload.length === 1 ? payload[0] : payload, null, 2).replace(/&/g, "&amp;").replace(/</g, "&lt;") : "// nothing to request"}</pre>
+      <div class="note" style="margin:0">market, portfolio and strike are placeholders. The API example only shows 1-hour instruments: <code>tenorInHours</code> 0.25 for a quarter is an assumption, and it does not show how a sell is expressed, so the direction is not part of the preview${selected === "ALL" ? "; one request per site" : ""}.</div></div>
+    <div class="sub"><h4>UST of this quarter by lead time</h4>
+      <table><thead><tr><th class="l">Lead</th><th>UST, MW</th><th>vs position</th></tr></thead><tbody>${ladder.map(r => `<tr class="${r.L === LEAD ? "sel" : ""}"><td class="l">${r.L} min${r.L === LEAD ? " ◂ used" : ""}</td><td>${nf(r.v)}</td><td class="${r.v != null && x.pos != null ? (r.v - x.pos > 0 ? "g" : "r") : ""}">${r.v != null && x.pos != null ? sgn(r.v - x.pos) : "–"}</td></tr>`).join("")}</tbody></table></div>`;
+}
+function paintChart(rows) {
+  const cat = rows.map(x => x.t.slice(11, 16)), th = thr();
+  const colorOf = x => x.act === "sell" ? "#27ae60" : x.act === "buy" ? "#c0392b" : "#c3c9d0";
+  const nowHM = budapestNow().slice(11, 16), isToday = $("date").value === budapestToday();
+  let nowIdx = -1; rows.forEach((x, i) => { if (x.t.slice(11, 16) <= nowHM) nowIdx = i; });
+  const gateIdx = rows.reduce((a, x, i) => x.closed ? i : a, -1);
+  const markNow = isToday && nowIdx >= 0 ? { silent: true, symbol: "none", label: { formatter: "now", color: "#e67e22" },
+    lineStyle: { color: "#e67e22", type: "dotted", width: 2 }, data: [{ xAxis: nowIdx }] } : undefined;
+  const closedArea = isToday && gateIdx >= 0 ? { silent: true, itemStyle: { color: "rgba(120,130,140,.10)" }, data: [[{ xAxis: 0 }, { xAxis: gateIdx }]] } : undefined;
+  const pickIdx = pick ? rows.findIndex(x => x.t === pick) : -1;
+  const net = x => x.sold - x.bought;
+  chart.setOption({
+    animation: false,
+    grid: [{ left: 64, right: 30, top: 36, height: 230 }, { left: 64, right: 30, top: 310, height: 120 }],
+    legend: { top: 0, data: ["DA bid", "Sold intraday", "Bought back", "UST 60"] },
+    axisPointer: { link: [{ xAxisIndex: "all" }] },
+    tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, formatter: ps => {
+      const x = rows[ps[0].dataIndex];
+      const act = x.act === "sell" ? `<b style="color:#1e8449">SELL ${nf(x.adj, 1)}</b>` : x.act === "buy" ? `<b style="color:#c0392b">BUY ${nf(Math.abs(x.adj), 1)}</b>` : x.act === "hold" ? "Hold" : "UST not available yet";
+      return `<b>${code(x.t)}</b> ${x.closed ? "(closed)" : "(gate in " + fmtLeft(x.left) + ")"}<br>DA ${nf(x.da)} · sold ${nf(x.sold)} · bought ${nf(x.bought)}<br>Position ${nf(x.pos)} MW<br>UST 60: ${nf(x.ust)} MW<br>${act}`; } },
+    xAxis: [{ type: "category", data: cat, gridIndex: 0, axisLabel: { show: false }, axisTick: { show: false } },
+            { type: "category", data: cat, gridIndex: 1, axisLabel: { interval: 3 } }],
+    yAxis: [{ type: "value", gridIndex: 0, name: "MW", nameGap: 46, nameLocation: "middle", min: 0, splitLine: { lineStyle: { color: "#eef0f3" } } },
+            { type: "value", gridIndex: 1, name: "To trade, MW", nameGap: 46, nameLocation: "middle", splitLine: { lineStyle: { color: "#eef0f3" } } }],
+    dataZoom: [{ type: "inside", xAxisIndex: [0, 1] }],
+    series: [
+      { name: "DA bid", type: "bar", stack: "pos", xAxisIndex: 0, yAxisIndex: 0, barCategoryGap: "15%", itemStyle: { color: "#b8c0c8" },
+        data: rows.map(x => x.da == null ? null : Math.min(x.da, x.pos)), markArea: closedArea },
+      { name: "Sold intraday", type: "bar", stack: "pos", xAxisIndex: 0, yAxisIndex: 0, itemStyle: { color: "#27ae60" }, data: rows.map(x => x.da == null ? null : Math.max(net(x), 0)) },
+      { name: "Bought back", type: "bar", stack: "pos", xAxisIndex: 0, yAxisIndex: 0, itemStyle: { color: "#e6a39b" }, data: rows.map(x => x.da == null ? null : Math.max(-net(x), 0)) },
+      { name: "UST 60", type: "line", xAxisIndex: 0, yAxisIndex: 0, data: rows.map(x => x.ust), connectNulls: false, showSymbol: true, symbolSize: 5,
+        lineStyle: { color: "#e67e22", width: 2.2 }, itemStyle: { color: "#e67e22" }, markLine: markNow },
+      { name: "To trade", type: "bar", xAxisIndex: 1, yAxisIndex: 1, data: rows.map(x => x.adj == null ? null : { value: x.adj, itemStyle: { color: colorOf(x), opacity: x.closed ? 0.4 : 1 } }),
+        markArea: pickIdx >= 0 ? { silent: true, itemStyle: { color: "rgba(44,62,80,.10)" }, data: [[{ xAxis: pickIdx }, { xAxis: pickIdx }]] } : undefined,
+        markLine: { silent: true, symbol: "none", label: { show: false }, lineStyle: { color: "#2c3e50", width: 1 }, data: [{ yAxis: 0 }, ...(th > 0 ? [{ yAxis: th, lineStyle: { type: "dashed", color: "#bbb" } }, { yAxis: -th, lineStyle: { type: "dashed", color: "#bbb" } }] : [])] } },
+    ],
+  }, true);
+}
+
+// ───────────── load ─────────────
+async function load() {
+  const seq = ++loadSeq, date = $("date").value;
+  if (!isDate(date)) return setStatus("Pick a delivery day.", true);
+  setStatus("Loading…");
+  try {
+    const out = await Promise.all(SITES.map(async s => [s, await fetchDay(s, date)]));
+    if (seq !== loadSeq) return;
+    store = Object.fromEntries(out.filter(([, j]) => j));
+    const n = Object.keys(store).length;
+    updatedAt = new Date();
+    setStatus(n ? `Loaded ${n} of ${SITES.length} sites · updated ${updatedAt.toLocaleTimeString("en-GB", { timeZone: "Europe/Budapest" })} (Budapest)${date === budapestToday() ? " · refreshes every 2 min" : ""}`
+      : "No data for this day.", !n);
+    paint();
+  } catch (e) {
+    if (seq === loadSeq) setStatus("Failed to load: " + e.message, true);
+  }
+}
+function schedule(delay = 200) { syncUrl(); clearTimeout(timer); timer = setTimeout(load, delay); }
+const repaint = () => { syncUrl(); paint(); };
+const choose = t => { pick = pick === t && userPicked ? pick : t; userPicked = true; paint(); };
+
+function init() {
+  $("siteBox").style.display = SITES.length > 1 ? "" : "none";
+  $("sites").innerHTML = (SITES.length > 1 ? ["ALL", ...SITES] : SITES).map(s => `<button data-s="${s}">${s === "ALL" ? "All sites" : s}</button>`).join("");
+  const markSite = () => document.querySelectorAll("#sites button").forEach(b => b.classList.toggle("active", b.dataset.s === selected));
+  $("sites").onclick = e => { const b = e.target.closest("button"); if (!b) return; selected = b.dataset.s; markSite(); repaint(); };
+  const qs = qget("site", v => (SITES.length > 1 && v === "ALL") || SITES.includes(v)); if (qs) selected = qs; markSite();
+  const qt = qget("thr", v => isFinite(parseFloat(v))); $("thr").value = qt || String(DEFAULT_THR);
+  $("date").value = qget("date", isDate) || budapestToday();
+  const newDay = () => { pick = null; userPicked = false; schedule(0); };
+  $("date").onchange = () => { pick = null; userPicked = false; schedule(); };
+  $("prev").onclick = () => { $("date").value = addDays($("date").value, -1); newDay(); };
+  $("next").onclick = () => { $("date").value = addDays($("date").value, 1); newDay(); };
+  $("today").onclick = () => { $("date").value = budapestToday(); newDay(); };
+  $("thr").oninput = repaint; $("day").onchange = repaint; $("sim").onchange = repaint;
+  $("tbl").onclick = e => { const tr = e.target.closest("tr[data-t]"); if (tr) choose(tr.dataset.t); };
+  $("pane").onclick = e => { const tr = e.target.closest("tr[data-t]"); if (tr) choose(tr.dataset.t); };
+  document.querySelector(".tabs").onclick = e => { const b = e.target.closest("button"); if (!b) return; tab = b.dataset.tab; paintPane(); };
+  chart = echarts.init($("chart"));
+  chart.getZr().on("click", e => {
+    const p = [e.offsetX, e.offsetY];
+    if (!chart.containPixel("grid", p)) return;
+    const i = chart.convertFromPixel({ gridIndex: 0 }, p)[0] ?? chart.convertFromPixel({ gridIndex: 1 }, p)[0];
+    const x = view[Math.round(i)]; if (x) choose(x.t);
+  });
+  window.addEventListener("resize", () => chart.resize());
+  // the gate state moves with the clock: repaint every 30 s, reload the data every 2 min (today only)
+  setInterval(() => { if (store && Object.keys(store).length) paint(); }, 30000);
+  setInterval(() => { if ($("date").value === budapestToday() && !document.hidden) load(); }, REFRESH_MS);
+  load();
+}
+init();
+</script>
+</body>
+</html>

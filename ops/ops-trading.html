@@ -84,12 +84,23 @@ tr.closed .sig { opacity: .55; }
 .ticket .row { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid #eef0f3; font-size: 12.5px; }
 .ticket .row span:first-child { color: #888; }
 .ticket .dir { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin: 10px 0; border: 1px solid #ccc; border-radius: 6px; overflow: hidden; }
-.ticket .dir div { text-align: center; padding: 7px 0; background: #fff; color: #aaa; font-weight: 600; }
+.ticket .dir div { text-align: center; padding: 7px 0; background: #fff; color: #aaa; font-weight: 600; cursor: pointer; }
+.ticket .dir div:hover { color: #2c3e50; }
+.ticket .vol input { width: 90px; text-align: right; font: inherit; font-size: 20px; font-weight: 600; color: #2c3e50; border: 1px solid #ccc; border-radius: 6px; padding: 2px 8px; }
+.ticket .go:not(:disabled) { background: #2c3e50; color: #fff; border-color: #2c3e50; cursor: pointer; }
+.ticket .go:not(:disabled):hover { background: #34495e; }
+.offer { border: 1px solid #e6e9ed; background: #fff; padding: 8px 10px; margin: 6px 0; border-radius: 6px; font-size: 12.5px; line-height: 1.5; }
+.offer .btns { display: flex; gap: 6px; margin-top: 6px; }
+.offer button { flex: 1; padding: 6px 0; border: 1px solid #ccc; background: #fff; cursor: pointer; border-radius: 6px; font: inherit; font-weight: 600; color: #2c3e50; }
+.offer button.ok { background: #1e8449; color: #fff; border-color: #1e8449; }
+.linkbtn { background: none; border: none; color: #2563eb; cursor: pointer; font: inherit; font-size: 12px; margin-top: 6px; padding: 0; }
+.msg { color: #c0392b; font-size: 12px; margin-top: 6px; min-height: 0; }
+.tag.st-declined { background: #eef0f3; color: #7b8794; }
 .ticket .dir div + div { border-left: 1px solid #ccc; }
 .ticket .dir div.on.sell { background: #1e8449; color: #fff; }
 .ticket .dir div.on.buy { background: #c0392b; color: #fff; }
 .ticket .vol { display: flex; align-items: baseline; justify-content: space-between; background: #fff; border: 1px solid #e6e9ed; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; }
-.ticket .vol b { font-size: 22px; color: #2c3e50; font-variant-numeric: tabular-nums; } .ticket .vol span { color: #888; font-size: 12px; font-weight: 400; }
+.ticket .vol { align-items: center; } .ticket .vol > span:first-child { color: #888; font-size: 12px; }
 .ticket .go { width: 100%; margin-top: 10px; padding: 9px 0; border: 1px solid #ccc; border-radius: 6px; background: #f3f5f7; color: #aaa; font: inherit; font-weight: 600; cursor: not-allowed; }
 .ticket pre { background: #f3f5f7; border: 1px solid #e6e9ed; border-radius: 6px; padding: 8px 10px; font-size: 11.5px; line-height: 1.45; color: #4a5560; overflow-x: auto; margin: 6px 0 8px; font-family: Consolas, 'SF Mono', monospace; }
 .ticket .sub { margin-top: 16px; }
@@ -134,7 +145,7 @@ tr.closed .sig { opacity: .55; }
     <div class="control-group"><label>Min. adjustment, MW</label>
       <input type="text" id="thr" inputmode="decimal" autocomplete="off" title="A remaining gap smaller than this is shown as Hold"></div>
     <label class="check"><input type="checkbox" id="day" checked> Daylight only</label>
-    <label class="check"><input type="checkbox" id="sim" checked> Simulated intraday deals</label>
+    <label class="check"><input type="checkbox" id="sim" checked> Auto-simulated deals</label>
   </div>
   <div class="status" id="status"></div>
 
@@ -161,7 +172,8 @@ tr.closed .sig { opacity: .55; }
 
     <div class="banner" id="simBanner">Intraday deals are <b>simulated</b> after the Axpo DMA flow: for each quarter one <i>requestQuote</i> goes out 18&ndash;32 min before it starts (right after the 60-min-lead UST is available),
       the offer is valid for 5 min, <i>acceptQuote</i> follows 1&ndash;3 min later (about 1 in 10 offers is let expire), the deal shows <code>confirmedBooked = false</code> and is booked 8&ndash;15 min after the acceptance.
-      The volume is 60&ndash;100% of the gap between the position and the UST forecast, in 0.1 MW lots (the HUPX minimum lot). Accepted deals (booked or pending) count towards the position. Same day and site always give the same deals.</div>
+      The volume is 60&ndash;100% of the gap between the position and the UST forecast, in 0.1 MW lots (the HUPX minimum lot). Accepted deals (booked or pending) count towards the position. Same day and site always give the same deals.
+      You can also place your own simulated orders from the ticket on the right: request a quote, accept it within 5 min, and it is booked after a short delay (20&ndash;40 s here instead of 8&ndash;15 min). They are kept in this browser only and never reach a market.</div>
 
     <div class="chart-card">
       <div class="chart-card-header">
@@ -194,6 +206,8 @@ const AVAIL_MIN = 34;            // an issue is available ~26 min after its issu
 const GATE_MIN = 15;             // HUPX local quarterly product (Quarter_Hour_Power_Local): gate closure 15 min before the delivery period starts
 const DEFAULT_THR = 0.5;         // MW
 const REFRESH_MS = 120000;
+const BOOK_DELAY_USER = [0.33, 0.67];   // minutes: your own simulated orders are booked after 20-40 s (demo speed; the real flow takes 8-15 min)
+const MKEY = "ops-trading-sim-orders-v1";
 const LADDER = [240, 210, 180, 150, 120, 105, 90, 75, 60, 45];   // leads shown in the ticket
 // Simulated deal: one requestQuote 18-32 min before the quarter, on the UST60 gap. Axpo DMA flow: offer valid 5 min -> acceptQuote -> confirmedBooked=false -> booked later.
 const SIM_MIN_GAP = 0.6;         // MW per site and quarter: smaller gaps are not traded
@@ -207,6 +221,10 @@ function syncUrl() {
     history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* only a convenience */ }
 }
 
+let manual = loadManual(), form = { t: null, side: null, vol: null, edited: false }, tmsg = "", wasLive = false;
+function loadManual() { try { const a = JSON.parse(localStorage.getItem(MKEY) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+function saveManual() { try { localStorage.setItem(MKEY, JSON.stringify(manual.slice(-300))); } catch (e) { /* the orders then only live until the page is closed */ } }
+const nowMinF = () => minutes(budapestNow());
 let scrolledFor = null, selected = SITES[0], store = {}, chart, loadSeq = 0, timer = null, updatedAt = null, pick = null, userPicked = false, view = [], trades = [], perSite = {}, tab = "pos";
 
 // Budapest wall clock as "YYYY-MM-DD HH:MM:SS" (data timestamps are Budapest local time, so "now" must be too)
@@ -282,6 +300,14 @@ function siteSeries(site, payload, L, nowMin, withSim) {
         }
       }
     }
+    manual.filter(m => m.site === site && m.t === t).forEach(m => {        // orders placed by hand on this page (simulated)
+      let status;
+      if (m.declined) status = "declined";
+      else if (m.acceptedAt == null) status = nowMin > m.validThrough ? "expired" : "quoted";
+      else status = nowMin < m.bookedAt ? "pending" : "booked";
+      if (status === "pending" || status === "booked") { if (m.side === "sell") x.sold += m.vol; else x.bought += m.vol; if (status === "pending") x.pend += m.vol; }
+      x.fills.push({ at: m.requestedAt, t, site, side: m.side, vol: m.vol, status, validThrough: m.validThrough, acceptedAt: m.acceptedAt, bookedAt: m.bookedAt, manual: true, id: m.id });
+    });
     return x;
   });
 }
@@ -365,7 +391,7 @@ function paintTable(rows) {
   if (scrolledFor !== $("date").value + selected && tr) { box.scrollTop = Math.max(0, tr.offsetTop - 140); scrolledFor = $("date").value + selected; }
   else box.scrollTop = keepTop;
 }
-const statusTxt = f => ({ quoted: `quote open until ${hm(f.validThrough)}`, pending: `accepted ${hm(f.acceptedAt)}, not booked yet`, booked: `booked ${hm(f.bookedAt)}`, expired: "quote expired" }[f.status]);
+const statusTxt = f => ({ declined: "declined", quoted: `quote open until ${hm(f.validThrough)}`, pending: `accepted ${hm(f.acceptedAt)}, not booked yet`, booked: `booked ${hm(f.bookedAt)}`, expired: "quote expired" }[f.status]);
 function paintPane() {
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
   const all = selected === "ALL";
@@ -377,40 +403,92 @@ function paintPane() {
         `<tr><td colspan="7" class="empty">${$("sim").checked ? "No intraday deals yet." : "Simulation is switched off."}</td></tr>`) + "</tbody>";
   } else {
     $("pane").innerHTML = `<thead><tr><th>Requested</th><th>Contract</th>${all ? "<th class='l'>Site</th>" : ""}<th class="c">Side</th><th>MW</th><th class="c">Status</th><th class="l">Detail</th></tr></thead><tbody>` +
-      (trades.slice(0, 150).map(f => `<tr data-t="${f.t}" class="${f.status === "expired" ? "closed" : ""} ${f.t === pick ? "sel" : ""}"><td>${hm(f.at)}</td><td class="code">${code(f.t)}</td>${all ? `<td class="l">${f.site}</td>` : ""}<td class="c"><span class="tag ${f.side}">${f.side === "sell" ? "SELL" : "BUY"}</span></td><td>${nf(f.vol, 1)}</td>
-        <td class="c"><span class="tag st-${f.status}">${{ quoted: "Quote open", pending: "Pending", booked: "Booked", expired: "Expired" }[f.status]}</span></td><td class="l m">${statusTxt(f)}</td></tr>`).join("") ||
+      (trades.slice(0, 150).map(f => `<tr data-t="${f.t}" class="${f.status === "expired" || f.status === "declined" ? "closed" : ""} ${f.t === pick ? "sel" : ""}"><td>${hm(f.at)}</td><td class="code">${code(f.t)}</td>${all ? `<td class="l">${f.site}</td>` : ""}<td class="c"><span class="tag ${f.side}">${f.side === "sell" ? "SELL" : "BUY"}</span></td><td>${nf(f.vol, 1)}</td>
+        <td class="c"><span class="tag st-${f.status}">${{ quoted: "Quote open", pending: "Pending", booked: "Booked", expired: "Expired", declined: "Declined" }[f.status]}</span></td><td class="l m">${f.manual ? "<b>you</b> · " : ""}${statusTxt(f)}</td></tr>`).join("") ||
         `<tr><td colspan="7" class="empty">${$("sim").checked ? "No deals yet." : "Simulation is switched off."}</td></tr>`) + "</tbody>";
   }
 }
-// Order ticket (display only): what would be requested for the selected contract, and how the forecast of that quarter moved with the lead time
-function paintTicket() {
+// Order ticket: simulated. Request a quote, accept it within its validity and it is booked a little later (the Axpo DMA flow); nothing leaves this browser.
+const fmtSec = m => { const t = Math.max(0, Math.round(m * 60)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+function paintTicket(force) {
   const x = view.find(v => v.t === pick), el = $("ticket");
   if (!x) { el.innerHTML = `<div class="empty">Select a contract.</div>`; return; }
+  if (!force && document.activeElement && document.activeElement.id === "fvol") { paintOffers(); return; }   // do not steal the focus while typing
+  const sig = x.act === "sell" || x.act === "buy" ? x.act : null, sugg = sig ? Math.max(0.1, Math.round(Math.abs(x.adj) * 10) / 10) : null;
+  if (form.t !== x.t) form = { t: x.t, side: sig, vol: sugg, edited: false };
+  else if (!form.edited) { form.side = sig; form.vol = sugg; }
   const sites = selected === "ALL" ? SITES : [selected];
-  const reqs = sites.map(s => { const r = perSite[s] && perSite[s].get(x.t); if (!r || r.ust == null || r.da == null) return null;
-    const g = r.ust - (r.da + r.sold - r.bought); return { site: s, g, vol: Math.round(Math.abs(g) * 10) / 10 }; }).filter(r => r && r.vol >= 0.1);
-  const side = x.act === "sell" || x.act === "buy" ? x.act : null;
-  const H = minutes(x.t);
+  const H = minutes(x.t), ok = form.side && form.vol >= 0.1;
+  const can = ok && !x.closed && selected !== "ALL";
   const stats = [["Delivery", `${x.t.slice(0, 10)} ${x.t.slice(11, 16)}–${hm(H + 15)}`], ["Gate", x.closed ? "closed" : "in " + fmtLeft(x.left)], ["UST 60", nf(x.ust) + " MW"], ["Position", nf(x.pos) + " MW"], ["Remaining", sgn(x.adj) + " MW"]];
-  const payload = reqs.filter(r => side && r.g > 0 === (side === "sell")).map(r => ({ market: "MARKET_HU", strike: "<strike>", portfolio: selected === "ALL" ? r.site : "<portfolio>",
-    instruments: [{ startTime: x.t.replace(" ", "T"), volume: r.vol, tenorInHours: 0.25 }] }));
+  const payload = ok ? [{ market: "MARKET_HU", strike: "<strike>", portfolio: "<portfolio>", instruments: [{ startTime: x.t.replace(" ", "T"), volume: form.vol, tenorInHours: 0.25 }] }] : [];
   const ladder = LADDER.map(L => {
     let sum = 0;
     for (const s of sites) { const r = siteSeries(s, store[s], L, 0, false).find(v => v.t === x.t); if (!r || r.ust == null) { sum = null; break; } sum += r.ust; }
     return { L, v: sum };
   });
-  el.innerHTML = `<h4>Order ticket · display only</h4>
+  el.innerHTML = `<h4>Order ticket · simulated</h4>
     <div class="big">${code(x.t)}</div>
-    <div class="dir"><div class="sell ${side === "sell" ? "on" : ""}">SELL</div><div class="buy ${side === "buy" ? "on" : ""}">BUY</div></div>
-    <div class="vol"><span>Suggested volume</span><b>${side ? nf(Math.abs(x.adj), 1) : "–"}<span> MW</span></b></div>
+    <div class="dir"><div class="sell ${form.side === "sell" ? "on" : ""}" data-side="sell">SELL</div><div class="buy ${form.side === "buy" ? "on" : ""}" data-side="buy">BUY</div></div>
+    <div class="vol"><span>Volume${sig && !form.edited ? " (suggested)" : ""}</span><span><input id="fvol" type="number" min="0.1" max="999" step="0.1" value="${form.vol ?? ""}"> MW</span></div>
     ${stats.map(([k, v]) => `<div class="row"><span>${k}</span><span>${v}</span></div>`).join("")}
-    <button class="go" disabled>Request quote · not connected</button>
+    <button class="go" id="fgo" ${can ? "" : "disabled"}>${x.closed ? "Gate closed" : "Request quote (simulated)"}</button>
+    <div class="msg" id="fmsg">${tmsg}</div>
+    <div id="toffers"></div>
     <div class="sub"><h4>requestQuote body (preview)</h4>
-      <pre>${payload.length ? JSON.stringify(payload.length === 1 ? payload[0] : payload, null, 2).replace(/&/g, "&amp;").replace(/</g, "&lt;") : "// nothing to request"}</pre>
-      <div class="note" style="margin:0">market, portfolio and strike are placeholders. The API example only shows 1-hour instruments: <code>tenorInHours</code> 0.25 for a quarter is an assumption, and it does not show how a sell is expressed, so the direction is not part of the preview${selected === "ALL" ? "; one request per site" : ""}.</div></div>
+      <pre>${payload.length ? JSON.stringify(payload[0], null, 2).replace(/&/g, "&amp;").replace(/</g, "&lt;") : "// choose a direction and a volume"}</pre>
+      <div class="note" style="margin:0">market, portfolio and strike are placeholders. The API example only shows 1-hour instruments: <code>tenorInHours</code> 0.25 for a quarter is an assumption, and it does not show how a sell is expressed, so the direction is not part of the preview.</div></div>
     <div class="sub"><h4>UST of this quarter by lead time</h4>
       <table><thead><tr><th class="l">Lead</th><th>UST, MW</th><th>vs position</th></tr></thead><tbody>${ladder.map(r => `<tr class="${r.L === LEAD ? "sel" : ""}"><td class="l">${r.L} min${r.L === LEAD ? " ◂ used" : ""}</td><td>${nf(r.v)}</td><td class="${r.v != null && x.pos != null ? (r.v - x.pos > 0 ? "g" : "r") : ""}">${r.v != null && x.pos != null ? sgn(r.v - x.pos) : "–"}</td></tr>`).join("")}</tbody></table></div>`;
+  el.querySelectorAll(".dir div").forEach(d => { d.onclick = () => { form.side = d.dataset.side; form.edited = true; tmsg = ""; paintTicket(true); }; });
+  $("fvol").onchange = () => { const v = Math.round(parseFloat($("fvol").value) * 10) / 10; form.vol = isFinite(v) ? v : null; form.edited = true; tmsg = ""; paintTicket(true); };
+  $("fgo").onclick = requestQuote;
+  paintOffers();
 }
+// Your own simulated orders for the selected contract: open offers with a countdown, then pending / booked
+function paintOffers() {
+  const box = $("toffers"); if (!box || !pick) return;
+  const now = nowMinF(), mine = manual.filter(m => m.t === pick && m.site === selected).sort((a, b) => b.requestedAt - a.requestedAt);
+  box.innerHTML = mine.length ? `<div class="sub"><h4>Your simulated orders</h4>` + mine.map(m => {
+    const what = `${m.side === "sell" ? "SELL" : "BUY"} ${nf(m.vol, 1)} MW`;
+    if (m.declined) return `<div class="offer">Offer ${m.id} · ${what}<br><span class="m">declined</span></div>`;
+    if (m.acceptedAt == null) {
+      if (now > m.validThrough) return `<div class="offer">Offer ${m.id} · ${what}<br><span class="m">expired, <code>validThrough</code> ${hm(m.validThrough)}</span></div>`;
+      return `<div class="offer">Offer ${m.id} · ${what}<br><span class="o">valid for ${fmtSec(m.validThrough - now)}</span> <span class="m">(volume only, no price)</span>
+        <div class="btns"><button class="ok" data-act="accept" data-id="${m.id}">Accept</button><button data-act="decline" data-id="${m.id}">Decline</button></div></div>`;
+    }
+    if (now < m.bookedAt) return `<div class="offer">Offer ${m.id} · ${what}<br><span class="o">accepted, confirmedBooked = false</span> <span class="m">· booked in ~${Math.ceil((m.bookedAt - now) * 60)} s</span></div>`;
+    return `<div class="offer">Offer ${m.id} · ${what}<br><span class="g">booked, confirmedBooked = true</span></div>`;
+  }).join("") + `<button class="linkbtn" data-act="clear">Clear my simulated orders (this day)</button></div>` : "";
+  box.onclick = e => {
+    const b = e.target.closest("button[data-act]"); if (!b) return;
+    if (b.dataset.act === "accept") acceptOffer(b.dataset.id);
+    else if (b.dataset.act === "decline") { const m = manual.find(m => m.id === b.dataset.id); if (m) { m.declined = true; saveManual(); paint(); } }
+    else if (b.dataset.act === "clear") { const d = $("date").value; manual = manual.filter(m => !(m.t.slice(0, 10) === d && m.site === selected)); saveManual(); tmsg = ""; paint(); }
+  };
+}
+function requestQuote() {
+  const x = view.find(v => v.t === pick); if (!x) return;
+  const now = nowMinF(); tmsg = "";
+  if (selected === "ALL") tmsg = "Pick a single site.";
+  else if (minutes(x.t) - GATE_MIN <= now) tmsg = "The gate is closed for this contract.";
+  else if (!form.side || !(form.vol >= 0.1)) tmsg = "Choose a direction and a volume of at least 0.1 MW.";
+  else if (manual.some(m => m.t === x.t && m.site === selected && !m.declined && m.acceptedAt == null && now <= m.validThrough)) tmsg = "There is already an open offer for this contract.";
+  if (tmsg) { paintTicket(true); return; }
+  manual.push({ id: Math.random().toString(16).slice(2, 10), site: selected, t: x.t, side: form.side, vol: form.vol, requestedAt: now, validThrough: now + QUOTE_VALID_MIN, acceptedAt: null, bookedAt: null, declined: false });
+  saveManual(); form.edited = false; paint();
+}
+function acceptOffer(id) {
+  const m = manual.find(m => m.id === id); if (!m) return;
+  const now = nowMinF();
+  if (now > m.validThrough) tmsg = "The offer has expired.";
+  else if (minutes(m.t) - GATE_MIN <= now) tmsg = "The gate is closed, the offer can no longer be accepted.";
+  else { m.acceptedAt = now; m.bookedAt = now + BOOK_DELAY_USER[0] + (BOOK_DELAY_USER[1] - BOOK_DELAY_USER[0]) * rand01(m.id); tmsg = ""; saveManual(); }
+  paint();
+}
+// While an offer is open or waiting to be booked the countdown ticks every second (everything but the chart is repainted)
+const isLive = () => { const n = nowMinF(); return manual.some(m => !m.declined && ((m.acceptedAt == null && n <= m.validThrough) || (m.acceptedAt != null && n < m.bookedAt))); };
+function paintLive() { const raw = series(); if (!raw) return; view = decorate(raw); paintHead(view); paintTable(view); paintPane(); const f = $("fmsg"); if (f) f.textContent = tmsg; paintOffers(); }
 function paintChart(rows) {
   const cat = rows.map(x => x.t.slice(11, 16)), th = thr();
   const colorOf = x => x.act === "sell" ? "#27ae60" : x.act === "buy" ? "#c0392b" : "#c3c9d0";
@@ -497,6 +575,7 @@ function init() {
     const x = view[Math.round(i)]; if (x) choose(x.t);
   });
   window.addEventListener("resize", () => chart.resize());
+  setInterval(() => { const l = isLive(); if (l) paintLive(); else if (wasLive) paint(); wasLive = l; }, 1000);
   // the gate state moves with the clock: repaint every 30 s, reload the data every 2 min (today only)
   setInterval(() => { if (store && Object.keys(store).length) paint(); }, 30000);
   setInterval(() => { if ($("date").value === budapestToday() && !document.hidden) load(); }, REFRESH_MS);

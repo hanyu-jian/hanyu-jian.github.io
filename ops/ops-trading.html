@@ -10,7 +10,7 @@
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
 body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f0f2f5; padding: 20px; }
-.container { max-width: 1600px; margin: 0 auto; background: white; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,.1); overflow: hidden; }
+.container { max-width: 1600px; margin: 0 auto; background: white; box-shadow: 0 4px 12px rgba(0,0,0,.1); overflow: hidden; }
 
 .sub-nav { background: #f8f9fa; border-bottom: 2px solid #e6e9ed; padding: 0 30px; display: flex; }
 .sub-nav-link { display: inline-block; padding: 14px 22px; font-size: 14px; font-weight: 600; color: #6c757d; text-decoration: none;
@@ -21,10 +21,10 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
 .controls { padding: 20px 30px; display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-end; background: #fff; border-bottom: 1px solid #e6e9ed; }
 .control-group { display: flex; flex-direction: column; gap: 6px; }
 .control-group label { font-size: 13px; font-weight: 600; color: #2c3e50; white-space: nowrap; }
-.control-group input[type=date], .control-group input[type=text] { font-family: inherit; height: 36px; padding: 0 12px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; color: #2c3e50; background: #fff; }
+.control-group input[type=date], .control-group input[type=text] { font-family: inherit; height: 36px; padding: 0 12px; border: 1px solid #ccc; font-size: 14px; color: #2c3e50; background: #fff; }
 .control-group input[type=text] { width: 90px; }
 .check { display: flex; align-items: center; gap: 6px; height: 36px; font-size: 13px; color: #2c3e50; cursor: pointer; white-space: nowrap; }
-.btn-group-inline { display: flex; border: 1px solid #ccc; border-radius: 6px; overflow: hidden; height: 36px; }
+.btn-group-inline { display: flex; border: 1px solid #ccc; overflow: hidden; height: 36px; }
 .btn-group-inline button { padding: 0 13px; font-size: 13px; font-family: inherit; font-weight: 500; background: #fff; border: none; border-right: 1px solid #ccc; cursor: pointer; color: #555; transition: background .15s, color .15s; white-space: nowrap; }
 .btn-group-inline button:last-child { border-right: none; }
 .btn-group-inline button:hover { background: #f0f2f5; color: #2c3e50; }
@@ -33,71 +33,76 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
 .status.err { color: #e74c3c; }
 
 .body { padding: 14px 30px 30px; display: flex; flex-direction: column; gap: 24px; }
-.chart-card { background: #fff; border-radius: 8px; border: 1px solid #e6e9ed; padding: 16px; }
+.chart-card { background: #fff; border: 1px solid #e6e9ed; padding: 16px; }
 .chart-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
 .chart-card-header h3 { font-size: 18px; font-weight: 500; color: #2c3e50; border-left: 4px solid #2c3e50; padding-left: 12px; margin: 0; line-height: 1.3; }
 .chart-card-header .subtitle { font-size: 12px; color: #888; margin-top: 4px; padding-left: 16px; }
 .note { font-size: 12px; color: #888; line-height: 1.6; margin-top: 10px; }
-.note code, .banner code { background: #f3f5f7; padding: 0 4px; border-radius: 3px; }
-.banner { padding: 9px 12px; background: #fff8e6; border: 1px solid #f3dfa2; border-radius: 6px; font-size: 12.5px; color: #7a5c00; line-height: 1.6; }
+.note code, .banner code { background: #f3f5f7; padding: 0 4px; }
+.banner { padding: 9px 12px; background: #fff8e6; border: 1px solid #f3dfa2; font-size: 12.5px; color: #7a5c00; line-height: 1.6; }
 #chart { height: 480px; }
 
-/* ── terminal ───────────────────────────────────────────── */
-.term { background: #0b0f14; color: #d3dae3; border-radius: 8px; overflow: hidden; font-size: 13px; border: 1px solid #1b2330; }
-.term-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; padding: 10px 16px; background: #121922; border-bottom: 1px solid #1b2330; }
-.term-head .ttl { font-weight: 600; color: #fff; letter-spacing: .2px; }
-.term-head .ttl small { font-weight: 400; color: #8a97a8; margin-left: 8px; }
-.stat { color: #8a97a8; font-size: 12px; } .stat b { color: #e6edf5; font-size: 14px; font-weight: 600; margin-left: 4px; font-variant-numeric: tabular-nums; }
-.stat b.g { color: #3ddc84; } .stat b.r { color: #ff6b6b; } .stat b.o { color: #ffb454; }
-.clock { margin-left: auto; font-family: Consolas, 'SF Mono', monospace; color: #ffb454; font-size: 14px; }
+/* ── contract terminal (same look as the other ops tables) ── */
+.term { background: #fff; color: #2c3e50; font-size: 13px; border: 1px solid #e6e9ed; }
+.term-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; padding: 14px 16px; background: #fff; border-bottom: 1px solid #e6e9ed; }
+.term-head .ttl { font-size: 18px; font-weight: 500; color: #2c3e50; border-left: 4px solid #2c3e50; padding-left: 12px; line-height: 1.3; }
+.term-head .ttl small { display: block; font-size: 12px; font-weight: 400; color: #888; margin-top: 2px; }
+.stat { color: #888; font-size: 12px; } .stat b { color: #2c3e50; font-size: 14px; font-weight: 600; margin-left: 4px; font-variant-numeric: tabular-nums; }
+.stat b.g { color: #1e8449; } .stat b.r { color: #c0392b; } .stat b.o { color: #e67e22; }
+.clock { margin-left: auto; font-size: 13px; color: #888; font-variant-numeric: tabular-nums; }
 .tscroll { overflow: auto; max-height: 560px; }
 .term table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
-.term th, .term td { padding: 6px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid #161d28; }
-.term th { position: sticky; top: 0; z-index: 1; background: #151d29; color: #8a97a8; font-weight: 500; font-size: 12px; }
+.term th, .term td { padding: 8px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid #eef0f3; }
+.term th { position: sticky; top: 0; z-index: 1; background: #f3f5f7; color: #4a5560; font-weight: 600; font-size: 12px; }
 .term th:first-child, .term td:first-child, .term th.l, .term td.l { text-align: left; }
 .term td.c, .term th.c { text-align: center; }
 .term tbody tr { cursor: pointer; }
-.term tbody tr:hover td { background: #131b26; }
-.term tbody tr.sel td { background: #17325c; }
-.term tbody tr.next td:first-child { box-shadow: inset 3px 0 0 #ffb454; }
-.term tr.closed td { color: #5d6a7b; }
-.term .code { color: #ffb454; font-family: Consolas, 'SF Mono', monospace; }
-.term tr.closed .code { color: #8c6a33; }
-.term .hidx { color: #5d6a7b; font-size: 11px; margin-left: 4px; }
-.g { color: #3ddc84; } .r { color: #ff6b6b; } .o { color: #ffb454; } .m { color: #5d6a7b; }
-.sig { display: inline-block; min-width: 82px; padding: 1px 8px; border-radius: 3px; font-size: 12px; font-weight: 600; text-align: center; }
-.sig.sell { background: #12331f; color: #3ddc84; } .sig.buy { background: #3a1818; color: #ff6b6b; }
-.sig.hold { background: #1b2430; color: #8a97a8; } .sig.none { color: #4a5565; }
-tr.closed .sig { opacity: .5; }
-.st { font-size: 12px; } .st.open { color: #3ddc84; } .st.wait { color: #ffb454; } .st.closed { color: #5d6a7b; }
+.term tbody tr:hover td { background: #f7f9fb; }
+.term tbody tr.sel td { background: #f1f4ff; }
+.term tbody tr.next td { background: #fff4e0; }
+.term tbody tr.next td:first-child { box-shadow: inset 3px 0 0 #e67e22; }
+.term tr.closed td { color: #aaa; }
+.term .code { color: #2c3e50; font-weight: 600; }
+.term tr.closed .code { color: #aaa; font-weight: 400; }
+.term .hidx { color: #aaa; font-size: 11px; font-weight: 400; margin-left: 4px; }
+.g { color: #1e8449; } .r { color: #c0392b; } .o { color: #e67e22; } .m { color: #aaa; }
+.sig { display: inline-block; min-width: 82px; padding: 2px 8px; font-size: 12px; font-weight: 600; text-align: center; }
+.sig.sell { background: #e3f4e9; color: #1e8449; } .sig.buy { background: #fbe7e4; color: #c0392b; }
+.sig.hold { background: #eef0f3; color: #7b8794; } .sig.none { color: #ccc; }
+tr.closed .sig { opacity: .55; }
+.st { font-size: 12px; } .st.open { color: #1e8449; font-weight: 600; } .st.wait { color: #e67e22; } .st.closed { color: #aaa; }
 
-.term-bottom { display: grid; grid-template-columns: minmax(0, 1fr) 380px; border-top: 2px solid #1b2330; }
-.tabs { display: flex; gap: 2px; padding: 8px 12px 0; background: #121922; border-bottom: 1px solid #1b2330; }
-.tabs button { background: none; border: none; color: #8a97a8; font: inherit; font-size: 13px; padding: 7px 16px; cursor: pointer; border-radius: 4px 4px 0 0; }
-.tabs button.on { background: #0b0f14; color: #fff; box-shadow: inset 0 2px 0 #2f81f7; }
+.term-bottom { display: grid; grid-template-columns: minmax(0, 1fr) 380px; border-top: 1px solid #e6e9ed; }
+.tabs { display: flex; padding: 0 12px; background: #f8f9fa; border-bottom: 2px solid #e6e9ed; }
+.tabs button { background: none; border: none; border-bottom: 3px solid transparent; margin-bottom: -2px; color: #6c757d; font: inherit; font-size: 14px; font-weight: 600; padding: 12px 20px; cursor: pointer; }
+.tabs button:hover { color: #2c3e50; }
+.tabs button.on { color: #2c3e50; border-bottom-color: #2c3e50; }
 .pane { max-height: 360px; overflow: auto; }
-.ticket { border-left: 1px solid #1b2330; padding: 14px 16px; background: #0f151d; }
-.ticket h4 { font-size: 12px; font-weight: 500; color: #8a97a8; margin: 0 0 6px; text-transform: uppercase; letter-spacing: .04em; }
-.ticket .big { font-family: Consolas, 'SF Mono', monospace; color: #ffb454; font-size: 16px; }
-.ticket .row { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid #161d28; font-size: 12.5px; }
-.ticket .row span:first-child { color: #8a97a8; }
-.ticket .dir { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 10px 0; }
-.ticket .dir div { text-align: center; padding: 7px 0; border-radius: 4px; background: #161d28; color: #5d6a7b; font-weight: 600; }
-.ticket .dir div.on.sell { background: #12331f; color: #3ddc84; box-shadow: inset 0 0 0 1px #3ddc84; }
-.ticket .dir div.on.buy { background: #3a1818; color: #ff6b6b; box-shadow: inset 0 0 0 1px #ff6b6b; }
-.ticket .vol { display: flex; align-items: baseline; justify-content: space-between; background: #0b0f14; border: 1px solid #1b2330; border-radius: 4px; padding: 8px 10px; margin-bottom: 10px; }
-.ticket .vol b { font-size: 22px; color: #fff; font-variant-numeric: tabular-nums; } .ticket .vol span { color: #8a97a8; }
-.ticket .go { width: 100%; padding: 9px 0; border: none; border-radius: 4px; background: #1b2430; color: #5d6a7b; font: inherit; font-weight: 600; cursor: not-allowed; }
-.ticket pre { background: #0b0f14; border: 1px solid #1b2330; border-radius: 4px; padding: 8px 10px; font-size: 11.5px; line-height: 1.45; color: #a9b6c6; overflow-x: auto; margin: 6px 0 10px; font-family: Consolas, 'SF Mono', monospace; }
-.ticket .sub { margin-top: 14px; }
-.ticket table { width: 100%; font-size: 12px; }
-.ticket th, .ticket td { padding: 3px 6px; }
-.tag { display: inline-block; min-width: 62px; padding: 1px 7px; border-radius: 3px; font-size: 11.5px; font-weight: 600; text-align: center; }
-.tag.sell { background: #12331f; color: #3ddc84; } .tag.buy { background: #3a1818; color: #ff6b6b; }
-.tag.st-booked { background: #12331f; color: #3ddc84; } .tag.st-pending { background: #3a2b10; color: #ffb454; } .tag.st-quoted { background: #14264a; color: #6ea8ff; } .tag.st-expired { background: #1b2430; color: #8a97a8; }
-.empty { padding: 18px; text-align: center; color: #5d6a7b; }
+.ticket { border-left: 1px solid #e6e9ed; padding: 14px 16px; background: #fafbfc; }
+.ticket h4 { font-size: 12px; font-weight: 600; color: #4a5560; margin: 0 0 8px; }
+.ticket .big { font-size: 16px; font-weight: 600; color: #2c3e50; }
+.ticket .row { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid #eef0f3; font-size: 12.5px; }
+.ticket .row span:first-child { color: #888; }
+.ticket .dir { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin: 10px 0; border: 1px solid #ccc; }
+.ticket .dir div { text-align: center; padding: 7px 0; background: #fff; color: #aaa; font-weight: 600; }
+.ticket .dir div + div { border-left: 1px solid #ccc; }
+.ticket .dir div.on.sell { background: #1e8449; color: #fff; }
+.ticket .dir div.on.buy { background: #c0392b; color: #fff; }
+.ticket .vol { display: flex; align-items: baseline; justify-content: space-between; background: #fff; border: 1px solid #e6e9ed; padding: 8px 10px; margin-bottom: 10px; }
+.ticket .vol b { font-size: 22px; color: #2c3e50; font-variant-numeric: tabular-nums; } .ticket .vol span { color: #888; font-size: 12px; font-weight: 400; }
+.ticket .go { width: 100%; margin-top: 10px; padding: 9px 0; border: 1px solid #ccc; background: #f3f5f7; color: #aaa; font: inherit; font-weight: 600; cursor: not-allowed; }
+.ticket pre { background: #f3f5f7; border: 1px solid #e6e9ed; padding: 8px 10px; font-size: 11.5px; line-height: 1.45; color: #4a5560; overflow-x: auto; margin: 6px 0 8px; font-family: Consolas, 'SF Mono', monospace; }
+.ticket .sub { margin-top: 16px; }
+.ticket table { width: 100%; font-size: 12px; border-collapse: collapse; }
+.ticket th, .ticket td { padding: 4px 6px; background: none; position: static; }
+.ticket th { background: #f3f5f7; }
+.ticket tr.sel td { background: #f1f4ff; font-weight: 600; }
+.tag { display: inline-block; min-width: 62px; padding: 2px 7px; font-size: 11.5px; font-weight: 600; text-align: center; }
+.tag.sell { background: #e3f4e9; color: #1e8449; } .tag.buy { background: #fbe7e4; color: #c0392b; }
+.tag.st-booked { background: #e3f4e9; color: #1e8449; } .tag.st-pending { background: #fdf1e1; color: #b9770e; } .tag.st-quoted { background: #e8effd; color: #2563eb; } .tag.st-expired { background: #eef0f3; color: #7b8794; }
+.empty { padding: 18px; text-align: center; color: #888; }
 
-@media (max-width: 1100px) { .term-bottom { grid-template-columns: 1fr; } .ticket { border-left: none; border-top: 1px solid #1b2330; } }
+@media (max-width: 1100px) { .term-bottom { grid-template-columns: 1fr; } .ticket { border-left: none; border-top: 1px solid #e6e9ed; } }
 @media (max-width: 700px) {
   body { padding: 8px; }
   .controls { flex-direction: column; align-items: stretch; padding: 16px; }
@@ -392,7 +397,7 @@ function paintTicket() {
   const side = x.act === "sell" || x.act === "buy" ? x.act : null;
   const H = minutes(x.t);
   const stats = [["Delivery", `${x.t.slice(0, 10)} ${x.t.slice(11, 16)}–${hm(H + 60)}`], ["Gate", x.closed ? "closed" : "in " + fmtLeft(x.left)], ["UST 60", nf(x.ust) + " MW"], ["Position", nf(x.pos) + " MW"], ["Remaining", sgn(x.adj) + " MW"]];
-  const payload = reqs.filter(r => (side ? r.g > 0 === (side === "sell") : true)).map(r => ({ market: "MARKET_HU", strike: "<strike>", portfolio: selected === "ALL" ? r.site : "<portfolio>",
+  const payload = reqs.filter(r => side && r.g > 0 === (side === "sell")).map(r => ({ market: "MARKET_HU", strike: "<strike>", portfolio: selected === "ALL" ? r.site : "<portfolio>",
     instruments: [{ startTime: x.t.replace(" ", "T"), volume: r.vol, tenorInHours: 1.0 }] }));
   const ladder = LADDER.map(L => {
     let sum = 0;
@@ -407,7 +412,7 @@ function paintTicket() {
     <button class="go" disabled>Request quote · not connected</button>
     <div class="sub"><h4>requestQuote body (preview)</h4>
       <pre>${payload.length ? JSON.stringify(payload.length === 1 ? payload[0] : payload, null, 2).replace(/&/g, "&amp;").replace(/</g, "&lt;") : "// nothing to request"}</pre>
-      <div class="note" style="color:#5d6a7b;margin:0">market, portfolio and strike are placeholders. The request example of the API does not show how a sell is expressed, so the direction is not part of the preview${selected === "ALL" ? "; one request per site" : ""}.</div></div>
+      <div class="note" style="margin:0">market, portfolio and strike are placeholders. The request example of the API does not show how a sell is expressed, so the direction is not part of the preview${selected === "ALL" ? "; one request per site" : ""}.</div></div>
     <div class="sub"><h4>UST of this hour by lead time</h4>
       <table><thead><tr><th class="l">Lead</th><th>UST, MW</th><th>vs position</th></tr></thead><tbody>${ladder.map(r => `<tr class="${r.L === LEAD ? "sel" : ""}"><td class="l">${r.L} min${r.L === LEAD ? " ◂ used" : ""}</td><td>${nf(r.v)}</td><td class="${r.v != null && x.pos != null ? (r.v - x.pos > 0 ? "g" : "r") : ""}">${r.v != null && x.pos != null ? sgn(r.v - x.pos) : "–"}</td></tr>`).join("")}</tbody></table></div>`;
 }
@@ -427,7 +432,7 @@ function paintChart(rows) {
     grid: [{ left: 64, right: 30, top: 36, height: 230 }, { left: 64, right: 30, top: 310, height: 120 }],
     legend: { top: 0, data: ["DA bid", "Sold intraday", "Bought back", "UST 60"] },
     axisPointer: { link: [{ xAxisIndex: "all" }] },
-    tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, formatter: ps => {
+    tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, extraCssText: "border-radius:0", formatter: ps => {
       const x = rows[ps[0].dataIndex];
       const act = x.act === "sell" ? `<b style="color:#1e8449">SELL ${nf(x.adj, 1)}</b>` : x.act === "buy" ? `<b style="color:#c0392b">BUY ${nf(Math.abs(x.adj), 1)}</b>` : x.act === "hold" ? "Hold" : "UST not available yet";
       return `<b>${code(x.t)}</b> ${x.closed ? "(closed)" : "(gate in " + fmtLeft(x.left) + ")"}<br>DA ${nf(x.da)} · sold ${nf(x.sold)} · bought ${nf(x.bought)}<br>Position ${nf(x.pos)} MW<br>UST 60: ${nf(x.ust)} MW<br>${act}`; } },

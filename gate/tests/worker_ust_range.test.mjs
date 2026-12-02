@@ -11,7 +11,13 @@ const H = [15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225, 
 const cols = ["Date", ...H.map((h) => `POA h${h} [W/m²]`), ...H.map((h) => `kWh h${h}`), ...H.map((h) => `Lvl h${h}`)];
 const view = (rows) => "﻿" + [cols.join(","), ...rows.map(([d, m]) => [d, ...H.map(() => ""), ...H.map((h) => (m[h] ?? "")), ...H.map(() => "")].join(","))].join("\n") + "\n";
 
+// 理论发电量来自 R2（theoretical-production/<场站>/{15min,hourly}/<年>.csv，多一列 Theoretical power [MW]）
+const theoRow = (d, kwh) => `${d},300,${kwh / 1000},${kwh},${kwh * 4 / 1000}`;
 const R2 = {
+  "theoretical-production/putnok/15min/2026.csv": "﻿Date,POA avg [W/m²],Theoretical production [MWh],Theoretical production [kWh],Theoretical power [MW]\n" + [
+    ["2026-10-20 12:00:00", 50], ["2026-11-05 12:00:00", 100], ["2026-11-05 12:15:00", 110], ["2026-11-06 09:00:00", 7],
+  ].map(([d, k]) => theoRow(d, k)).join("\n") + "\n",
+  "theoretical-production/putnok/hourly/2026.csv": "﻿Date,POA avg [W/m²],Theoretical production [MWh],Theoretical production [kWh],Theoretical power [MW]\n2026-11-07 10:00:00,300,0.4,400,0.4\n2026-11-07 11:00:00,300,,,\n",
   "ust/view/2026-11/Putnok.csv": view([
     ["2026-11-05 12:00:00", { 15: 11, 60: 61 }], ["2026-11-05 12:15:00", { 15: 12 }],
     ["2026-11-06 09:00:00", { 15: 5 }],
@@ -24,14 +30,14 @@ const R2 = {
   "ust-replay/view/2026-12/Putnok.csv": view([["2026-12-01 12:00:00", { 15: 2000, 30: 2030 }]]),
 };
 const GH = {
-  "data/theoretical production/2026/15min/Putnok.csv": "Date,POA avg [W/m²],Theoretical production [MWh],Theoretical production [kWh]\n2026-11-05 12:00:00,300,0.1,100\n2026-11-05 12:15:00,310,0.1,110\n2026-11-06 09:00:00,10,0,7\n2026-10-20 12:00:00,300,0.1,50\n",
   "data/production forecast/2026/15min/Putnok.csv": "Date,I,J,K,L,M,N\n2026-11-05 12:00:00,90,,,,,\n2026-11-05 12:15:00,95,,,,,\n",
-  "data/theoretical production/2026/hourly/Putnok.csv": "Date,POA avg [W/m²],Theoretical production [MWh],Theoretical production [kWh]\n2026-11-07 10:00:00,300,0.1,400\n2026-11-07 11:00:00,300,0.1,300\n",
   "data/production forecast/2026/hourly/Putnok.csv": "Date,I,J,K,L,M,N\n2026-11-07 10:00:00,450,,,,,\n",
 };
 const reads = [];
 const env = { UST: { get: async (k) => { reads.push(k); return R2[k] ? { text: async () => R2[k] } : null; } }, GITHUB_TOKEN: "x" };
+const ghCalls = [];
 globalThis.fetch = async (u) => {
+  ghCalls.push(String(u));
   const p = decodeURIComponent(String(u).split("/contents/")[1]);
   return GH[p] ? { ok: true, status: 200, text: async () => GH[p] } : { ok: false, status: 404, text: async () => "" };
 };
@@ -67,10 +73,12 @@ reads.length = 0;
 [st, j] = await get("site=Putnok&start=2026-01-15&end=2026-01-15");
 assert.equal(st, 404);
 assert.deepEqual(reads.filter((k) => k.includes("/view/")), ["ust-hindcast/view/2026-01/Putnok.csv"], "1 月只读 hindcast");
+assert.ok(!ghCalls.some((u) => u.includes("theoretical")), "理论发电量不再读 vcom 仓库");
 // hourly：15min 相加，4 个齐全才算
 [st, j] = await get("site=Putnok&start=2026-11-07&resolution=hourly");
 assert.equal(st, 200);
 assert.equal(cell(j, "2026-11-07 10:00:00", "theoretical_kwh"), 400, "hourly 文件");
+assert.equal(cell(j, "2026-11-07 11:00:00", "theoretical_kwh"), null, "空值");
 assert.equal(cell(j, "2026-11-07 10:00:00", "da_kwh"), 450);
 assert.equal(cell(j, "2026-11-07 10:00:00", "h15"), 10, "1+2+3+4");
 assert.equal(cell(j, "2026-11-07 11:00:00", "h15"), null, "只有 3 个 15min -> 不算");

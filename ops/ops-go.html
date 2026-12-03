@@ -139,12 +139,12 @@ async function loadAll() {
   rows = parseCSV(salesText).map(r => ({ ...r, price: r.unit_price_eur_mwh === "" || r.unit_price_eur_mwh == null ? null : +r.unit_price_eur_mwh, id: +r.id, year: +r.year, no: +r.trade_no, signed: +r.signed_mwh, delivered: +r.delivered_mwh, amount: +r.amount_eur }));
   rows.forEach(r => { r.undelivered = r.signed - r.delivered; r.due = r.amended_delivery || r.delivery_date; if (r.price == null && r.signed) r.price = r.amount / r.signed; r.amount = r.signed * (r.price || 0); });   // total amount = signed GO × unit price
   expiredSet = new Set(rows.flatMap(r => (r.pending_production_months || r.expired_production_months || "").split(";").map(x => x.trim()).filter(Boolean)));
-  tx = txText ? parseCSV(txText).map(t => ({ ...t, vol: +t.volume_mwh })) : [];
-  // contract allocation of a transaction ("id:volume;id:volume" in the transactions csv): unit price and delivered amount come from the contracts it was delivered against
-  const cp = r => r.price != null ? r.price : (r.signed ? r.amount / r.signed : null);
-  tx.forEach(t => { const parts = (t.allocation || "").split(";").map(x => x.trim()).filter(Boolean).map(x => { const [id, v] = x.split(":"); const r = rows.find(q => String(q.id) === id.trim()); return r ? { v: +v, p: cp(r), sd: r.signing_date || "" } : null; }).filter(Boolean);
-    if (!parts.length) return; t.amount = parts.reduce((a, q) => a + q.v * q.p, 0); const V = parts.reduce((a, q) => a + q.v, 0); t.price = V ? t.amount / V : null; // a transaction that spans several contracts is shown split by contract (no weighted price)
-    const g = new Map(); parts.forEach(q => { const k = q.sd + "|" + q.p; const o = g.get(k) || { v: 0, p: q.p, sd: q.sd }; o.v += q.v; g.set(k, o); }); t.groups = [...g.values()].map(o => ({ ...o, amount: o.v * o.p })); });
+  // transactions csv: one line per contract a transaction was delivered against (volume, contract signed date, unit price); lines with the same delivery date / buyer / transaction date are one transaction
+  const tm = new Map();
+  (txText ? parseCSV(txText) : []).forEach(l => { const k = [l.delivery_date, l.buyer, l.transaction_date].join("|"); const o = tm.get(k) || { delivery_date: l.delivery_date, buyer: l.buyer, transaction_date: l.transaction_date, note: "", vol: 0, amount: 0, groups: [] };
+    const v = +l.volume_mwh, pr = l.unit_price_eur_mwh === "" || l.unit_price_eur_mwh == null ? null : +l.unit_price_eur_mwh;
+    o.vol += v; o.note = o.note || l.note || ""; if (pr != null) o.amount += v * pr; o.groups.push({ v, p: pr, sd: l.contract_signed || "", amount: pr != null ? v * pr : null }); tm.set(k, o); });
+  tx = [...tm.values()];
   prod = {}; lastTs = {};
   let k = 0;
   for (const s of SITES) { prod[s] = {}; for (const y of yrs) { const t = meters[k++]; if (t) { prod[s][y] = {}; sumMonths(t, prod[s][y], s); } } }
@@ -205,8 +205,8 @@ function renderDue() {
         + t.map(x => { const one = !x.groups || x.groups.length <= 1, g0 = x.groups && x.groups[0], dt = x.transaction_date || '<span class="na" title="date not known">—</span>';
           const row = (c, cls) => `<tr class="tx${cls || ""}"><td colspan="7" class="l"><div class="txr">${c.map(z => `<span>${z}</span>`).join("")}</div></td></tr>`;
           const buyer = `<span class="bd ${bcls(x.buyer)}">${x.buyer}</span>`, note = x.note ? `<span class="nt">${x.note}</span>` : "", sd = g => `<span class="nt">contract signed ${g.sd || "–"}</span>`;
-          if (one) return row([dt, nf(x.vol, 0), g0 ? nf(g0.p, 4) : "–", g0 ? nf(g0.amount, 2) : "–", buyer + (g0 ? sd(g0) : "") + note]);
-          return row([dt, nf(x.vol, 0), "", nf(x.amount, 2), buyer + note]) + x.groups.map(g => row(["", nf(g.v, 0), nf(g.p, 4), nf(g.amount, 2), sd(g)], " sub")).join(""); }).join("");
+          if (one) return row([dt, nf(x.vol, 0), g0 && g0.p != null ? nf(g0.p, 4) : "–", g0 && g0.amount != null ? nf(g0.amount, 2) : "–", buyer + (g0 ? sd(g0) : "") + note]);
+          return row([dt, nf(x.vol, 0), "", nf(x.amount, 2), buyer + note]) + x.groups.map(g => row(["", nf(g.v, 0), g.p != null ? nf(g.p, 4) : "–", g.amount != null ? nf(g.amount, 2) : "–", sd(g)], " sub")).join(""); }).join("");
     });
     // year summary: whole-year production (without the pending months) and what is left of it after the deliveries of the year
     const ex = yearExpired(+y);      // production whose GO are still pending: one row, only the period and the production (marked pending) are filled, not counted in the production of the year

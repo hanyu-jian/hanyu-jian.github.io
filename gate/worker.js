@@ -152,6 +152,7 @@ async function loadFile(env, path, repo = env.GITHUB_REPO || "hanyu-jian/vcom", 
 //   theoretical-production/<场站>/hourly/<年>.csv   小时（4 个 15min 相加，缺一不可；区间起点标签），由采集程序算好
 const IRRADIANCE_PREFIX = "irradiance";
 const THEORY_PREFIX = "theoretical-production";
+const ACTUAL_PREFIX = "GenActivePW";               // 远景 SITE.GenActivePW（实际功率），15min 文件区间起点标签，列：Date, Active power [MW]
 const AVAIL_PREFIX = "availablePW";               // 远景 SITE.AvailablePW（可发功率），15min 文件区间起点标签，列：Date, Available power [MW]
 const r2Slug = (site) => site.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");   // Szuhakálló 1 -> szuhakallo-1，和采集程序一致
 
@@ -168,12 +169,12 @@ async function loadTheory(env, y, resolution, site) {
   return loadR2(env, `${THEORY_PREFIX}/${r2Slug(site)}/${resolution}/${y}.csv`);
 }
 
-// 可发功率 SITE.AvailablePW（MW，15 分钟平均）-> Map<区间起点, kWh per interval>；hourly 由 4 个 15min 相加（缺一不可）。读不到或还没有这个文件就返回空 Map，不影响其它数据。
-async function loadAvailable(env, y0, y1, site, startKey, endKey, resolution) {
+// 可发功率 SITE.AvailablePW / 实际功率 SITE.GenActivePW（MW，15 分钟平均，两者的 R2 文件格式相同，第 2 列是功率）-> Map<区间起点, kWh per interval>；hourly 由 4 个 15min 相加（缺一不可）。读不到或还没有这个文件就返回空 Map，不影响其它数据。
+async function loadAvailable(env, y0, y1, site, startKey, endKey, resolution, prefix = AVAIL_PREFIX) {
   const mw = new Map();
   for (let y = y0; y <= y1; y++) {
     try {
-      const text = await loadR2(env, `${AVAIL_PREFIX}/${r2Slug(site)}/15min/${y}.csv`);
+      const text = await loadR2(env, `${prefix}/${r2Slug(site)}/15min/${y}.csv`);
       if (text) sliceRows(text, startKey, endKey, [1], mw, 0, 1);
     } catch (e) { /* 可发功率只是参考线，读失败就不画 */ }
   }
@@ -442,7 +443,7 @@ async function handleUst(url, env) {
 
 
 // ── /ust-range：一段日期的理论发电量 + DA + 16 档提前量的 UST 预测（给「滑块 + 热力图」用）──────────────
-// 返回 columns = ["Date","theoretical_kwh","da_kwh","h15",...,"h240","available_kwh"]（最后一列：远景 SITE.AvailablePW 可发功率，R2 availablePW/，没有则 null），kWh per interval，布达佩斯当地时间、区间起点。
+// 返回 columns = ["Date","theoretical_kwh","da_kwh","h15",...,"h240","available_kwh","actual_kwh"]（最后两列：远景 SITE.AvailablePW 可发功率 / SITE.GenActivePW 实际功率，R2 availablePW/ 和 GenActivePW/，没有则 null），kWh per interval，布达佩斯当地时间、区间起点。
 // 每个 (时段, 提前量) 单元格独立取值，来源顺序按日期分段（<= 2026-11-29 为 replay > hindcast > live，之后 live > replay > hindcast），缺了才用后面的来源；不做「退到更大提前量」的回退，
 // 因为热力图每一行就是一个确定的提前量。页面拖滑块时只在浏览器里换列，不再请求。
 // hourly：理论发电量 / DA 取 hourly 文件；16 档由 15min 相加（4 个齐全才算），起点标签。
@@ -518,9 +519,12 @@ async function handleUstRange(url, env) {
     }
   }
   if (merged.size === 0) return json({ error: "No data for this site / period" }, 404);
-  const avail = await loadAvailable(env, y0, y1, site, startKey, endKey, resolution);
+  const [avail, actual] = await Promise.all([
+    loadAvailable(env, y0, y1, site, startKey, endKey, resolution),
+    loadAvailable(env, y0, y1, site, startKey, endKey, resolution, ACTUAL_PREFIX),
+  ]);
   const r1 = (v) => (v === null || v === undefined ? null : Math.round(v * 10) / 10);
-  const rows = [...merged.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([t, v]) => [t, ...v.map(r1), r1(avail.get(t))]);   // 最后一列 = 可发功率；只补在已有行上，不新增行
+  const rows = [...merged.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([t, v]) => [t, ...v.map(r1), r1(avail.get(t)), r1(actual.get(t))]);   // 最后两列 = 可发功率、实际功率；只补在已有行上，不新增行
   return json({
     site,
     start,
@@ -528,7 +532,7 @@ async function handleUstRange(url, env) {
     resolution,
     unit: "kWh per interval",
     timezone: "Europe/Budapest (local time, interval start)",
-    columns: ["Date", "theoretical_kwh", "da_kwh", ...UST_HORIZONS.map((h) => `h${h}`), "available_kwh"],
+    columns: ["Date", "theoretical_kwh", "da_kwh", ...UST_HORIZONS.map((h) => `h${h}`), "available_kwh", "actual_kwh"],
     rows,
   });
 }

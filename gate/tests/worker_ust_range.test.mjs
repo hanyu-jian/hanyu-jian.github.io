@@ -19,6 +19,7 @@ const R2 = {
   ].map(([d, k]) => theoRow(d, k)).join("\n") + "\n",
   "theoretical-production/putnok/hourly/2026.csv": "﻿Date,POA avg [W/m²],Theoretical production [MWh],Theoretical production [kWh],Theoretical power [MW]\n2026-11-07 10:00:00,300,0.4,400,0.4\n2026-11-07 11:00:00,300,,,\n",
   "availablePW/putnok/15min/2026.csv": "﻿Date,Available power [MW]\n2026-11-05 12:00:00,0.4\n2026-11-05 12:15:00,0.8\n2026-11-06 09:00:00,\n2026-11-07 10:00:00,1\n2026-11-07 10:15:00,1\n2026-11-07 10:30:00,1\n2026-11-07 10:45:00,1\n2026-11-07 11:00:00,1\n2026-11-07 11:15:00,1\n2026-11-07 11:30:00,1\n",
+  "GenActivePW/putnok/15min/2026.csv": "\ufeffDate,Active power [MW]\n2026-11-05 12:00:00,0.2\n2026-11-05 12:15:00,\n",
   "ust/view/2026-11/Putnok.csv": view([
     ["2026-11-05 12:00:00", { 15: 11, 60: 61 }], ["2026-11-05 12:15:00", { 15: 12 }],
     ["2026-11-06 09:00:00", { 15: 5 }],
@@ -49,8 +50,8 @@ const cell = (j, d, k) => { const r = j.rows.find((x) => x[0] === d); return r ?
 let [st, j] = await get("site=Putnok&start=2026-11-05");
 assert.equal(st, 200);
 assert.deepEqual(j.columns.slice(0, 5), ["Date", "theoretical_kwh", "da_kwh", "h15", "h30"]);
-assert.equal(j.columns.length, 1 + 2 + 16 + 1);
-assert.equal(j.columns[j.columns.length - 1], "available_kwh");
+assert.equal(j.columns.length, 1 + 2 + 16 + 2);
+assert.deepEqual(j.columns.slice(-2), ["available_kwh", "actual_kwh"]);
 assert.equal(cell(j, "2026-11-05 12:00:00", "theoretical_kwh"), 100);
 assert.equal(cell(j, "2026-11-05 12:00:00", "da_kwh"), 90);
 assert.equal(cell(j, "2026-11-05 12:00:00", "h15"), 99, "分界日及以前：replay 优先于 live");
@@ -61,6 +62,8 @@ assert.equal(cell(j, "2026-11-05 12:15:00", "h240"), 241);
 assert.equal(cell(j, "2026-11-05 12:15:00", "h15"), 12, "replay 没有的单元格用 live 垫底");
 assert.equal(cell(j, "2026-11-05 12:00:00", "available_kwh"), 100, "可发功率 0.4 MW × 0.25 h = 100 kWh");
 assert.equal(cell(j, "2026-11-05 12:15:00", "available_kwh"), 200);
+assert.equal(cell(j, "2026-11-05 12:00:00", "actual_kwh"), 50, "实际功率 0.2 MW × 0.25 h = 50 kWh");
+assert.equal(cell(j, "2026-11-05 12:15:00", "actual_kwh"), null);
 [, j] = await get("site=Putnok&start=2026-11-06");
 assert.equal(cell(j, "2026-11-06 09:00:00", "available_kwh"), null, "可发功率为空 -> null");
 [, j] = await get("site=Putnok&start=2026-11-07&resolution=hourly");

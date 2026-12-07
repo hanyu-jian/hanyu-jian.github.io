@@ -53,6 +53,8 @@ data/
 | `entsoe/generation/<国家>/` | 分技术发电（A75） | MW |
 | `entsoe/capacity/capacity.csv` | 分技术装机容量 | MW |
 
+注意：Cloudflare Workers 静态资源单文件上限 25 MiB，`generation/<国家>/15min/` 的文件（ES 约 28 MiB）超限，且前端不读，所以在 `.assetsignore` 里排除、不部署（仍在仓库里，给 `build_15min.py` 用）；以后任何单个数据文件接近 25 MiB 都要拆分或排除。
+
 每个种类 / 国家下 `15min/` 是 ENTSO-E 原始的 15 分钟数据，`hourly/` 是对应的整小时均值（页面按需选用）；每个文件只含有数据的行，按当地年份分文件。剩余负荷（负荷 − 光伏 − 风电）不再单独存，需要时现算。
 
 覆盖国家（13 个）：AT BG DE ES FR GR HR HU IT PL RO RS SK。时间轴为 CET/CEST（Europe/Brussels）当地时间，与 ENTSO-E 网站一致，各国同一条时间轴，可直接横向对比。

@@ -11,3 +11,6 @@ py
 README.md
 requirements.txt
 vcom_pipeline
+
+# 15 分钟分技术发电原始数据：只给构建脚本用，前端不读；单文件超过 Workers 静态资源 25 MiB 上限，不能部署
+data/entsoe/generation/*/15min

@@ -364,7 +364,10 @@ const SC = {      // columns of the workbook, one entry per site (KAZ / SZU / SZ
   sp: ["AE", "AF", "AG"], u: ["AI", "AJ", "AK"], af: ["AM", "AN", "AO"], mt: ["AQ", "AR", "AS"], me: ["AU", "AV", "AW"], econ: ["BA", "BB", "BC"],
   pct: ["BE", "BF", "BG"], rem: ["BI", "BJ", "BK"], chk: ["BM", "BN", "BO"], flag: ["BQ", "BR", "BS"], eur: ["BU", "BV", "BW"],
 };
-const SUM_COLS = ["th", "irr", "w", "ref", "u", "af", "mt", "me", "econ", "rem", "chk", "flag", "eur"].flatMap(k => SC[k]);
+const GC = { gap: ["BY", "BZ", "CA"], gapRef: ["CC", "CD", "CE"] };   // extra columns: "Theo. - Meter" and "EB ref. - Meter" where the setpoint is above the threshold (threshold in BY6)
+const GAP_COLS = [...GC.gap, ...GC.gapRef];
+GAP_COLS.forEach(c => { TPL.dataStyle[c] = 34; TPL.subStyle[c] = 52; TPL.monStyle[c] = 52; });
+const SUM_COLS = [...["th", "irr", "w", "ref", "u", "af", "mt", "me", "econ", "rem", "chk", "flag", "eur"].flatMap(k => SC[k]), ...GAP_COLS];
 function parsePoa(text) {
   const head = text.replace(/^﻿/, "").split(/\r?\n/)[0].split(","), idx = [];
   head.forEach((h, i) => { if (h.endsWith("POA) [W/m²]")) idx.push(i); });
@@ -404,6 +407,8 @@ function calcRow(i, key, irr, lastKey, priceCut) {
     const rem = sp !== undefined && sp > state.sp ? 0 : w - (inp.af || 0) - (inp.mt || 0) - (me || 0) - econ;
     const chk = rem > tol ? "check" : "", flag = chk === "check" ? rem : "";
     if (chk) any = true;
+    const gOk = sp !== undefined && sp > state.sp, gBase = (inp.af || 0) + (inp.mt || 0) + (me || 0) + econ;
+    R[GC.gap[si]] = gOk ? w - gBase : 0; R[GC.gapRef[si]] = gOk ? (inp.ref || 0) - gBase : 0;
     Object.assign(R, { [g("th")]: th, [g("irr")]: irrV, [g("w")]: w, [g("u")]: lim, [g("econ")]: econ, [g("rem")]: rem, [g("chk")]: chk, [g("flag")]: flag,
       [g("pct")]: w === 0 ? "" : (flag === "" ? 0 : flag) / w, [g("eur")]: flag === "" ? "" : flag * (pr === undefined ? 0 : pr) });
   });
@@ -434,6 +439,11 @@ function sheetRowsHead(irr, T) {
       else cell = strCell(ref, s, v);
       cells += cell;
     }
+    if (r === 2) cells += strCell("BY2", 12, "Theo. − Meter, setpoint &gt; BY6 (MWh)") + strCell("CC2", 12, "EB ref. − Meter, setpoint &gt; BY6 (MWh)");
+    if (r === 5) for (const c of GAP_COLS) cells += fvCell(c + "5", 17, `SUM(${c}9:${c}${LASTR})`, T.total[c]);
+    if (r === 6) cells += numCell("BY6", 18, state.sp);
+    if (r === 7) GAP_COLS.forEach((c, i) => { cells += strCell(c + "7", 22, ["KAZ", "SZU", "SZELES"][i % 3]); });
+    if (r === 8) GAP_COLS.forEach(c => { cells += strCell(c + "8", 22, "MWh"); });
     out.push(`<row r="${r}" ${row.attrs.replace(/\s*spans="[^"]*"/, "")}>${cells}</row>`);
   }
   return out;
@@ -474,7 +484,9 @@ function dataSpecs() {
       { c: g("rem"), s: st(g("rem")), f: r => `IF(${g("sp")}${r}>${state.sp},0,${g("w")}${r}-${g("af")}${r}-${g("mt")}${r}-${g("me")}${r}-${g("econ")}${r})` },
       { c: g("chk"), s: st(g("chk")), f: r => `IF(${g("rem")}${r}>${g("chk")}$5,"check","")` },
       { c: g("flag"), s: st(g("flag")), f: r => `IF(${g("chk")}${r}="check",${g("rem")}${r},"")` },
-      { c: g("eur"), s: st(g("eur")), f: r => `IFERROR(${g("flag")}${r}*AY${r},"")` });
+      { c: g("eur"), s: st(g("eur")), f: r => `IFERROR(${g("flag")}${r}*AY${r},"")` },
+      ...[["gap", g("w")], ["gapRef", g("ref")]].map(([k, base]) => ({ c: GC[k][si], s: st(GC[k][si]),
+        f: r => `IF(${g("sp")}${r}="",0,IF(${g("sp")}${r}>$BY$6,${base}${r}-${g("af")}${r}-${g("mt")}${r}-${g("me")}${r}-${g("econ")}${r},0))` })));
   });
   specs.push({ c: "AY", s: st("AY") }, { c: "BP", f: r => `OR(BM${r}="check",BN${r}="check",BO${r}="check")` });
   specs.sort((p, q) => colIdx(p.c) - colIdx(q.c));
@@ -511,7 +523,7 @@ async function buildWorkbook(year, irr) {
   addSmall("xl/worksheets/sheet2.xml", prSheet());
   const sheet = new fflate.ZipDeflate("xl/worksheets/sheet1.xml", { level: 3 }); zip.add(sheet);
   const push = (str, final = false) => sheet.push(enc.encode(str), final);
-  push(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:BW${X.last + 15}"/><sheetViews><sheetView tabSelected="1" zoomScale="60" zoomScaleNormal="60" workbookViewId="0"><pane xSplit="4" ySplit="8" topLeftCell="E9" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight" activeCell="E9" sqref="E9"/></sheetView></sheetViews><sheetFormatPr defaultColWidth="9" defaultRowHeight="14"/>${TPL.cols}<sheetData>`);
+  push(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:CE${X.last + 15}"/><sheetViews><sheetView tabSelected="1" zoomScale="60" zoomScaleNormal="60" workbookViewId="0"><pane xSplit="4" ySplit="8" topLeftCell="E9" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight" activeCell="E9" sqref="E9"/></sheetView></sheetViews><sheetFormatPr defaultColWidth="9" defaultRowHeight="14"/>${TPL.cols}<sheetData>`);
   const T = { total: {}, m: Array.from({ length: 12 }, () => ({})) };           // pass 1: values and totals (needed for the cached results of the sum rows)
   SUM_COLS.forEach(c => { T.total[c] = 0; T.m.forEach(M => { M[c] = 0; }); });
   const rows = new Array(N), keyOf = i => dayStr[(i / 96) | 0] + " " + slot[i % 96];
@@ -535,7 +547,7 @@ async function buildWorkbook(year, irr) {
     push(buf);
     await new Promise(res => setTimeout(res, 0));
   }
-  push(sheetRowsTail(T).join("") + `</sheetData><autoFilter ref="A8:BW${X.last}"/><mergeCells count="3"><mergeCell ref="BM2:BO2"/><mergeCell ref="BQ2:BS2"/><mergeCell ref="BU2:BW2"/></mergeCells><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>`, true);
+  push(sheetRowsTail(T).join("") + `</sheetData><autoFilter ref="A8:CE${X.last}"/><mergeCells count="3"><mergeCell ref="BM2:BO2"/><mergeCell ref="BQ2:BS2"/><mergeCell ref="BU2:BW2"/></mergeCells><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>`, true);
   zip.end();
   return finished;
 }

@@ -33,7 +33,7 @@ Putnok 表 22,924 个格子核对过，−AI·价格/1000 与工作簿 AQ 逐行
     vcom 仓库（--plant-dir）  data/production forecast/<年>/15min/<场站>.csv 的 I 列；data/theoretical production/.../<场站>.csv 的 kWh
     超短期（二选一）          --ust-dir DIR   R2 里 ust/view/ 的本地副本（<DIR>/<YYYY-MM>/<场站>.csv）
                               --ust-r2        直接读 R2（环境变量 R2_ACCOUNT_ID / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY / R2_BUCKET）
-    价格（本仓库 data/）       日前价 entsoe/15min/price.csv、ID3 enappsys/ID3/HU_*.csv（或 --id3 Montel 导出）、不平衡价 raw_data/*/A85.csv
+    价格（本仓库 data/）       日前价 entsoe/price/HU/15min/、ID3 enappsys/ID3/HU_*.csv（或 --id3 Montel 导出）、不平衡价 entsoe/imbalance_price/HU/15min/
 超短期只从 2026-10-25（replay）/ 2026-10-29（live）才有，更早的日子没有 IDC 调整，请用 --start 避开。
 
 输出（--out，默认 data/tokaj_settlement/）：daily.csv、monthly.csv（带 lead_min 列，同一场站同一天同一提前量重算会覆盖）；

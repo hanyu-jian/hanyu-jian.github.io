@@ -11,6 +11,7 @@
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js">
     </script>
     <script src="nav.js"></script>
+    <script src="/html/entsoe-data.js"></script>
     <style>
         * {
             margin: 0;
@@ -868,7 +869,7 @@
 
         async function fetchData() {
             try {
-                const res = await fetch('/data/entsoe/price.csv');
+                const res = await ENTSOE.fetchWide('price', 'hourly');
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const text = await res.text();
                 const rows = parseCSV(text);

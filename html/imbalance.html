@@ -7,6 +7,7 @@
     <title>Imbalance Prices – European Electricity Dashboard</title>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
     <script src="nav.js"></script>
+    <script src="/html/entsoe-data.js"></script>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
 
@@ -646,41 +647,22 @@ function transformA85CSV(rows, mnbRates) {
     return { countries: [...cSet].sort(), data };
 }
 
-/* raw_data/A85.csv is split by year (raw_data/{YEAR}/A85.csv) to stay under
-   GitHub's per-file size limit. The earliest year with data isn't hardcoded:
-   probe every year back to EARLIEST_PROBE_YEAR (a safe floor, well before
-   ENTSO-E transparency platform data exists) and keep whichever ones
-   actually respond with 2xx. Missing years (404, e.g. before data starts or
-   next January before any data lands) are skipped silently. */
-const EARLIEST_PROBE_YEAR = 2015;
-
-async function fetchRawYearlyCSV(name) {
-    const endYear = new Date().getFullYear();
-    const years = Array.from(
-        { length: endYear - EARLIEST_PROBE_YEAR + 1 },
-        (_, i) => EARLIEST_PROBE_YEAR + i
-    );
-    const texts = await Promise.all(years.map(y =>
-        fetch(`/raw_data/${y}/${name}.csv`)
-            .then(r => r.ok ? r.text() : null)
-            .catch(() => null)
-    ));
-    let rows = [];
-    for (const text of texts) {
-        if (text) rows = rows.concat(parseCSV(text));
-    }
-    return rows;
+/* 15 分钟原始不平衡价：按国家 / 年拆开存放（data/entsoe/imbalance_price/<国家>/15min/），
+   由 ENTSOE.fetchWide 拼回一张宽表（所有年份）。 */
+async function fetchRawYearlyCSV(kind) {
+    const r = await ENTSOE.fetchWide(kind, '15min');
+    return r.ok ? parseCSV(await r.text()) : [];
 }
 
 async function fetchAllData() {
     const [mnbRates, imbalRes, spotRes, solarRes, windRes, loadRes, a85Rows] = await Promise.all([
         loadMNBRates(),
-        fetch('/data/entsoe/imbalance_price.csv'),
-        fetch('/data/entsoe/price.csv'),
-        fetch('/data/entsoe/solar.csv'),
-        fetch('/data/entsoe/wind.csv'),
-        fetch('/data/entsoe/load.csv'),
-        fetchRawYearlyCSV('A85')
+        ENTSOE.fetchWide('imbalance_price', 'hourly'),
+        ENTSOE.fetchWide('price', 'hourly'),
+        ENTSOE.fetchWide('solar', 'hourly'),
+        ENTSOE.fetchWide('wind', 'hourly'),
+        ENTSOE.fetchWide('load', 'hourly'),
+        fetchRawYearlyCSV("imbalance_price")
     ]);
 
     if (!imbalRes.ok) throw new Error('Failed to load imbalance_price.csv');

@@ -751,6 +751,22 @@ async function handleVcomYearCsv(kind, url, env) {
 // ── 运营数据（/ops/…）：独立的 token 和 Cookie，Cookie 只在 /ops 路径下发送 ──────────────
 const OPS_LOGIN = { action: "/ops/login", title: "Operations Access", sub: "Enter your operations access token" };
 
+const PRICE_FIRST_YEAR = 2024;      // data/entsoe/price/HU/15min 里最早的年份
+async function handleOpsPrice(url, env) {
+  const last = new Date().getUTCFullYear() + 1;   // 当地新年那几个小时 UTC 还在旧年，多探一年，没有的当 404 跳过
+  const years = [];
+  for (let y = PRICE_FIRST_YEAR; y <= last; y++) years.push(y);
+  const parts = await Promise.all(years.map(async (y) => {
+    const res = await env.ASSETS.fetch(new Request(new URL(`/data/entsoe/price/HU/15min/HU_${y}.csv`, url)));
+    return res.ok ? res.arrayBuffer() : null;
+  }));
+  const ok = parts.filter(Boolean);
+  if (!ok.length) return json({ error: "Price data unavailable" }, 502);
+  return new Response(new Blob(ok), {
+    headers: { "content-type": "text/csv; charset=utf-8", "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex" },
+  });
+}
+
 async function handleOps(request, env, url, path) {
   if (!env.OPS_TOKENS) return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
 
@@ -886,14 +902,12 @@ async function handleOps(request, env, url, path) {
     }
   }
 
-  // 日前价（15 分钟，各国一张宽表）：运营 Cookie 只在 /ops 下发送，页面拿不到 /data/ 下的文件，所以在这里转发
+  // 日前价（HU，15 分钟）：运营 Cookie 只在 /ops 下发送，页面拿不到 /data/ 下的文件，所以在这里转发。
+  // 数据按年存放（data/entsoe/price/HU/15min/HU_<年>.csv，列：Date, Price (EUR/MWh)），这里只是把各年文件按先后顺序原样拼起来，不解析，几乎不占 CPU；
+  // 每个文件自带一行表头，页面解析时会跳过非数据行。
   if (path === "/ops/api/price") {
     if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
-    const res = await env.ASSETS.fetch(new Request(new URL("/data/entsoe/15min/price.csv", url)));
-    if (!res.ok) return json({ error: "Price data unavailable" }, 502);
-    return new Response(res.body, {
-      headers: { "content-type": "text/csv; charset=utf-8", "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex" },
-    });
+    return handleOpsPrice(url, env);
   }
 
   // 云量预报（Open-Meteo，小时值，Budapest 本地时间）：model=<模型 id>、src=day1（提前 24 小时的预报，DA 用）或 hist（Historical Forecast，IDC 用）；

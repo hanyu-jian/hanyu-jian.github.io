@@ -1,74 +1,73 @@
 #!/usr/bin/env python3
 """
-由 raw_data（15min 原始数据）生成 capture-price.html 使用的 15min 宽表：
-  data/entsoe/15min/price.csv   <- raw_data/{YEAR}/A44.csv
-  data/entsoe/15min/solar.csv   <- raw_data/{YEAR}/generation/{CC}.csv (Solar)
-  data/entsoe/15min/wind.csv    <- raw_data/{YEAR}/generation/{CC}.csv (Wind Onshore + Wind Offshore)
-时间轴格式与原 raw_data 一致："YYYY/M/D H:MM"。缺失值保留为空。
+由已抓取的 15 分钟数据生成 / 补全 capture-price.html 等页面用的 15 分钟序列（布局见 py/fetch/entsoe/entsoe_store.py）：
+
+  data/entsoe/solar/<国家>/15min/  <- data/entsoe/generation/<国家>/15min/ 里的 Solar
+  data/entsoe/wind/<国家>/15min/   <- 同上里的 Wind Onshore + Wind Offshore
+  data/entsoe/price/<国家>/15min/  只补缺口：个别国家 / 时段（如 IT 2024~2025）ENTSO-E 没给 15 分钟价，
+                                   用同一小时的小时价展开成 4 个 15 分钟点；已有的 15 分钟价不动
+
+时间轴与其他 ENTSO-E 数据一致：CET/CEST 当地时间带偏移量，"2026-10-25T02:00+02:00"。缺失值保留为空（不写）。幂等，可重复运行。
 """
+import sys
 from pathlib import Path
+
 import pandas as pd
 
-RAW_DIR  = Path("raw_data")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fetch" / "entsoe"))
+import entsoe_store as store  # noqa: E402
+
 DATA_DIR = Path("data/entsoe")
-FMT = "%Y/%m/%d %H:%M"
 
 
-def fmt_index(idx: pd.DatetimeIndex) -> list[str]:
-    return [f"{d.year}/{d.month}/{d.day} {d.hour}:{d.minute:02d}" for d in idx]
+def build_gen(root: Path = DATA_DIR) -> None:
+    for year in store.years("generation", "15min", root):
+        solar, wind = {}, {}
+        for cc in store.countries("generation", root):
+            d = store.read_generation(cc, "15min", year, root)
+            if d is None:
+                continue
+            d = d[d["category"].isin(["Solar", "Wind Onshore", "Wind Offshore"])]
+            if d.empty:
+                continue
+            p = d.pivot_table(index="Date", columns="category", values="value", aggfunc="mean")
+            if "Solar" in p:
+                solar[cc] = p["Solar"]
+            w = [p[c] for c in ("Wind Onshore", "Wind Offshore") if c in p]
+            if w:
+                wind[cc] = pd.concat(w, axis=1).sum(axis=1, min_count=1)
+        for kind, cols in (("solar", solar), ("wind", wind)):
+            if not cols:
+                continue
+            df = pd.DataFrame(cols).sort_index(axis=1).sort_index().round(6)
+            files = store.write_year_wide(kind, "15min", year, df, root)
+            print(f"{kind}/15min/{year}: {len(df)} rows, {len(files)} countries")
 
 
-def save(df: pd.DataFrame, path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    df = df.sort_index()
-    df.index = fmt_index(df.index)
-    df.index.name = "Date"
-    df.round(6).to_csv(path)
-    print(f"{path}: {len(df)} rows, {len(df.columns)} cols")
-
-
-def build_price() -> None:
-    frames = []
-    for f in sorted(RAW_DIR.glob("*/A44.csv")):
-        d = pd.read_csv(f)
-        d["Date"] = pd.to_datetime(d["Date"], format=FMT)
-        frames.append(d.set_index("Date"))
-    df = pd.concat(frames)
-    df = df[~df.index.duplicated(keep="last")]
-    # 个别国家/时段 raw A44 缺 15min 数据（如 IT 2024-2025）：回退到 data/entsoe/price.csv 的小时价，
-    # 展开为 4 个 15min 点
-    hourly = pd.read_csv(DATA_DIR / "price.csv")
-    hourly["Date"] = pd.to_datetime(hourly["Date"], format=FMT)
-    hourly = hourly.drop_duplicates("Date", keep="last").set_index("Date")
-    hour_key = df.index.floor("h")
-    for col in df.columns:
-        if col in hourly.columns:
-            fb = pd.Series(hourly[col].reindex(hour_key).to_numpy(), index=df.index)
-            df[col] = df[col].fillna(fb)
-    save(df, DATA_DIR / "15min" / "price.csv")
-
-
-def build_gen() -> None:
-    solar, wind = {}, {}
-    for f in sorted(RAW_DIR.glob("*/generation/*.csv")):
-        cc = f.stem
-        d = pd.read_csv(f)
-        d = d[d["category"].isin(["Solar", "Wind Onshore", "Wind Offshore"])]
-        d["date"] = pd.to_datetime(d["date"], format=FMT)
-        p = d.pivot_table(index="date", columns="category", values="value", aggfunc="mean")
-        solar.setdefault(cc, []).append(p["Solar"] if "Solar" in p else None)
-        w = [p[c] for c in ("Wind Onshore", "Wind Offshore") if c in p]
-        wind.setdefault(cc, []).append(pd.concat(w, axis=1).sum(axis=1, min_count=1) if w else None)
-    for name, store in (("solar", solar), ("wind", wind)):
-        cols = {}
-        for cc, parts in store.items():
-            parts = [s for s in parts if s is not None]
-            if parts:
-                s = pd.concat(parts)
-                cols[cc] = s[~s.index.duplicated(keep="last")]
-        save(pd.DataFrame(cols).sort_index(axis=1), DATA_DIR / "15min" / f"{name}.csv")
+def fill_price_gaps(root: Path = DATA_DIR) -> None:
+    for year in store.years("price", "15min", root):
+        w15 = store.read_year_wide("price", "15min", year, root)
+        wh = store.read_year_wide("price", "hourly", year, root)
+        if w15 is None or wh is None:
+            continue
+        hour_of = [x[:14] + "00" + x[16:] for x in w15.index]    # "2026-01-01T00:15+01:00" → 所在小时 "2026-01-01T00:00+01:00"
+        filled = 0
+        for cc in w15.columns:
+            if cc not in wh.columns:
+                continue
+            fb = wh[cc].reindex(hour_of).to_numpy()
+            gap = w15[cc].isna().to_numpy() & ~pd.isna(fb)
+            if gap.any():
+                col = w15[cc].to_numpy(dtype=float, copy=True)
+                col[gap] = fb[gap]
+                w15[cc] = col
+                filled += int(gap.sum())
+        if filled:
+            store.write_year_wide("price", "15min", year, w15, root)
+            print(f"price/15min/{year}: 用小时价补了 {filled} 个 15 分钟点")
 
 
 if __name__ == "__main__":
-    build_price()
     build_gen()
+    fill_price_gaps()
+    store.write_manifest(DATA_DIR)

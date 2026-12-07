@@ -31,7 +31,7 @@ data/
   entsoe/    ENTSO-E 数据（按小时）
     price.csv  load.csv  wind.csv  solar.csv  residual_load.csv  imbalance_price.csv  capacity.csv
     generation/<国家>.csv       发电结构（长表：date,category,value）
-    15min/{price,solar,wind}.csv  由 raw_data 生成的 15 分钟宽表（py/build/build_15min.py）
+    15min/{price,solar,wind}.csv  由 entsoe/raw 生成的 15 分钟宽表（py/build/build_15min.py）
   enappsys/  Montel / EnAppSys 数据（按年份拆分，避免单文件过大）
     IDA/HU_<年>.csv   HUPX 日内拍卖 IDA1/2/3 价格、成交量，15 分钟
     ID3/HU_<年>.csv   ID3 指数，列 Date, ID3, Vol（制表符分隔，日/月/年）；每天由 py/fetch/enappsys/fetch_enappsys_id3.py 接着往下更新（`update_enappsys.yml` 手动运行时可勾选 `ida_only` / `id3_only` 只更新其中一个）
@@ -39,7 +39,7 @@ data/
   mavir/imbalance/HU_<年>.csv  MAVIR System direction（及 10 月起的 preliminary 全部列），15 分钟；每天由 `update_mavir_imbalance.yml` 更新；文件按天从 MAVIR 的 Liferay 目录取（`Pos_ImbalancePrice_ENG_preliminary_<数据日>_<发布日>.xlsx`），目录号会换（10 月的在 `358398864`，11 月起在 `360748237`），脚本依次试 `fetch_mavir_imbalance.py` 里 `FOLDERS` 列表里的目录（最新的在前），MAVIR 再换目录时在列表最前面加一个目录号即可
   （HU 整合表不放在本仓库：`py/build/build_hu_combined.py` 生成，`build_combined.yml` 在上面几个数据 workflow 跑完后重建并推送到只含这一个文件的私有仓库 `hanyu-jian/hu-market-data`。同事用只授权该仓库的只读 token 通过 GitHub contents API 取：
     `GET https://api.github.com/repos/hanyu-jian/hu-market-data/contents/HU_2026.csv`，头 `Authorization: Bearer <token>`、`Accept: application/vnd.github.raw+json`；本仓库需要 secret `DATA_REPO_TOKEN`）
-raw_data/<年>/  ENTSO-E 15 分钟原始数据（A44 日前价、A65 负荷、A85 不平衡价、generation/）
+  raw/<年>/  ENTSO-E 15 分钟原始数据：price.csv（日前价，A44）、load.csv（负荷，A65）、imbalance_price.csv（不平衡价，A85）、generation/<国家>.csv
 ```
 
 | 文件 | 内容 | 粒度 | 单位 |
@@ -170,7 +170,7 @@ raw_data/<年>/  ENTSO-E 15 分钟原始数据（A44 日前价、A65 负荷、A8
 
 ## imbalance.html
 
-数据：`entsoe/imbalance_price.csv`（小时）、`raw_data/<年>/A85.csv`（15 分钟原始不平衡价）、`entsoe/price.csv`、`solar.csv`、`wind.csv`、`load.csv`、`fx/MNB.csv`。
+数据：`entsoe/imbalance_price.csv`（小时）、`entsoe/raw/<年>/imbalance_price.csv`（15 分钟原始不平衡价）、`entsoe/price.csv`、`solar.csv`、`wind.csv`、`load.csv`、`fx/MNB.csv`。
 
 **币种换算（MNB 月均汇率）**：先对 `MNB.csv` 每个自然月取 EUR、RON 两列的算术平均（含义是 1 EUR / 1 RON 折合多少福林）。
 - HU：`EUR/MWh = HUF/MWh ÷ 当月 EUR 汇率`

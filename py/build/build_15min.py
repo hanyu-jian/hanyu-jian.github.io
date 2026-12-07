@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-由 raw_data（15min 原始数据）生成 capture-price.html 使用的 15min 宽表：
-  data/entsoe/15min/price.csv   <- raw_data/{YEAR}/A44.csv
-  data/entsoe/15min/solar.csv   <- raw_data/{YEAR}/generation/{CC}.csv (Solar)
-  data/entsoe/15min/wind.csv    <- raw_data/{YEAR}/generation/{CC}.csv (Wind Onshore + Wind Offshore)
-时间轴格式与原 raw_data 一致："YYYY/M/D H:MM"。缺失值保留为空。
+由 data/entsoe/raw（15min 原始数据）生成 capture-price.html 使用的 15min 宽表：
+  data/entsoe/15min/price.csv   <- data/entsoe/raw/{YEAR}/price.csv
+  data/entsoe/15min/solar.csv   <- data/entsoe/raw/{YEAR}/generation/{CC}.csv (Solar)
+  data/entsoe/15min/wind.csv    <- data/entsoe/raw/{YEAR}/generation/{CC}.csv (Wind Onshore + Wind Offshore)
+时间轴格式与 data/entsoe/raw 一致："YYYY/M/D H:MM"。缺失值保留为空。
 """
 from pathlib import Path
 import pandas as pd
 
-RAW_DIR  = Path("raw_data")
+RAW_DIR  = Path("data/entsoe/raw")
 DATA_DIR = Path("data/entsoe")
 FMT = "%Y/%m/%d %H:%M"
 
@@ -29,7 +29,7 @@ def save(df: pd.DataFrame, path: Path) -> None:
 
 def build_price() -> None:
     frames = []
-    for f in sorted(RAW_DIR.glob("*/A44.csv")):
+    for f in sorted(RAW_DIR.glob("*/price.csv")):
         d = pd.read_csv(f)
         d["Date"] = pd.to_datetime(d["Date"], format=FMT)
         frames.append(d.set_index("Date"))

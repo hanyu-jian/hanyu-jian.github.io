@@ -15,10 +15,10 @@ ENTSOE API 数据更新脚本（增量更新版）
 - 与 ENTSOE 网站下载的 CSV 时间列完全一致
 - 不再按各国本地时区转换，避免 RO/BG/GR 等东欧国家出现 +1h 偏移
 
-原始数据额外保存至 /raw_data/，按年拆分（单文件体积逼近 GitHub 50MB 限制）：
-  - /raw_data/{YEAR}/A44.csv          价格原始数据（宽表，列=国家）
-  - /raw_data/{YEAR}/A65.csv          负荷原始数据（宽表，列=国家）
-  - /raw_data/{YEAR}/generation/{CC}.csv  发电结构原始数据（长表）
+原始数据额外保存至 data/entsoe/raw/，按年拆分（单文件体积逼近 GitHub 50MB 限制）：
+  - /data/entsoe/raw/{YEAR}/price.csv          价格原始数据（ENTSO-E A44）（宽表，列=国家）
+  - /data/entsoe/raw/{YEAR}/load.csv          负荷原始数据（ENTSO-E A65）（宽表，列=国家）
+  - /data/entsoe/raw/{YEAR}/generation/{CC}.csv  发电结构原始数据（长表）
   时间轴规则：
   - 原始 15min 数据 → 保持 15min，index 格式 "YYYY/M/D H:MM"
   - 原始 1h 数据    → 展开为 15min（:00/:15/:30/:45 四点值相同）
@@ -117,7 +117,7 @@ PAGE_SIZE             = 100
 DEFAULT_TIMEOUT       = 90
 GEN_TIMEOUT           = 120
 DATA_DIR              = Path("data/entsoe")
-RAW_DIR               = Path("raw_data")
+RAW_DIR               = Path("data/entsoe/raw")
 ENTSOE_FMT            = "%Y%m%d%H%M"
 HOURLY_ROUND_DECIMALS = 6
 
@@ -692,14 +692,14 @@ def merge_and_save_generation(new_rows: list[dict], gen_dir: Path):
 
 
 def _year_path(base_path: Path, year: int) -> Path:
-    """把逻辑路径 raw_data/A44.csv 映射到按年拆分后的实际路径 raw_data/{year}/A44.csv。"""
+    """把逻辑路径 data/entsoe/raw/price.csv 映射到按年拆分后的实际路径 data/entsoe/raw/{year}/price.csv。"""
     return base_path.parent / str(int(year)) / base_path.name
 
 
 def merge_and_save_raw_wide(new_raw_cols: dict[str, pd.Series],
                             path: Path, label: str):
     """
-    按年拆分写入宽表原始数据（raw_data/{YEAR}/{path.name}），
+    按年拆分写入宽表原始数据（data/entsoe/raw/{YEAR}/{path.name}），
     避免单个原始 CSV 随时间无限增长撞到 GitHub 单文件体积限制。
     """
     if not new_raw_cols:
@@ -762,8 +762,8 @@ def merge_and_save_raw_wide(new_raw_cols: dict[str, pd.Series],
 def merge_and_save_raw_generation(raw_gen_by_country: dict[str, dict[str, pd.Series]],
                                   raw_gen_dir: Path):
     """
-    按年拆分写入长表原始发电数据（raw_data/{YEAR}/generation/{CC}.csv）。
-    raw_gen_dir 仍传入逻辑目录 raw_data/generation，实际落盘路径按每行日期的年份
+    按年拆分写入长表原始发电数据（data/entsoe/raw/{YEAR}/generation/{CC}.csv）。
+    raw_gen_dir 仍传入逻辑目录 data/entsoe/raw/generation，实际落盘路径按每行日期的年份
     映射为 raw_gen_dir.parent/{YEAR}/raw_gen_dir.name/{CC}.csv。
     """
     if not raw_gen_by_country:
@@ -854,7 +854,7 @@ def main():
     print(f"数据范围: {start_date} → {end_date}（含，CET/CEST）")
 
     DATA_DIR.mkdir(exist_ok=True)
-    RAW_DIR.mkdir(exist_ok=True)
+    RAW_DIR.mkdir(parents=True, exist_ok=True)
 
     if args.country:
         cc_filter = args.country.lower()
@@ -890,7 +890,7 @@ def main():
 
         print("保存/合并文件...")
         merge_and_save_wide(price_cols, DATA_DIR / "price.csv", "price")
-        merge_and_save_raw_wide(raw_price_cols, RAW_DIR / "A44.csv", "A44 price")
+        merge_and_save_raw_wide(raw_price_cols, RAW_DIR / "price.csv", "day-ahead price")
         return
 
     # ── gen_load 分支 ────────────────────────────────────────
@@ -977,8 +977,8 @@ def main():
         merge_and_save_wide(residual_cols, DATA_DIR / "residual_load.csv", "residual_load")
         merge_and_save_generation(gen_rows, DATA_DIR / "generation")
         print()
-        print("保存/合并原始数据 [raw_data/]...")
-        merge_and_save_raw_wide(raw_load_cols, RAW_DIR / "A65.csv", "A65 load")
+        print("保存/合并原始数据 [data/entsoe/raw/]...")
+        merge_and_save_raw_wide(raw_load_cols, RAW_DIR / "load.csv", "load")
         merge_and_save_raw_generation(raw_gen_by_country, RAW_DIR / "generation")
         return
 
@@ -1083,9 +1083,9 @@ def main():
     merge_and_save_generation(gen_rows, DATA_DIR / "generation")
     print()
 
-    print("保存/合并原始数据 [raw_data/]...")
-    merge_and_save_raw_wide(raw_price_cols, RAW_DIR / "A44.csv", "A44 price")
-    merge_and_save_raw_wide(raw_load_cols,  RAW_DIR / "A65.csv", "A65 load")
+    print("保存/合并原始数据 [data/entsoe/raw/]...")
+    merge_and_save_raw_wide(raw_price_cols, RAW_DIR / "price.csv", "day-ahead price")
+    merge_and_save_raw_wide(raw_load_cols,  RAW_DIR / "load.csv", "load")
     merge_and_save_raw_generation(raw_gen_by_country, RAW_DIR / "generation")
     print()
 

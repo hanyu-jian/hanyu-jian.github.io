@@ -646,7 +646,7 @@ function transformA85CSV(rows, mnbRates) {
     return { countries: [...cSet].sort(), data };
 }
 
-/* raw_data/A85.csv is split by year (raw_data/{YEAR}/A85.csv) to stay under
+/* data/entsoe/raw/imbalance_price.csv is split by year (data/entsoe/raw/{YEAR}/imbalance_price.csv) to stay under
    GitHub's per-file size limit. The earliest year with data isn't hardcoded:
    probe every year back to EARLIEST_PROBE_YEAR (a safe floor, well before
    ENTSO-E transparency platform data exists) and keep whichever ones
@@ -661,7 +661,7 @@ async function fetchRawYearlyCSV(name) {
         (_, i) => EARLIEST_PROBE_YEAR + i
     );
     const texts = await Promise.all(years.map(y =>
-        fetch(`/raw_data/${y}/${name}.csv`)
+        fetch(`/data/entsoe/raw/${y}/${name}.csv`)
             .then(r => r.ok ? r.text() : null)
             .catch(() => null)
     ));
@@ -680,7 +680,7 @@ async function fetchAllData() {
         fetch('/data/entsoe/solar.csv'),
         fetch('/data/entsoe/wind.csv'),
         fetch('/data/entsoe/load.csv'),
-        fetchRawYearlyCSV('A85')
+        fetchRawYearlyCSV("imbalance_price")
     ]);
 
     if (!imbalRes.ok) throw new Error('Failed to load imbalance_price.csv');

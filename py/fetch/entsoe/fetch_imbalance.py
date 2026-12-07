@@ -3,14 +3,14 @@
 ENTSOE API 数据更新脚本 — Imbalance Price（A85）
 - 文档类型：A85（Imbalance prices）
 - 只抓取 <imbalance_Price.amount>（category=A04，即 Generation 侧失衡价）
-- 原始 15min 数据 → raw_data/{YEAR}/A85.csv（按年拆分，格式与 A44/A65 完全一致）
+- 原始 15min 数据 → data/entsoe/raw/{YEAR}/imbalance_price.csv（按年拆分，格式与 A44/A65 完全一致）
 - 小时均值   → data/entsoe/imbalance_price.csv（格式与 price.csv 完全一致）
 - 响应可能是 ZIP 包，自动解压；只处理文件名含 "IMBALANCE_PRICES" 的条目
 - 支持模式：
     --mode incremental  最近 7 天（默认）
     --mode full         FULL_START_DATE → yesterday
 - 支持 --country / --start / --end 参数（与主脚本一致）
-- 冬夏令时：raw_data/{YEAR}/A85.csv 的时间是当地墙钟 "YYYY/M/D H:MM"。夏令时开始那天跳过 02:00~02:45；
+- 冬夏令时：data/entsoe/raw/{YEAR}/imbalance_price.csv 的时间是当地墙钟 "YYYY/M/D H:MM"。夏令时开始那天跳过 02:00~02:45；
   秋季回拨那天 02:00~02:45 出现两遍（Date 重复，先出现的是 UTC+2 那一遍），两遍都保留。
   小时表 data/entsoe/imbalance_price.csv 仍是每个当地小时一行：回拨日 02:00 那一行取两遍共 8 个点的平均。
   只带一遍的旧文件当作第二遍（旧版本去重时留的是第二遍），重新抓取该日期范围后会补全第一遍。
@@ -64,7 +64,7 @@ CHUNK_DAYS            = 365          # A85 每请求最多 1 年
 PAGE_SIZE             = 100
 DEFAULT_TIMEOUT       = 90
 DATA_DIR              = Path("data/entsoe")
-RAW_DIR               = Path("raw_data")
+RAW_DIR               = Path("data/entsoe/raw")
 ENTSOE_FMT            = "%Y%m%d%H%M"
 HOURLY_ROUND_DECIMALS = 6
 
@@ -412,7 +412,7 @@ def merge_and_save_wide(new_cols: dict[str, pd.Series], path: Path, label: str):
 
 
 def _year_path(base_path: Path, year: int) -> Path:
-    """把逻辑路径 raw_data/A85.csv 映射到按年拆分后的实际路径 raw_data/{year}/A85.csv。"""
+    """把逻辑路径 data/entsoe/raw/imbalance_price.csv 映射到按年拆分后的实际路径 data/entsoe/raw/{year}/imbalance_price.csv。"""
     return base_path.parent / str(int(year)) / base_path.name
 
 
@@ -454,7 +454,7 @@ def _label_strings(index: pd.MultiIndex) -> list[str]:
 def merge_and_save_raw_wide(new_raw_cols: dict[str, pd.Series],
                             path: Path, label: str):
     """
-    按年拆分写入宽表原始数据（raw_data/{YEAR}/{path.name}），
+    按年拆分写入宽表原始数据（data/entsoe/raw/{YEAR}/{path.name}），
     避免单个原始 CSV 随时间无限增长撞到 GitHub 单文件体积限制。
 
     时间列是当地墙钟 "YYYY/M/D H:MM"。回拨日 02:00~02:45 出现两遍（Date 重复，先出现的是 UTC+2 那一遍），
@@ -564,7 +564,7 @@ def main():
     print(f"国家: {[c.upper() for c in countries_to_run]}\n")
 
     DATA_DIR.mkdir(exist_ok=True)
-    RAW_DIR.mkdir(exist_ok=True)
+    RAW_DIR.mkdir(parents=True, exist_ok=True)
 
     hourly_cols: dict[str, pd.Series] = {}
     raw_cols:    dict[str, pd.Series] = {}
@@ -590,7 +590,7 @@ def main():
 
     print("保存/合并文件...")
     merge_and_save_wide(hourly_cols, DATA_DIR / "imbalance_price.csv", "imbalance_price")
-    merge_and_save_raw_wide(raw_cols, RAW_DIR / "A85.csv", "A85 imbalance price")
+    merge_and_save_raw_wide(raw_cols, RAW_DIR / "imbalance_price.csv", "imbalance price")
 
     print()
     print("=" * 62)

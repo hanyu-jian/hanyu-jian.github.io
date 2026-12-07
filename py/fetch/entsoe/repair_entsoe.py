@@ -68,7 +68,7 @@ def main() -> int:
     print(f"  gen_domain  = {gen_domain}")
 
     DATA_DIR.mkdir(exist_ok=True)
-    RAW_DIR.mkdir(exist_ok=True)
+    RAW_DIR.mkdir(parents=True, exist_ok=True)
 
     print(f"\n-> A65 load  eic={load_domain}")
     s_hourly, s_raw = fetch_load(load_domain, start_date, end_date)
@@ -79,7 +79,7 @@ def main() -> int:
 
         merge_and_save_wide({cc: s_hourly}, DATA_DIR / "load.csv", "load")
         if s_raw is not None:
-            merge_and_save_raw_wide({cc: s_raw}, RAW_DIR / "A65.csv", "A65 load")
+            merge_and_save_raw_wide({cc: s_raw}, RAW_DIR / "load.csv", "load")
 
         raw_count = s_raw.notna().sum() if s_raw is not None else 0
         print(f"  OK {s_hourly.notna().sum()} hourly values | {raw_count} raw points")

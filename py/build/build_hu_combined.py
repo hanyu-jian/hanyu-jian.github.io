@@ -9,7 +9,7 @@
   data/enappsys/IDA/HU_<年>.csv   日前价、IDA1/2/3 价格与成交量、连续交易 QH 指标（原列名）
   data/enappsys/ID3/HU_<年>.csv   ID3 价格、成交量
   data/mavir/imbalance/HU_<年>.csv  System direction [MWh]（MAVIR；1~9 月为修正数据，之后为 preliminary）
-  raw_data/<年>/A85.csv           HU 不平衡价（ENTSO-E A85）：2026-10-01 前是 HUF/MWh，之后已是 EUR/MWh
+  data/entsoe/raw/<年>/imbalance_price.csv           HU 不平衡价（ENTSO-E A85）：2026-10-01 前是 HUF/MWh，之后已是 EUR/MWh
 输出：
   <out>/HU_<年>.csv                   全年一张表（--out 指定，默认 data/combined）
 约定：
@@ -83,7 +83,7 @@ def read_direction(year):
 
 
 def read_imbalance(year):
-    p = ROOT / "raw_data" / str(year) / "A85.csv"
+    p = ROOT / "data" / "entsoe" / "raw" / str(year) / "imbalance_price.csv"
     if not p.exists():
         return pd.DataFrame()
     x = pd.read_csv(p, usecols=["Date", "HU"])

@@ -7,7 +7,7 @@ EnAppSys 下载脚本 — HUPX ID3 指数（价格 + 成交量，15min）
 - 接着现有的 data/enappsys/ID3/HU_<年>.csv 往下写，保持原表格格式不变：
     制表符分隔，列 Date, ID3, Vol，Date 为当地时间 dd/mm/YYYY HH:MM，行尾 CRLF
   接口返回的列按名字对应到 ID3 / Vol（见 pick_columns）；日前价不放在这里，
-  price-intraday.html 和回测都从 data/entsoe/15min/price.csv 的 HU 列读
+  price-intraday.html 和回测都从 data/entsoe/price/HU/15min/ 的 HU 价格读
 - 同一个 Date 以新数据为准（覆盖 TSO / 交易所的事后修正）；秋季回拨那一天 02:00~02:45 出现两遍，
   两遍都保留（Date 重复，先出现的是 +02:00 那一遍）。如果只有第二遍有数据，会在它前面补一行空的第一遍，
   这样文件里的先后顺序始终能分出是哪一遍。夏令时开始那天不存在的 02:00~02:45 不会出现

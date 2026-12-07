@@ -28,10 +28,13 @@ py/          脚本
   tools/            一次性维护工具（fix_csv）
   tests/            单元测试
 data/
-  entsoe/    ENTSO-E 数据（按小时）
-    price.csv  load.csv  wind.csv  solar.csv  residual_load.csv  imbalance_price.csv  capacity.csv
-    generation/<国家>.csv       发电结构（长表：date,category,value）
-    15min/{price,solar,wind}.csv  由 entsoe/raw 生成的 15 分钟宽表（py/build/build_15min.py）
+  entsoe/    ENTSO-E 数据，布局：<种类>/<国家>/<精度>/<国家>_<年>.csv（精度 = 15min | hourly）
+    price/ load/ solar/ wind/ imbalance_price/   日前价 / 负荷 / 光伏 / 风电 / 不平衡价，每个国家一个目录，如 price/HU/15min/HU_2026.csv、price/HU/hourly/HU_2026.csv
+    generation/<国家>/<15min|hourly>/<国家>_<年>.csv   分技术发电（长表：Date,category,value）
+    afrr/<国家>/<up|down>/15min/<国家>_<年>.csv        aFRR 容量
+    capacity/capacity.csv   装机容量（不是时间序列）
+    manifest.json   每个种类 / 精度下有哪些国家、哪些年份（抓取脚本每次运行后重新生成，前端靠它拼文件、避免 404）
+    （代码里读写这些文件一律通过 py/fetch/entsoe/entsoe_store.py，不要自己拼路径；15min 的 solar / wind 由 generation 生成，py/build/build_15min.py）
   enappsys/  Montel / EnAppSys 数据（按年份拆分，避免单文件过大）
     IDA/HU_<年>.csv   HUPX 日内拍卖 IDA1/2/3 价格、成交量，15 分钟
     ID3/HU_<年>.csv   ID3 指数，列 Date, ID3, Vol（制表符分隔，日/月/年）；每天由 py/fetch/enappsys/fetch_enappsys_id3.py 接着往下更新（`update_enappsys.yml` 手动运行时可勾选 `ida_only` / `id3_only` 只更新其中一个）
@@ -39,21 +42,23 @@ data/
   mavir/imbalance/HU_<年>.csv  MAVIR System direction（及 10 月起的 preliminary 全部列），15 分钟；每天由 `update_mavir_imbalance.yml` 更新；文件按天从 MAVIR 的 Liferay 目录取（`Pos_ImbalancePrice_ENG_preliminary_<数据日>_<发布日>.xlsx`），目录号会换（10 月的在 `358398864`，11 月起在 `360748237`），脚本依次试 `fetch_mavir_imbalance.py` 里 `FOLDERS` 列表里的目录（最新的在前），MAVIR 再换目录时在列表最前面加一个目录号即可
   （HU 整合表不放在本仓库：`py/build/build_hu_combined.py` 生成，`build_combined.yml` 在上面几个数据 workflow 跑完后重建并推送到只含这一个文件的私有仓库 `hanyu-jian/hu-market-data`。同事用只授权该仓库的只读 token 通过 GitHub contents API 取：
     `GET https://api.github.com/repos/hanyu-jian/hu-market-data/contents/HU_2026.csv`，头 `Authorization: Bearer <token>`、`Accept: application/vnd.github.raw+json`；本仓库需要 secret `DATA_REPO_TOKEN`）
-  raw/<年>/  ENTSO-E 15 分钟原始数据：price.csv（日前价，A44）、load.csv（负荷，A65）、imbalance_price.csv（不平衡价，A85）、generation/<国家>.csv
 ```
 
-| 文件 | 内容 | 粒度 | 单位 |
-|---|---|---|---|
-| `entsoe/price.csv` | 日前电价，列=国家 | 小时（15 分钟原始数据取小时均值） | €/MWh |
-| `entsoe/load.csv` | 负荷 | 小时 | MW |
-| `entsoe/solar.csv` / `wind.csv` | 光伏 / 风电（风电=陆上+海上） | 小时 | MW |
-| `entsoe/residual_load.csv` | 剩余负荷 = 负荷 − 光伏 − 风电 | 小时 | MW |
-| `entsoe/imbalance_price.csv` | 不平衡价 | 小时 | HU 在 2026-09-30 及以前为福林 HUF/MWh，2026-10-01 起为 €/MWh，其他国家为 €/MWh |
-| `entsoe/generation/<国家>.csv` | 分技术发电 | 小时 | MW |
-| `entsoe/capacity.csv` | 分技术装机容量 | 年 / 月 | MW |
-| `entsoe/15min/*.csv` | 价格、光伏、风电 | 15 分钟 | €/MWh、MW |
+| 目录 | 内容 | 单位 |
+|---|---|---|
+| `entsoe/price/<国家>/` | 日前电价（ENTSO-E documentType A44） | €/MWh |
+| `entsoe/load/<国家>/` | 负荷（A65） | MW |
+| `entsoe/solar/<国家>/` / `wind/<国家>/` | 光伏 / 风电（风电=陆上+海上），由 generation 的 15 分钟数据生成 | MW |
+| `entsoe/imbalance_price/<国家>/` | 不平衡价（A85） | HU 在 2026-09-30 及以前为福林 HUF/MWh，2026-10-01 起为 €/MWh，其他国家为 €/MWh |
+| `entsoe/generation/<国家>/` | 分技术发电（A75） | MW |
+| `entsoe/capacity/capacity.csv` | 分技术装机容量 | MW |
 
-覆盖国家（13 个）：AT BG DE ES FR GR HR HU IT PL RO RS SK。时间轴为 CET/CEST（Europe/Brussels），与 ENTSO-E 网站一致。
+每个种类 / 国家下 `15min/` 是 ENTSO-E 原始的 15 分钟数据，`hourly/` 是对应的整小时均值（页面按需选用）；每个文件只含有数据的行，按当地年份分文件。剩余负荷（负荷 − 光伏 − 风电）不再单独存，需要时现算。
+
+覆盖国家（13 个）：AT BG DE ES FR GR HR HU IT PL RO RS SK。时间轴为 CET/CEST（Europe/Brussels）当地时间，与 ENTSO-E 网站一致，各国同一条时间轴，可直接横向对比。
+文件里的 `Date` 带偏移量，如 `2026-10-25T02:00+02:00`（夏令时 +02:00，冬令时 +01:00）。**冬夏令时不做任何特殊处理，数据是什么就存什么**：回拨日 02:00–02:59 出现两遍（偏移量不同），两遍都保留；跳时那天缺的那一小时没有数据，不补；小时均值按真实的整小时算。页面读到的仍是原来的 `YYYY/M/D H:MM` 标签（`html/entsoe-data.js` 只改写字符串，不做时区计算；回拨日会有两个相同标签的行），没有数据的小时页面直接跳过。
+（历史上旧文件在回拨日丢过第一遍那一小时，迁移时没有改动任何数值；要补回，到有 `ENTSOE_TOKEN` 的机器上跑 `fetch_entsoe.py --mode full`、`fetch_imbalance.py --mode full` 重抓即可，新数据会按偏移量并进去。）
+前端读取：页面不直接拼文件路径，统一用 `html/entsoe-data.js` 的 `ENTSOE.fetchWide(kind, res)` / `fetchGeneration(cc)` / `fetchCapacity()`，它按 `manifest.json` 把各国各年的文件拼回原来的宽表，所以页面的解析和图表代码没有变。
 
 ## 通用约定
 
@@ -68,7 +73,7 @@ data/
 
 ## price-overview.html
 
-数据：`entsoe/price.csv`（小时价）。国家可多选，年份、月份由顶部下拉选择。
+数据：`entsoe/price/<国家>/hourly/`（小时价）。国家可多选，年份、月份由顶部下拉选择。
 
 1. **Price Trends（价格走势）**
    - 对所选年份、所选国家，按 freq 分组：`均价(组) = Σ小时价 / 小时数`。
@@ -85,7 +90,7 @@ data/
 
 ## capture-price.html
 
-数据：`entsoe/15min/price.csv`、`solar.csv`、`wind.csv`（均为 15 分钟，每个点代表 0.25 小时）。
+数据：`entsoe/{price,solar,wind}/<国家>/15min/`（均为 15 分钟，每个点代表 0.25 小时）。
 价格缺失的时刻整点跳过；发电量缺失按 0 处理。
 
 **逐点定义**（价 `p`，发电量 `g`，MW）：
@@ -125,7 +130,7 @@ data/
 
 ## price-spread.html
 
-数据：`entsoe/price.csv`。页面包含 2024–2026 三年。
+数据：`entsoe/price/<国家>/hourly/`。页面包含 2024–2026 三年。
 
 1. **价格热力图**：单国家，每年一块，行=小时（H01–H24），列=月份，格值=该年该月该小时的所有日的小时价均值。
 2. **Price Spread（峰谷价差）**
@@ -141,7 +146,7 @@ data/
 
 ## price-intraday.html
 
-数据：`enappsys/ID3/HU_<年>.csv`（每行 15 分钟，`ID3` 指数 €/MWh）和 `entsoe/15min/price.csv` 的 `HU` 列（日前价 DA，€/MWh），仅匈牙利，两者按时间戳对上；任一边缺值的时段跳过。ID3 数据每天由 `update_enappsys.yml` 抓取（Montel / EnAppSys Chart API，`hu/elec/hupx/indexes/id3/version2`），接着现有表格往下写。
+数据：`enappsys/ID3/HU_<年>.csv`（每行 15 分钟，`ID3` 指数 €/MWh）和 `entsoe/price/HU/15min/` 的价格（日前价 DA，€/MWh），仅匈牙利，两者按时间戳对上；任一边缺值的时段跳过。ID3 数据每天由 `update_enappsys.yml` 抓取（Montel / EnAppSys Chart API，`hu/elec/hupx/indexes/id3/version2`），接着现有表格往下写。
 
 1. **HUPX Intraday Auctions（IDA1 / IDA2 / IDA3 价格与成交量）**，数据：`enappsys/IDA/HU_<年>.csv`（15 分钟）。选年份、频率（15min / Hourly / Daily / Weekly / Monthly，周以周一为起点；小时 = 该小时 4 个 15 分钟点的平均）。默认 15min，年份默认数据中最新的一年，图上默认显示该年最近一个月，拖动下方缩放条可看更早的数据。
    - **柱（灰色，左轴 MW）**：各 IDA 成交量；**折线（右轴 €/MWh）**：各 IDA 价格。
@@ -170,7 +175,7 @@ data/
 
 ## imbalance.html
 
-数据：`entsoe/imbalance_price.csv`（小时）、`entsoe/raw/<年>/imbalance_price.csv`（15 分钟原始不平衡价）、`entsoe/price.csv`、`solar.csv`、`wind.csv`、`load.csv`、`fx/MNB.csv`。
+数据：`entsoe/imbalance_price/<国家>/{hourly,15min}/`（小时 / 15 分钟原始不平衡价）、`entsoe/{price,solar,wind,load}/<国家>/hourly/`、`fx/MNB.csv`。
 
 **币种换算（MNB 月均汇率）**：先对 `MNB.csv` 每个自然月取 EUR、RON 两列的算术平均（含义是 1 EUR / 1 RON 折合多少福林）。
 - HU：`EUR/MWh = HUF/MWh ÷ 当月 EUR 汇率`
@@ -191,11 +196,11 @@ data/
 3. **Imbalance 价格趋势**：所选国家的不平衡价，按 freq 对过滤后的小时价求均值。
    - 虚线（右轴）=可再生占比 `(Solar + Wind) / Load`：先对同一周期内三个序列各自求均值，再相除：`ratio = (mean(solar) + mean(wind)) / mean(load)`。load 缺失或为 0 时该周期为空；solar、wind 缺失按 0 处理。
    - X 轴从 2024（或数据最早年份）起补全到当前月，没数据的周期留空；背景按年份交替着色。
-4. **Imbalance vs Day-Ahead**：单个国家，不平衡价与日前价（`price.csv`）在同样的 freq 与过滤条件下的均值对比。
+4. **Imbalance vs Day-Ahead**：单个国家，不平衡价与日前价（price）在同样的 freq 与过滤条件下的均值对比。
 
 ## load.html
 
-数据：`entsoe/load.csv`（小时，MW）。
+数据：`entsoe/load/<国家>/hourly/`（MW）。
 
 1. **7 日移动平均（7-Day Moving Average）**，单国家，按年份画线：
    - X 轴按 2024（闰年）日历，非闰年的 2 月 29 日留空，保证各年同一日期对齐。
@@ -213,13 +218,13 @@ data/
 
 ## generation-overview.html
 
-数据：`entsoe/generation/<国家>.csv`、`entsoe/load.csv`、`entsoe/price.csv`。国家可多选，`CEE` = HU + RO + RS + HR + PL + BG。起止月份可选，三个年份并排对比。
+数据：`entsoe/generation/<国家>/hourly/`、`entsoe/load/`、`entsoe/price/`（hourly）。国家可多选，`CEE` = HU + RO + RS + HR + PL + BG。起止月份可选，三个年份并排对比。
 
 1. **Load vs Generation by Hour（全天 24 小时平均曲线）**
    - **发电**：对每个时间点先把所选国家各技术的发电量相加，再按小时 h（0–23）对所选月份区间内所有日求平均 → 每种技术一条堆叠面积。
      分类 `Load`、`Renewable share` 不计入发电。
    - **Load**（黑线）：所选国家每个时间点负荷相加，再按小时求平均。
-   - **Price**（右轴，红色虚线）：每个时间点先对所选国家价格求简单平均（不加权；`CEE` 在 price.csv 中没有这一列，所以按它展开后的真实国家计算），再按小时求平均。
+   - **Price**（右轴，红色虚线）：每个时间点先对所选国家价格求简单平均（不加权；`CEE` 在 price 数据里没有这一列，所以按它展开后的真实国家计算），再按小时求平均。
    - 图例可开关；左轴最大值取三年中最高堆叠值与 Load 的最大值，向上取整到 1000 并留 5% 余量；右轴价格范围取三年最小、最大值再各加 `max(15%×区间, 10)`，取整到 10。
 2. **Annual Generation Structure（年度发电结构，两个环形图）**
    - 每种技术：`平均小时功率 = 24 个小时均值的平均`（取全年 1–12 月），`年发电量 MWh = 平均小时功率 × 24 × 天数`。
@@ -232,7 +237,7 @@ data/
 
 ## generation-type.html
 
-数据：`entsoe/generation/<国家>.csv`、`entsoe/load.csv`。选国家和技术类型（匹配规则见下）。
+数据：`entsoe/generation/<国家>/hourly/`、`entsoe/load/`（hourly）。选国家和技术类型（匹配规则见下）。
 
 - **类型匹配**：类别名转小写并把 `-`、`/` 换成空格后做子串匹配。Lignite 同时匹配 `lignite`、`brown coal`；`Other` 只匹配完全等于 `other` 的类别（不含 Other Renewable）；`Other Renewable` 匹配含 `other renewable` 的类别。
 - **月发电量**：`GWh = Σ 该月所有小时的 MW 值 ÷ 1000`（发电文件是小时数据，一个小时的 MW 就等于该小时的 MWh）。负值和无效值剔除；某月没有任何数据则为空。
@@ -247,7 +252,7 @@ data/
 
 ## capacity.html
 
-数据：`entsoe/capacity.csv`（TSO 申报的装机容量，≥ 1 MW 的机组按类型汇总）。值为 `n/e` 或空的行剔除。
+数据：`entsoe/capacity/capacity.csv`（TSO 申报的装机容量，≥ 1 MW 的机组按类型汇总）。值为 `n/e` 或空的行剔除。
 
 1. **地图**：所选年份各国总装机 = 该年度行（月份为空的行）中所有技术装机相加，GW = MW ÷ 1000。
 2. **堆叠柱图**：所选国家，起止期间内每个期间（年度或月度行）一根柱，按技术堆叠；技术按期间合计从大到小排序；顶部标注当前可见技术之和。
@@ -298,7 +303,7 @@ aFRR 容量（Balancing 下，Imbalance Prices 后面的 aFRR Capacity 页）。
 （fine-grained、只授权 `vcom` 仓库、Contents 只读）直接读私有 vcom 仓库的
 `data/theoretical production` 和 `data/production forecast`，按时间对齐后返回 JSON（列：`theoretical_kwh, da, ida1, ida2, ida3, id3_16_20, id3_11_15`）。
 另有两个接口给 Capture Price 页用（都只认运营 Cookie）：`/ops/api/theoretical?site=&year=` 原样转发 vcom 仓库整年的 15 分钟理论发电量 CSV（不解析，省 Worker CPU，边缘自动压缩）；
-`/ops/api/price` 转发本仓库 `data/entsoe/15min/price.csv`（运营 Cookie 只在 `/ops` 路径下发送，页面直接取 `/data/…` 会被拦）。
+`/ops/api/price` 把本仓库 `data/entsoe/price/HU/15min/HU_<年>.csv`（各年原样拼起来，只有 HU 一列）转发（运营 Cookie 只在 `/ops` 路径下发送，页面直接取 `/data/…` 会被拦）。
 token 只在服务端，不会发给浏览器；数据不会进入本仓库，也不在公开静态文件里。
 
 **表计读数**：和理论发电量一样，Worker 用 `GITHUB_TOKEN` 读私有 vcom 仓库的 `data/meter/tokaj/<年>/15min|hourly/<场站>.csv`（Tokaj 五站），没有用到数据库。
@@ -324,7 +329,7 @@ token 只在服务端，不会发给浏览器；数据不会进入本仓库，�
   Total 时五个场站在某个 15 分钟必须**全部**有读数才计入（空值不当 0），所以 Szuhakálló 1/2 的表计数据结束（目前 2026-09-30）之后，Total 的实测发电量显示为 –；单个场站不受影响。Theoretical 和 Metered 两块的纵坐标使用同一个范围，方便横向对比。上方的捕获价格图和其它面板仍只用理论发电量，Export CSV 里多一组 Metered 列。
 - 图 = `html/capture-price.html` 里 “Solar Capture Price – HU” 那张 Deep Dive 图的复刻（Daily / Weekly / Monthly / Quarterly / Yearly；Daily 选年份，其余画全部年份；Price / Ratio 切换；Export CSV），没有风电。
 - 顶部 All sites / 五个场站按钮。All sites = 五站理论发电量逐 15 分钟相加（某站该时段无值按 0）。
-- 发电量用 vcom 的 15 分钟理论发电量（kWh），电价和基荷价用 `entsoe/15min/price.csv` 的 `HU` 列，按时间戳（布达佩斯当地时间、区间起点）对齐；公式与 capture-price 页完全一致：
+- 发电量用 vcom 的 15 分钟理论发电量（kWh），电价和基荷价用 `entsoe/price/HU/15min/` 的价格，按时间戳（布达佩斯当地时间、区间起点）对齐；公式与 capture-price 页完全一致：
   `Capture Price pre = Σ(g·p)/Σg`，`post` 把价格 ≤ 0 的时段发电量记 0，`Ratio = Capture Price / Baseload`，非正价时长 = 价格 ≤ 0 的点数 × 0.25 h，基荷价 = 价格简单平均。
 - 基荷价用所选周期内全部 15 分钟价格点（含场站投运前，例如 2024 年用整年）；捕获价只用有发电量的时段（缺发电量按 0，权重为 0）。
 - 下方 Summary：按钮选 五个场站 / Total（默认 Total，Total 为五站相加）和阈值（Threshold：下拉选 `<` 或 `≤`，右边输入框手动填价格，单位 €/MWh，默认 `≤ 0`；价格低于（或等于）这个值的 15 分钟算"限电"，只影响 Summary 里的 post 相关指标和限电率；输入框里不是有效数字时会标红并保留上一个有效值；选择会同步到网址的 `top` / `tp` 参数，旧链接里的 `thresh=negative|nonpositive` 仍然可用）。顶部的捕获价格图仍按 Price ≤ 0 计算。下面是两列排布的 5 个「上表下图」面板：

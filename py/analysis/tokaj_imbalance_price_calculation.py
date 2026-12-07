@@ -6,10 +6,10 @@ Tokaj 五站「预测 → 报量 → 不平衡」回溯计算（复现 PV_Genera
       <plant-dir>/data/production forecast/<年>/15min/<场站>.csv    乙方的发电量预测 I~N 六列，kWh
       <plant-dir>/data/theoretical production/<年>/15min/<场站>.csv  实测理论发电量 kWh（工作簿的 AH 列）
   价格（本仓库 data/）
-      data/entsoe/15min/price.csv            HU 日前价 EUR/MWh（工作簿 P 列）
+      data/entsoe/price/HU/15min/HU_<年>.csv  HU 日前价 EUR/MWh（工作簿 P 列）
       data/enappsys/ID3/HU_<年>.csv     ID3 指数 EUR/MWh（工作簿 AA 列），只到 2026-08-30；之后用 --id3 FILE
-      data/entsoe/raw/<年>/imbalance_price.csv           HU 不平衡价，15 分钟（2021~），福林；用 data/fx/MNB.csv 的 EUR 汇率折成 EUR/MWh（默认）
-      data/entsoe/imbalance_price.csv        同一份数据的小时均值（--imbalance-source hourly 才用）
+      data/entsoe/imbalance_price/HU/15min/HU_<年>.csv  HU 不平衡价，15 分钟（2021~），福林；用 data/fx/MNB.csv 的 EUR 汇率折成 EUR/MWh（默认）
+      data/entsoe/imbalance_price/HU/hourly/HU_<年>.csv  同一份数据的小时均值（--imbalance-source hourly 才用）
   可选（本仓库没有，有就给）
       --forecast-xlsx FILE            用工作簿（PV_Generation_Forecast_Test…xlsx）里的 I~N 六列当预测（乙方对 8 月的回算），
                                       实测仍用 vcom 的理论发电量。乙方 API 的预测只从 2026-09-24 起有，8 月只能这样回溯。
@@ -66,6 +66,9 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fetch" / "entsoe"))
+import entsoe_store as store  # noqa: E402
 
 BASE = Path(__file__).resolve().parent.parent.parent
 DATA = BASE / "data"
@@ -281,9 +284,8 @@ def load_prices(data_dir=DATA, ida_csv=None, imb_csv=None, fx_lag_days=1, eur_fr
                 imb_source="raw", sd_csv=None, sd_sign=1, montel_csv=None, id3_csv=None):
     """返回 15 分钟价格表：P（日前）、AA（ID3）、V/W/X（IDA，没给则空）、Pneg/Ppos（不平衡价 EUR/MWh）。"""
     data_dir = Path(data_dir)
-    da = pd.read_csv(data_dir / "entsoe" / "15min" / "price.csv", usecols=["Date", "HU"])
-    da["Date"] = pd.to_datetime(da["Date"], format="%Y/%m/%d %H:%M")
-    da = da.drop_duplicates("Date", keep="first").set_index("Date")["HU"].rename("P")
+    da = store.to_local_naive(store.read_wide("price", "15min", data_dir / "entsoe")[["HU"]])
+    da = da[~da.index.duplicated(keep="first")]["HU"].rename("P")
 
     montel = load_montel(montel_csv) if montel_csv else None
     id3 = load_montel_id3(id3_csv) if id3_csv else None
@@ -317,21 +319,16 @@ def load_prices(data_dir=DATA, ida_csv=None, imb_csv=None, fx_lag_days=1, eur_fr
         x = pd.read_csv(imb_csv, parse_dates=["Date"]).drop_duplicates("Date", keep="first").set_index("Date")
         p["Pneg"] = x["price"]
     else:
-        raw_files = sorted((data_dir / "entsoe" / "raw").glob("*/imbalance_price.csv")) if imb_source == "raw" else []
-        if raw_files:                                                                      # 15 分钟，福林
-            parts = []
-            for f in raw_files:
-                x = pd.read_csv(f, usecols=["Date", "HU"])
-                x["Date"] = pd.to_datetime(x["Date"], format="%Y/%m/%d %H:%M")
-                parts.append(x)
-            huf = pd.concat(parts).drop_duplicates("Date", keep="last").set_index("Date")["HU"].sort_index()   # 回拨日重复的 02:00 取第二遍（与之前一致）
+        raw_15 = store.read_wide("imbalance_price", "15min", data_dir / "entsoe") if imb_source == "raw" else pd.DataFrame()
+        if "HU" in raw_15:                                                                 # 15 分钟，福林
+            huf = store.to_local_naive(raw_15[["HU"]])
+            huf = huf[~huf.index.duplicated(keep="last")]["HU"].sort_index()               # 回拨日重复的 02:00 取第二遍（与之前一致）
             step = None
         else:                                                                              # 小时，福林
             if imb_source == "raw":
-                print("提示：没找到 data/entsoe/raw/*/imbalance_price.csv，改用小时价 data/entsoe/imbalance_price.csv", file=sys.stderr)
-            ib = pd.read_csv(data_dir / "entsoe" / "imbalance_price.csv", usecols=["Date", "HU"])
-            ib["Date"] = pd.to_datetime(ib["Date"], format="%Y/%m/%d %H:%M")
-            huf = ib.drop_duplicates("Date", keep="first").set_index("Date")["HU"]
+                print("提示：没找到 data/entsoe/imbalance_price/HU/15min，改用小时价 data/entsoe/imbalance_price/HU/hourly", file=sys.stderr)
+            ib = store.to_local_naive(store.read_wide("imbalance_price", "hourly", data_dir / "entsoe")[["HU"]])
+            huf = ib[~ib.index.duplicated(keep="first")]["HU"]
             step = "1h"
         fx = pd.read_csv(data_dir / "fx" / "MNB.csv", usecols=["Date", "EUR"])
         fx["Date"] = pd.to_datetime(fx["Date"], format="%Y/%m/%d")
@@ -380,7 +377,7 @@ def main():
     ap.add_argument("--imbalance-eur-from", default=IMBALANCE_EUR_FROM,
                     help="仓库里的 HU 不平衡价从这一天起已经是 EUR/MWh（不再除汇率），默认 %(default)s；留空表示全部按 HUF 折算")
     ap.add_argument("--imbalance-source", choices=["raw", "hourly"], default="raw",
-                    help="不平衡价来源：raw = data/entsoe/raw/*/imbalance_price.csv（15 分钟，默认）；hourly = data/entsoe/imbalance_price.csv（小时）")
+                    help="不平衡价来源：raw = data/entsoe/imbalance_price/HU/15min（15 分钟，默认）；hourly = data/entsoe/imbalance_price/HU/hourly（小时）")
     ap.add_argument("--forecast-xlsx", help="工作簿路径：用它的 I~N 六列当预测（8 月回溯用）；实测仍用 vcom 的理论发电量")
     ap.add_argument("--id3", help="Montel 导出的 ID3 指数 CSV（给了就用它，不再用 data/enappsys/ID3/HU_*.csv）")
     ap.add_argument("--montel", help="Montel 导出的 CSV（IDA1/2/3 价格、成交量、SYSTEM DIRECTION；SYSTEM DIRECTION 会取反当 AJ）")

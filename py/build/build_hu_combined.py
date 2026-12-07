@@ -9,7 +9,7 @@
   data/enappsys/IDA/HU_<年>.csv   日前价、IDA1/2/3 价格与成交量、连续交易 QH 指标（原列名）
   data/enappsys/ID3/HU_<年>.csv   ID3 价格、成交量
   data/mavir/imbalance/HU_<年>.csv  System direction [MWh]（MAVIR；1~9 月为修正数据，之后为 preliminary）
-  data/entsoe/raw/<年>/imbalance_price.csv           HU 不平衡价（ENTSO-E A85）：2026-10-01 前是 HUF/MWh，之后已是 EUR/MWh
+  data/entsoe/imbalance_price/HU/15min/HU_<年>.csv           HU 不平衡价（ENTSO-E A85）：2026-10-01 前是 HUF/MWh，之后已是 EUR/MWh
 输出：
   <out>/HU_<年>.csv                   全年一张表（--out 指定，默认 data/combined）
 约定：
@@ -27,10 +27,14 @@
 
 import argparse
 import re
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fetch" / "entsoe"))
+import entsoe_store as store  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 OUT_DEFAULT = ROOT / "data" / "combined"
@@ -83,11 +87,10 @@ def read_direction(year):
 
 
 def read_imbalance(year):
-    p = ROOT / "data" / "entsoe" / "raw" / str(year) / "imbalance_price.csv"
-    if not p.exists():
+    w = store.read_year_wide("imbalance_price", "15min", year, ROOT / "data" / "entsoe", ["HU"])
+    if w is None:
         return pd.DataFrame()
-    x = pd.read_csv(p, usecols=["Date", "HU"])
-    x.index = pd.to_datetime(x.pop("Date"), format="%Y/%m/%d %H:%M")
+    x = store.to_local_naive(w[["HU"]])        # 当地墙钟；回拨日 02:00~02:59 出现两遍（先出现的是第一遍），下面 to_utc 按先后顺序归属
     price = x["HU"].dropna()
     fx = pd.read_csv(ROOT / "data" / "fx" / "MNB.csv", usecols=["Date", "EUR"])
     fx["Date"] = pd.to_datetime(fx["Date"], format="%Y/%m/%d")

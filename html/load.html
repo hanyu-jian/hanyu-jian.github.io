@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="nav.js"></script>
+    <script src="/html/entsoe-data.js"></script>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -1233,7 +1234,7 @@ function exportMapCSV() {
 // ─────────────────────────────────────────────
 async function init() {
     try {
-        const res = await fetch('/data/entsoe/load.csv');
+        const res = await ENTSOE.fetchWide('load', 'hourly');
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const text = await res.text();
         const rows = parseCSV(text);

@@ -105,8 +105,8 @@ tr.total td { font-weight: 700; background: #fafbfc; }
     <div class="chart-card">
       <div class="chart-card-header">
         <div>
-          <h3 id="fullTitle">Meter vs Theoretical vs EB reference at ≥ setpoint</h3>
-          <div class="subtitle">Only 15-min intervals where the inverter setpoint is ≥ the setpoint threshold set above the Summary table. Uses the Daily / Weekly / Monthly and Year selection above.</div>
+          <h3 id="fullTitle">Meter vs Theoretical vs EB reference at > setpoint</h3>
+          <div class="subtitle">Only 15-min intervals where the inverter setpoint is > the setpoint threshold set above the Summary table. Uses the Daily / Weekly / Monthly and Year selection above.</div>
         </div>
       </div>
       <div id="chartFull" style="width:100%;height:420px;"></div>
@@ -240,9 +240,9 @@ function computeSite(site, year) {
     const econ = econHit(price.get(k)) ? W : 0;                                   // economic curtailment = W while the price is below (<=) the threshold
     const sp = d.inv.get(k);
     const U = sp === undefined ? 0 : (W <= sp * P.cap / 100 ? 0 : W - sp * P.cap / 100);   // inverter actions (MWh)
-    const rem = sp >= state.sp ? 0 : W - af - mt - M - econ;               // an empty setpoint is not >= threshold -> calculated
-    // theoretical (or EB reference) - economic curtailment - aFRR - maintenance - meter, only where the inverter is (nearly) uncurtailed (setpoint >= the chosen threshold, default 95 %)
-    const gapOk = sp !== undefined && sp >= state.sp;
+    const rem = sp > state.sp ? 0 : W - af - mt - M - econ;               // an empty setpoint is not > threshold -> calculated
+    // theoretical (or EB reference) - economic curtailment - aFRR - maintenance - meter, only where the inverter is (nearly) uncurtailed (setpoint > the chosen threshold, default 95 %)
+    const gapOk = sp !== undefined && sp > state.sp;
     recs.push({ k, date: k.slice(0, 10), T: W, M, ref, af, mt, econ, U, rem, gapOk, gap: gapOk ? W - af - mt - M - econ : 0, gapRef: gapOk ? ref - af - mt - M - econ : 0 });
   }
   return (cache[ck] = { recs });
@@ -318,11 +318,11 @@ function renderFullChart() {
     dataZoom: x.length > 60 ? [{ type: 'inside' }, { type: 'slider', height: 22, bottom: 14 }] : [],
     series: [ln('Meter', 'fM', '#2c7fb8'), ln('Theoretical', 'fT', '#e67e22'), ln('EB reference', 'fR', '#27ae60')],
   }, true);
-  $("fullTitle").textContent = `Meter vs Theoretical vs EB reference at ≥${state.sp}% setpoint – ${state.site === "ALL" ? "All sites" : state.site}`;
+  $("fullTitle").textContent = `Meter vs Theoretical vs EB reference at >${state.sp}% setpoint – ${state.site === "ALL" ? "All sites" : state.site}`;
 }
 
 /* ── Summary table (months of the selected year) ───────────── */
-const COLS = [["T", "Theoretical"], ["ref", "EB reference"], ["M", "Meter"], ["af", "aFRR"], ["mt", "Maintenance"], ["econ", "Economic curt."], ["U", "Inverter actions"], ["net", "Remaining"], ["pct", "Remaining (%)"], ["gap", "Theo. − Meter at ≥ setpoint"], ["gapRef", "EB ref. − Meter at ≥ setpoint"]];
+const COLS = [["T", "Theoretical"], ["ref", "EB reference"], ["M", "Meter"], ["af", "aFRR"], ["mt", "Maintenance"], ["econ", "Economic curt."], ["U", "Inverter actions"], ["net", "Remaining"], ["pct", "Remaining (%)"], ["gap", "Theo. − Meter at > setpoint"], ["gapRef", "EB ref. − Meter at > setpoint"]];
 let sumRows = [];
 function renderTable() {
   const g = aggregate(state.site, state.year, r => r.date.slice(5, 7)), tot = emptyAgg();
@@ -338,7 +338,7 @@ function renderTable() {
     const cls = k === "net" || k === "pct" || k === "gap" || k === "gapRef" ? (v > 0.05 ? "pos" : v < -0.05 ? "neg" : "") : "";
     return `<td class="${cls}">${k === "pct" ? (v == null ? "–" : v.toFixed(1) + "%") : fmt(v)}</td>`;
   };
-  $("headRow").innerHTML = `<th>${state.year}</th>${COLS.map(c => `<th>${c[1].replace("≥ setpoint", "≥" + state.sp + "% setpoint")}</th>`).join("")}`;
+  $("headRow").innerHTML = `<th>${state.year}</th>${COLS.map(c => `<th>${c[1].replace("> setpoint", ">" + state.sp + "% setpoint")}</th>`).join("")}`;
   $("sumBody").innerHTML = sumRows.map(([n, a], i) => `<tr class="${i === sumRows.length - 1 ? "total" : ""}"><td>${n}</td>${COLS.map(c => cell(c[0], a)).join("")}</tr>`).join("");
 }
 
@@ -365,7 +365,10 @@ const SC = {      // columns of the workbook, one entry per site (KAZ / SZU / SZ
   sp: ["AE", "AF", "AG"], u: ["AI", "AJ", "AK"], af: ["AM", "AN", "AO"], mt: ["AQ", "AR", "AS"], me: ["AU", "AV", "AW"], econ: ["BA", "BB", "BC"],
   pct: ["BE", "BF", "BG"], rem: ["BI", "BJ", "BK"], chk: ["BM", "BN", "BO"], flag: ["BQ", "BR", "BS"], eur: ["BU", "BV", "BW"],
 };
-const SUM_COLS = ["th", "irr", "w", "ref", "u", "af", "mt", "me", "econ", "rem", "chk", "flag", "eur"].flatMap(k => SC[k]);
+const GC = { gap: ["BY", "BZ", "CA"], gapRef: ["CC", "CD", "CE"] };   // extra columns: "Theo. - Meter" and "EB ref. - Meter" where the setpoint is above the threshold (threshold in BY6)
+const GAP_COLS = [...GC.gap, ...GC.gapRef];
+GAP_COLS.forEach(c => { TPL.dataStyle[c] = 34; TPL.subStyle[c] = 52; TPL.monStyle[c] = 52; });
+const SUM_COLS = [...["th", "irr", "w", "ref", "u", "af", "mt", "me", "econ", "rem", "chk", "flag", "eur"].flatMap(k => SC[k]), ...GAP_COLS];
 function parsePoa(text) {
   const head = text.replace(/^﻿/, "").split(/\r?\n/)[0].split(","), idx = [];
   head.forEach((h, i) => { if (h.endsWith("POA) [W/m²]")) idx.push(i); });
@@ -402,9 +405,11 @@ function calcRow(i, key, irr, lastKey, priceCut) {
     if (me !== undefined) R[g("me")] = me;
     const lim = sp === undefined ? 0 : (w <= sp * P.cap / 100 ? 0 : w - P.cap * sp / 100);
     const econ = econHit(pr) ? w : 0;
-    const rem = sp !== undefined && sp >= state.sp ? 0 : w - (inp.af || 0) - (inp.mt || 0) - (me || 0) - econ;
+    const rem = sp !== undefined && sp > state.sp ? 0 : w - (inp.af || 0) - (inp.mt || 0) - (me || 0) - econ;
     const chk = rem > tol ? "check" : "", flag = chk === "check" ? rem : "";
     if (chk) any = true;
+    const gOk = sp !== undefined && sp > state.sp, gBase = (inp.af || 0) + (inp.mt || 0) + (me || 0) + econ;
+    R[GC.gap[si]] = gOk ? w - gBase : 0; R[GC.gapRef[si]] = gOk ? (inp.ref || 0) - gBase : 0;
     Object.assign(R, { [g("th")]: th, [g("irr")]: irrV, [g("w")]: w, [g("u")]: lim, [g("econ")]: econ, [g("rem")]: rem, [g("chk")]: chk, [g("flag")]: flag,
       [g("pct")]: w === 0 ? "" : (flag === "" ? 0 : flag) / w, [g("eur")]: flag === "" ? "" : flag * (pr === undefined ? 0 : pr) });
   });
@@ -435,6 +440,11 @@ function sheetRowsHead(irr, T) {
       else cell = strCell(ref, s, v);
       cells += cell;
     }
+    if (r === 2) cells += strCell("BY2", 12, "Theo. − Meter, setpoint &gt; BY6 (MWh)") + strCell("CC2", 12, "EB ref. − Meter, setpoint &gt; BY6 (MWh)");
+    if (r === 5) for (const c of GAP_COLS) cells += fvCell(c + "5", 17, `SUM(${c}9:${c}${LASTR})`, T.total[c]);
+    if (r === 6) cells += numCell("BY6", 18, state.sp);
+    if (r === 7) GAP_COLS.forEach((c, i) => { cells += strCell(c + "7", 22, ["KAZ", "SZU", "SZELES"][i % 3]); });
+    if (r === 8) GAP_COLS.forEach(c => { cells += strCell(c + "8", 22, "MWh"); });
     out.push(`<row r="${r}" ${row.attrs.replace(/\s*spans="[^"]*"/, "")}>${cells}</row>`);
   }
   return out;
@@ -472,10 +482,12 @@ function dataSpecs() {
       { c: g("af"), s: st(g("af")) }, { c: g("mt"), s: st(g("mt")) }, { c: g("me"), s: st(g("me")) },
       { c: g("econ"), s: st(g("econ")), f: r => `IF(AY${r}${state.op === "lt" ? "<" : "<="}${state.thr},${g("w")}${r},0)` },
       { c: g("pct"), s: st(g("pct")), f: r => `IFERROR(IF(${g("flag")}${r}="",0,${g("flag")}${r})/${g("w")}${r},"")` },
-      { c: g("rem"), s: st(g("rem")), f: r => `IF(${g("sp")}${r}>=${state.sp},0,${g("w")}${r}-${g("af")}${r}-${g("mt")}${r}-${g("me")}${r}-${g("econ")}${r})` },
+      { c: g("rem"), s: st(g("rem")), f: r => `IF(${g("sp")}${r}>${state.sp},0,${g("w")}${r}-${g("af")}${r}-${g("mt")}${r}-${g("me")}${r}-${g("econ")}${r})` },
       { c: g("chk"), s: st(g("chk")), f: r => `IF(${g("rem")}${r}>${g("chk")}$5,"check","")` },
       { c: g("flag"), s: st(g("flag")), f: r => `IF(${g("chk")}${r}="check",${g("rem")}${r},"")` },
-      { c: g("eur"), s: st(g("eur")), f: r => `IFERROR(${g("flag")}${r}*AY${r},"")` });
+      { c: g("eur"), s: st(g("eur")), f: r => `IFERROR(${g("flag")}${r}*AY${r},"")` },
+      ...[["gap", g("w")], ["gapRef", g("ref")]].map(([k, base]) => ({ c: GC[k][si], s: st(GC[k][si]),
+        f: r => `IF(${g("sp")}${r}="",0,IF(${g("sp")}${r}>$BY$6,${base}${r}-${g("af")}${r}-${g("mt")}${r}-${g("me")}${r}-${g("econ")}${r},0))` })));
   });
   specs.push({ c: "AY", s: st("AY") }, { c: "BP", f: r => `OR(BM${r}="check",BN${r}="check",BO${r}="check")` });
   specs.sort((p, q) => colIdx(p.c) - colIdx(q.c));
@@ -512,7 +524,7 @@ async function buildWorkbook(year, irr) {
   addSmall("xl/worksheets/sheet2.xml", prSheet());
   const sheet = new fflate.ZipDeflate("xl/worksheets/sheet1.xml", { level: 3 }); zip.add(sheet);
   const push = (str, final = false) => sheet.push(enc.encode(str), final);
-  push(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:BW${X.last + 15}"/><sheetViews><sheetView tabSelected="1" zoomScale="60" zoomScaleNormal="60" workbookViewId="0"><pane xSplit="4" ySplit="8" topLeftCell="E9" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight" activeCell="E9" sqref="E9"/></sheetView></sheetViews><sheetFormatPr defaultColWidth="9" defaultRowHeight="14"/>${TPL.cols}<sheetData>`);
+  push(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:CE${X.last + 15}"/><sheetViews><sheetView tabSelected="1" zoomScale="60" zoomScaleNormal="60" workbookViewId="0"><pane xSplit="4" ySplit="8" topLeftCell="E9" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight" activeCell="E9" sqref="E9"/></sheetView></sheetViews><sheetFormatPr defaultColWidth="9" defaultRowHeight="14"/>${TPL.cols}<sheetData>`);
   const T = { total: {}, m: Array.from({ length: 12 }, () => ({})) };           // pass 1: values and totals (needed for the cached results of the sum rows)
   SUM_COLS.forEach(c => { T.total[c] = 0; T.m.forEach(M => { M[c] = 0; }); });
   const rows = new Array(N), keyOf = i => dayStr[(i / 96) | 0] + " " + slot[i % 96];
@@ -536,7 +548,7 @@ async function buildWorkbook(year, irr) {
     push(buf);
     await new Promise(res => setTimeout(res, 0));
   }
-  push(sheetRowsTail(T).join("") + `</sheetData><autoFilter ref="A8:BW${X.last}"/><mergeCells count="3"><mergeCell ref="BM2:BO2"/><mergeCell ref="BQ2:BS2"/><mergeCell ref="BU2:BW2"/></mergeCells><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>`, true);
+  push(sheetRowsTail(T).join("") + `</sheetData><autoFilter ref="A8:CE${X.last}"/><mergeCells count="3"><mergeCell ref="BM2:BO2"/><mergeCell ref="BQ2:BS2"/><mergeCell ref="BU2:BW2"/></mergeCells><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>`, true);
   zip.end();
   return finished;
 }
@@ -569,7 +581,7 @@ function buildControls() {
   const ys = []; for (let y = THIS_YEAR; y >= FIRST_YEAR; y--) ys.push(y);
   $("yearSelect").innerHTML = ys.map(y => `<option value="${y}">${y}</option>`).join("");
   $("yearSelect").value = state.year;
-  const PARAMS = { gap: ["Setpoint ≥ (%)", "sp", "0", "1", "100"], econ: ["Price (EUR/MWh) / condition", "thr", "", "0.1", ""], T: ["Loss (%)", "loss", "0", "0.1", "100"], net: ["Tolerance (MWh)", "tol", "", "0.1", ""] };   // each input sits above the column it changes
+  const PARAMS = { gap: ["Setpoint > (%)", "sp", "0", "1", "100"], econ: ["Price (EUR/MWh) / condition", "thr", "", "0.1", ""], T: ["Loss (%)", "loss", "0", "0.1", "100"], net: ["Tolerance (MWh)", "tol", "", "0.1", ""] };   // each input sits above the column it changes
   $("paramRow").innerHTML = `<th class="param"></th>` + COLS.map(c => PARAMS[c[0]] ? `<th class="param"><span class="plabel">${PARAMS[c[0]][0]}</span><span style="display:inline-flex;gap:4px;align-items:center">${c[0] === "econ" ? `<select class="ctrl-select" id="op" style="height:32px;padding:0 4px" title="Economic curtailment when day-ahead price is below (or equal to) the amount"><option value="le">&lt;=</option><option value="lt">&lt;</option></select>` : ""}<input class="pinput" id="${PARAMS[c[0]][1]}" type="number" step="0.1"></span></th>` : `<th class="param"></th>`).join("");
   $("loss").value = state.loss;
   $("loss").oninput = e => { const v = parseFloat(e.target.value); if (Number.isFinite(v) && v >= 0 && v < 100) { state.loss = v; render(); } };

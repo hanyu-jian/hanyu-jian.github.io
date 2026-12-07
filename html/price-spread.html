@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <title>Price Spread – European Electricity Dashboard</title>
     <script src="nav.js"></script>
+    <script src="/html/entsoe-data.js"></script>
     <!-- ▼ ADDED: ECharts (styled to match price-overview.html) -->
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
     <style>
@@ -472,7 +473,7 @@ window.addEventListener('resize', () => { if (spreadChartInstance) spreadChartIn
 
 async function fetchCSV() {
     try {
-        const res = await fetch('/data/entsoe/price.csv');
+        const res = await ENTSOE.fetchWide('price', 'hourly');
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         await parseAndAggregate(await res.text());
     } catch(e) {

@@ -11,18 +11,12 @@ ENTSOE API 数据更新脚本（增量更新版）
     --mode full         全量拉取 FULL_START_DATE → yesterday
 
 时间轴说明：
-- ENTSOE 所有文档（A44/A65/A75）的时间轴统一使用 CET/CEST（Europe/Brussels）
-- 与 ENTSOE 网站下载的 CSV 时间列完全一致
-- 不再按各国本地时区转换，避免 RO/BG/GR 等东欧国家出现 +1h 偏移
+- 时间轴是 CET/CEST（Europe/Brussels）当地时间，和 ENTSOE 网站一致，各国在同一条时间轴上可以横向对比；
+  文件里写成带偏移量的 ISO 格式 "2026-10-25T02:00+02:00"（见 entsoe_store.py）。
+- 冬夏令时不做任何特殊处理：接口给什么就存什么，回拨日重复的两个小时都保留（偏移量不同），跳时缺的小时没有数据、不补。
+  内部计算（小时均值、15 分钟展开）都在接口原始的 UTC 时间上做，只在写文件时换成当地时间。--start / --end 是当地日期。
 
-原始数据额外保存至 /raw_data/，按年拆分（单文件体积逼近 GitHub 50MB 限制）：
-  - /raw_data/{YEAR}/A44.csv          价格原始数据（宽表，列=国家）
-  - /raw_data/{YEAR}/A65.csv          负荷原始数据（宽表，列=国家）
-  - /raw_data/{YEAR}/generation/{CC}.csv  发电结构原始数据（长表）
-  时间轴规则：
-  - 原始 15min 数据 → 保持 15min，index 格式 "YYYY/M/D H:MM"
-  - 原始 1h 数据    → 展开为 15min（:00/:15/:30/:45 四点值相同）
-
+数据按 data/entsoe/<种类>/<国家>/<精度>/<国家>_<年>.csv 保存（15min 原始 + hourly 均值，布局见 entsoe_store.py）；时间为带偏移量的 CET/CEST 当地时间，不做冬夏令时处理。
 ENTSOE API 限制：
 - 每次请求时间跨度 ≤ 1 年 → 按年分段请求
 - 每次响应最多 100 条 TimeSeries → 用 offset 参数翻页
@@ -40,6 +34,7 @@ B10 Hydro Pumped Storage 过滤说明：
 """
 
 import argparse
+import functools
 import re
 import os
 import time
@@ -50,6 +45,8 @@ from pathlib import Path
 import pandas as pd
 import requests
 
+import entsoe_store as store
+
 # ─────────────────────────────────────────────────────────────
 # 配置
 # ─────────────────────────────────────────────────────────────
@@ -57,7 +54,6 @@ import requests
 ENTSOE_TOKEN = os.environ["ENTSOE_TOKEN"]
 API_URL      = "https://web-api.tp.entsoe.eu/api"
 
-ENTSOE_DISPLAY_TZ = "Europe/Brussels"
 
 COUNTRY_CONFIG = {
     "de": {
@@ -117,8 +113,8 @@ PAGE_SIZE             = 100
 DEFAULT_TIMEOUT       = 90
 GEN_TIMEOUT           = 120
 DATA_DIR              = Path("data/entsoe")
-RAW_DIR               = Path("raw_data")
 ENTSOE_FMT            = "%Y%m%d%H%M"
+ENTSOE_DISPLAY_TZ     = "Europe/Brussels"
 HOURLY_ROUND_DECIMALS = 6
 
 
@@ -139,9 +135,8 @@ def _to_entsoe_dt(date_str: str) -> str:
 
 
 def _date_to_entsoe_utc_dt(date_str: str) -> str:
-    local_midnight = pd.Timestamp(date_str).tz_localize(ENTSOE_DISPLAY_TZ)
-    utc_dt = local_midnight.tz_convert("UTC")
-    return utc_dt.strftime(ENTSOE_FMT)
+    """当地日期的 00:00 → 接口要求的 UTC 时间字符串（只是请求窗口的边界）。"""
+    return pd.Timestamp(date_str).tz_localize(ENTSOE_DISPLAY_TZ).tz_convert("UTC").strftime(ENTSOE_FMT)
 
 
 def _get_all_timeseries(base_params: dict, label: str,
@@ -291,12 +286,7 @@ def _parse_period_raw(period_el: ET.Element,
         return pd.Series(dtype=float), res_min
 
     s = pd.Series(records)
-    s.index = (
-        pd.DatetimeIndex(s.index)
-          .tz_localize("UTC")
-          .tz_convert(ENTSOE_DISPLAY_TZ)
-          .tz_localize(None)
-    )
+    s.index = pd.DatetimeIndex(s.index)          # 接口给的就是 UTC，内部原样保留（不转时区）；写文件时才换成当地时间
     return s, res_min
 
 
@@ -500,20 +490,20 @@ def _coerce_df_numeric(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def _fmt_dt_hourly(dt: pd.Timestamp) -> str:
-    return f"{dt.year}/{dt.month}/{dt.day} {dt.hour}:00"
+@functools.lru_cache(maxsize=None)
+def _fmt_dt(dt: pd.Timestamp) -> str:
+    """内部的 UTC 时间 → 文件里的当地时间（带偏移量）。"""
+    return store.fmt_local([dt])[0]
 
 
-def _fmt_dt_15min(dt: pd.Timestamp) -> str:
-    return f"{dt.year}/{dt.month}/{dt.day} {dt.hour}:{dt.minute:02d}"
+_fmt_dt_hourly = _fmt_dt_15min = _fmt_dt
 
 
 def fmt_index(index: pd.DatetimeIndex) -> list[str]:
-    return [_fmt_dt_hourly(dt) for dt in index]
+    return store.fmt_local(index)
 
 
-def fmt_index_15min(index: pd.DatetimeIndex) -> list[str]:
-    return [_fmt_dt_15min(dt) for dt in index]
+fmt_index_15min = fmt_index
 
 
 def fetch_price(bzn_eic: str, start: str,
@@ -624,198 +614,60 @@ def build_generation_result(gen_dict: dict[str, pd.Series]) -> dict:
     return {"solar": solar_s, "wind": wind_s, "generation": gen_df}
 
 
-def merge_and_save_wide(new_cols: dict[str, pd.Series], path: Path, label: str):
+def merge_and_save_wide(new_cols: dict[str, pd.Series], kind: str, label: str, res: str = "hourly"):
+    """把按国家的序列并入 data/entsoe/<kind>/<国家>/<res>/<国家>_<年>.csv（布局见 entsoe_store.py）。"""
     if not new_cols:
         print(f"  [SKIP] {label}: 无新数据")
         return
-
-    new_df = pd.DataFrame(new_cols)
-    new_df = _coerce_df_numeric(new_df)
-    new_df = new_df.round(HOURLY_ROUND_DECIMALS)
-
-    if path.exists():
-        old_df = pd.read_csv(path, index_col=0)
-        old_df = _coerce_df_numeric(old_df)
-        new_df.index = fmt_index(new_df.index)
-        all_cols = old_df.columns.union(new_df.columns)
-        old_df   = old_df.reindex(columns=all_cols)
-        new_df   = new_df.reindex(columns=all_cols)
-        old_df.update(new_df)
-        merged = old_df.combine_first(new_df)
-        merged = _coerce_df_numeric(merged)
-        merged = merged.round(HOURLY_ROUND_DECIMALS)
-        merged.index.name = "Date"
-        merged = _sort_index_by_time(merged)
-        merged.index = fmt_index(merged.index)
-        merged.index.name = "Date"
-        merged.to_csv(path)
-        print(f"  ✓ {path.name}: 合并后 {len(merged)} 行 × {len(merged.columns)} 列")
-    else:
-        new_df.index = fmt_index(new_df.index)
-        new_df.index.name = "Date"
-        new_df = _sort_index_by_time(new_df)
-        new_df = _coerce_df_numeric(new_df)
-        new_df = new_df.round(HOURLY_ROUND_DECIMALS)
-        new_df.index = fmt_index(new_df.index)
-        new_df.index.name = "Date"
-        new_df.to_csv(path)
-        print(f"  ✓ {path.name}: 新建 {len(new_df)} 行 × {len(new_df.columns)} 列")
+    new_df = _coerce_df_numeric(pd.DataFrame(new_cols)).round(HOURLY_ROUND_DECIMALS)
+    new_df.index = fmt_index(new_df.index) if res == "hourly" else fmt_index_15min(new_df.index)
+    files = store.merge_wide(kind, res, new_df, DATA_DIR, HOURLY_ROUND_DECIMALS)
+    print(f"  ✓ {kind}/{res}: 写入 {len(files)} 个国家-年文件（{len(new_df)} 行 × {len(new_df.columns)} 国）")
 
 
-def merge_and_save_generation(new_rows: list[dict], gen_dir: Path):
-    if not new_rows:
+def merge_and_save_generation(gen_rows: list[dict], res: str = "hourly"):
+    """gen_rows: [{date, country, category, value}]，按国家并入 generation/<国家>/<res>/<国家>_<年>.csv。"""
+    if not gen_rows:
         print("  [SKIP] generation: 无新数据")
         return
-
-    gen_dir.mkdir(exist_ok=True)
-    df_new = pd.DataFrame(new_rows, columns=["date", "country", "category", "value"])
-    df_new["value"] = pd.to_numeric(df_new["value"], errors="coerce")
-
-    for country, grp_new in df_new.groupby("country"):
-        path    = gen_dir / f"{country}.csv"
-        grp_new = grp_new.drop(columns="country").reset_index(drop=True)
-
-        if path.exists():
-            grp_old = pd.read_csv(path)
-            grp_old["value"] = pd.to_numeric(grp_old["value"], errors="coerce")
-            merged = (
-                pd.concat([grp_old, grp_new])
-                  .drop_duplicates(subset=["date", "category"], keep="last")
-            )
-            merged = _sort_col_by_time(merged, "date", secondary="category")
-            merged.to_csv(path, index=False)
-            print(f"  ✓ generation/{country}.csv: 合并后 {len(merged)} 行")
-        else:
-            grp_new = _sort_col_by_time(grp_new, "date", secondary="category")
-            grp_new.to_csv(path, index=False)
-            print(f"  ✓ generation/{country}.csv: 新建 {len(grp_new)} 行")
+    df = pd.DataFrame(gen_rows, columns=["Date", "country", "category", "value"])
+    for cc, grp in df.groupby("country"):
+        files = store.merge_generation(str(cc), res, grp.drop(columns="country"), DATA_DIR)
+        print(f"  ✓ generation/{cc}/{res}: 写入 {len(files)} 个年文件，{len(grp)} 行")
 
 
-def _year_path(base_path: Path, year: int) -> Path:
-    """把逻辑路径 raw_data/A44.csv 映射到按年拆分后的实际路径 raw_data/{year}/A44.csv。"""
-    return base_path.parent / str(int(year)) / base_path.name
-
-
-def merge_and_save_raw_wide(new_raw_cols: dict[str, pd.Series],
-                            path: Path, label: str):
-    """
-    按年拆分写入宽表原始数据（raw_data/{YEAR}/{path.name}），
-    避免单个原始 CSV 随时间无限增长撞到 GitHub 单文件体积限制。
-    """
+def merge_and_save_raw_wide(new_raw_cols: dict[str, pd.Series], kind: str, label: str):
+    """15 分钟原始数据：1 小时的原始点先展开成 4 个 15 分钟点，再并入 <kind>/<国家>/15min/。"""
     if not new_raw_cols:
         print(f"  [SKIP RAW] {label}: 无新数据")
         return
-
-    normalized: dict[str, pd.Series] = {}
-    for col, s in new_raw_cols.items():
-        if s is None or s.empty:
-            continue
-        normalized[col] = normalize_raw_series_to_15min(s)
-
+    normalized = {c: normalize_raw_series_to_15min(s) for c, s in new_raw_cols.items() if s is not None and not s.empty}
     if not normalized:
         print(f"  [SKIP RAW] {label}: 标准化后无数据")
         return
-
-    all_idx = pd.concat(
-        [s.rename("v") for s in normalized.values()]
-    ).index.unique().sort_values()
-
-    new_df = pd.DataFrame({col: s.reindex(all_idx) for col, s in normalized.items()})
-    new_df = _coerce_df_numeric(new_df)
-    new_df = new_df.round(HOURLY_ROUND_DECIMALS)
-    new_df.index = pd.DatetimeIndex(all_idx)
-
-    for year, year_df in new_df.groupby(new_df.index.year):
-        year_path = _year_path(path, year)
-        year_path.parent.mkdir(parents=True, exist_ok=True)
-
-        year_df = year_df.copy()
-        year_df.index = fmt_index_15min(year_df.index)
-        year_df.index.name = "Date"
-
-        if year_path.exists():
-            old_df = pd.read_csv(year_path, index_col=0)
-            old_df = _coerce_df_numeric(old_df)
-            all_cols = old_df.columns.union(year_df.columns)
-            old_df   = old_df.reindex(columns=all_cols)
-            year_df  = year_df.reindex(columns=all_cols)
-            old_df.update(year_df)
-            merged = old_df.combine_first(year_df)
-            merged = _coerce_df_numeric(merged)
-            merged = merged.round(HOURLY_ROUND_DECIMALS)
-            merged.index.name = "Date"
-            merged = _sort_index_by_time(merged)
-            merged.index = fmt_index_15min(merged.index)
-            merged.index.name = "Date"
-            merged.to_csv(year_path)
-            print(f"  ✓ RAW {year_path}: 合并后 {len(merged)} 行 × {len(merged.columns)} 列")
-        else:
-            year_df = _sort_index_by_time(year_df)
-            year_df = _coerce_df_numeric(year_df)
-            year_df = year_df.round(HOURLY_ROUND_DECIMALS)
-            year_df.index = fmt_index_15min(year_df.index)
-            year_df.index.name = "Date"
-            year_df.to_csv(year_path)
-            print(f"  ✓ RAW {year_path}: 新建 {len(year_df)} 行 × {len(year_df.columns)} 列")
+    all_idx = pd.concat([s.rename("v") for s in normalized.values()]).index.unique().sort_values()
+    new_df = pd.DataFrame({c: s.reindex(all_idx) for c, s in normalized.items()})
+    new_df = _coerce_df_numeric(new_df).round(HOURLY_ROUND_DECIMALS)
+    new_df.index = fmt_index_15min(pd.DatetimeIndex(all_idx))
+    files = store.merge_wide(kind, "15min", new_df, DATA_DIR, HOURLY_ROUND_DECIMALS)
+    print(f"  ✓ {kind}/15min: 写入 {len(files)} 个国家-年文件")
 
 
-def merge_and_save_raw_generation(raw_gen_by_country: dict[str, dict[str, pd.Series]],
-                                  raw_gen_dir: Path):
-    """
-    按年拆分写入长表原始发电数据（raw_data/{YEAR}/generation/{CC}.csv）。
-    raw_gen_dir 仍传入逻辑目录 raw_data/generation，实际落盘路径按每行日期的年份
-    映射为 raw_gen_dir.parent/{YEAR}/raw_gen_dir.name/{CC}.csv。
-    """
+def merge_and_save_raw_generation(raw_gen_by_country: dict[str, dict[str, pd.Series]]):
+    """15 分钟分技术发电（长表），按国家并入 generation/<国家>/15min/。"""
     if not raw_gen_by_country:
         print("  [SKIP RAW] generation: 无新数据")
         return
-
-    for cc_upper, gen_raw_dict in raw_gen_by_country.items():
-        if not gen_raw_dict:
-            continue
-
+    for cc, gen_raw_dict in raw_gen_by_country.items():
         rows = []
-        for psr_name, s in gen_raw_dict.items():
+        for psr_name, s in (gen_raw_dict or {}).items():
             if s is None or s.empty:
                 continue
-            s15 = normalize_raw_series_to_15min(s)
-            for ts, val in s15.items():
-                rows.append({
-                    "ts":       ts,
-                    "category": psr_name,
-                    "value":    val,
-                })
-
-        if not rows:
-            continue
-
-        df_new = pd.DataFrame(rows, columns=["ts", "category", "value"])
-        df_new["value"] = pd.to_numeric(df_new["value"], errors="coerce")
-        df_new["ts"] = pd.to_datetime(df_new["ts"])
-
-        for year, grp in df_new.groupby(df_new["ts"].dt.year):
-            grp = grp.copy()
-            grp["date"] = grp["ts"].apply(_fmt_dt_15min)
-            grp = grp.drop(columns="ts")[["date", "category", "value"]]
-
-            year_gen_dir = raw_gen_dir.parent / str(int(year)) / raw_gen_dir.name
-            year_gen_dir.mkdir(parents=True, exist_ok=True)
-            path = year_gen_dir / f"{cc_upper}.csv"
-
-            if path.exists():
-                df_old = pd.read_csv(path)
-                df_old["value"] = pd.to_numeric(df_old["value"], errors="coerce")
-                merged = (
-                    pd.concat([df_old, grp])
-                      .drop_duplicates(subset=["date", "category"], keep="last")
-                )
-                merged = _sort_col_by_time(merged, "date", secondary="category")
-                merged.to_csv(path, index=False)
-                print(f"  ✓ RAW {year_gen_dir.parent.name}/generation/{cc_upper}.csv: 合并后 {len(merged)} 行")
-            else:
-                grp = _sort_col_by_time(grp, "date", secondary="category")
-                grp.to_csv(path, index=False)
-                print(f"  ✓ RAW {year_gen_dir.parent.name}/generation/{cc_upper}.csv: 新建 {len(grp)} 行")
+            for ts, val in normalize_raw_series_to_15min(s).items():
+                rows.append({"Date": _fmt_dt(pd.Timestamp(ts)), "category": psr_name, "value": val})
+        if rows:
+            files = store.merge_generation(cc, "15min", pd.DataFrame(rows), DATA_DIR)
+            print(f"  ✓ generation/{cc}/15min: 写入 {len(files)} 个年文件，{len(rows)} 行")
 
 
 def main():
@@ -845,8 +697,8 @@ def main():
         start_date = args.start if args.start else (today - timedelta(days=LOOKBACK_DAYS)).strftime("%Y-%m-%d")
         mode_label = f"增量模式（最近 {LOOKBACK_DAYS} 天）"
 
-    cutoff_local = pd.Timestamp(end_date).tz_localize(ENTSOE_DISPLAY_TZ) + timedelta(days=1)
-    cutoff_naive = cutoff_local.tz_localize(None)
+    # end_date（当地日）次日 00:00 当地时间 = 哪个 UTC 时刻，不含（内部时间轴都是 UTC）
+    cutoff_naive = (pd.Timestamp(end_date) + timedelta(days=1)).tz_localize(ENTSOE_DISPLAY_TZ).tz_convert("UTC").tz_localize(None)
 
     print("=" * 62)
     print(f"ENTSOE 数据更新  [{mode_label}]")
@@ -854,7 +706,6 @@ def main():
     print(f"数据范围: {start_date} → {end_date}（含，CET/CEST）")
 
     DATA_DIR.mkdir(exist_ok=True)
-    RAW_DIR.mkdir(exist_ok=True)
 
     if args.country:
         cc_filter = args.country.lower()
@@ -889,8 +740,9 @@ def main():
             print()
 
         print("保存/合并文件...")
-        merge_and_save_wide(price_cols, DATA_DIR / "price.csv", "price")
-        merge_and_save_raw_wide(raw_price_cols, RAW_DIR / "A44.csv", "A44 price")
+        merge_and_save_wide(price_cols, "price", "price")
+        merge_and_save_raw_wide(raw_price_cols, "price", "day-ahead price")
+        store.write_manifest(DATA_DIR)
         return
 
     # ── gen_load 分支 ────────────────────────────────────────
@@ -900,7 +752,6 @@ def main():
         load_cols:     dict[str, pd.Series] = {}
         solar_cols:    dict[str, pd.Series] = {}
         wind_cols:     dict[str, pd.Series] = {}
-        residual_cols: dict[str, pd.Series] = {}
         gen_rows:      list[dict]           = []
         raw_load_cols:      dict[str, pd.Series]            = {}
         raw_gen_by_country: dict[str, dict[str, pd.Series]] = {}
@@ -944,17 +795,6 @@ def main():
                 else:
                     print(f"     [WARN] {lbl} 无数据")
 
-            load_s  = load_cols.get(col)
-            solar_s = solar_cols.get(col)
-            wind_s  = wind_cols.get(col)
-            if load_s is not None and (solar_s is not None or wind_s is not None):
-                renewables = pd.Series(0.0, index=load_s.index)
-                for rs in [solar_s, wind_s]:
-                    if rs is not None:
-                        renewables = renewables.add(
-                            rs.reindex(load_s.index, fill_value=0), fill_value=0)
-                residual_cols[col] = load_s - renewables
-                print(f"     ✓ residual  {residual_cols[col].notna().sum()} 有效值（计算值）")
 
             gen_df: pd.DataFrame = result.get("generation", pd.DataFrame())
             if not gen_df.empty:
@@ -962,7 +802,7 @@ def main():
                 for cat in gen_df.columns:
                     for dt, val in gen_df[cat].items():
                         gen_rows.append({
-                            "date":     _fmt_dt_hourly(dt),
+                            "Date":     _fmt_dt(dt),
                             "country":  col,
                             "category": cat,
                             "value":    val,
@@ -970,16 +810,16 @@ def main():
                 print(f"     ✓ generation {len(gen_df.columns)} 类型, {len(gen_df)} 行")
             print()
 
-        print("保存/合并文件 [data/]...")
-        merge_and_save_wide(load_cols,     DATA_DIR / "load.csv",          "load")
-        merge_and_save_wide(solar_cols,    DATA_DIR / "solar.csv",         "solar")
-        merge_and_save_wide(wind_cols,     DATA_DIR / "wind.csv",          "wind")
-        merge_and_save_wide(residual_cols, DATA_DIR / "residual_load.csv", "residual_load")
-        merge_and_save_generation(gen_rows, DATA_DIR / "generation")
+        print("保存/合并文件 [data/entsoe/]...")
+        merge_and_save_wide(load_cols,   "load",  "load")
+        merge_and_save_wide(solar_cols,  "solar", "solar")
+        merge_and_save_wide(wind_cols,   "wind",  "wind")
+        merge_and_save_generation(gen_rows)
         print()
-        print("保存/合并原始数据 [raw_data/]...")
-        merge_and_save_raw_wide(raw_load_cols, RAW_DIR / "A65.csv", "A65 load")
-        merge_and_save_raw_generation(raw_gen_by_country, RAW_DIR / "generation")
+        print("保存/合并 15 分钟数据...")
+        merge_and_save_raw_wide(raw_load_cols, "load", "load")
+        merge_and_save_raw_generation(raw_gen_by_country)
+        store.write_manifest(DATA_DIR)
         return
 
     # ── incremental / full 分支 ──────────────────────────────
@@ -989,7 +829,6 @@ def main():
     load_cols:     dict[str, pd.Series] = {}
     solar_cols:    dict[str, pd.Series] = {}
     wind_cols:     dict[str, pd.Series] = {}
-    residual_cols: dict[str, pd.Series] = {}
     gen_rows:      list[dict]           = []
 
     raw_price_cols:     dict[str, pd.Series]            = {}
@@ -1047,17 +886,6 @@ def main():
             else:
                 print(f"     [WARN] {lbl} 无数据")
 
-        load_s  = load_cols.get(col)
-        solar_s = solar_cols.get(col)
-        wind_s  = wind_cols.get(col)
-        if load_s is not None and (solar_s is not None or wind_s is not None):
-            renewables = pd.Series(0.0, index=load_s.index)
-            for rs in [solar_s, wind_s]:
-                if rs is not None:
-                    renewables = renewables.add(
-                        rs.reindex(load_s.index, fill_value=0), fill_value=0)
-            residual_cols[col] = load_s - renewables
-            print(f"     ✓ residual  {residual_cols[col].notna().sum()} 有效值（计算值）")
 
         gen_df: pd.DataFrame = result.get("generation", pd.DataFrame())
         if not gen_df.empty:
@@ -1065,7 +893,7 @@ def main():
             for cat in gen_df.columns:
                 for dt, val in gen_df[cat].items():
                     gen_rows.append({
-                        "date":     _fmt_dt_hourly(dt),
+                        "Date":     _fmt_dt(dt),
                         "country":  col,
                         "category": cat,
                         "value":    val,
@@ -1074,22 +902,22 @@ def main():
 
         print()
 
-    print("保存/合并文件 [data/]...")
-    merge_and_save_wide(price_cols,    DATA_DIR / "price.csv",         "price")
-    merge_and_save_wide(load_cols,     DATA_DIR / "load.csv",          "load")
-    merge_and_save_wide(solar_cols,    DATA_DIR / "solar.csv",         "solar")
-    merge_and_save_wide(wind_cols,     DATA_DIR / "wind.csv",          "wind")
-    merge_and_save_wide(residual_cols, DATA_DIR / "residual_load.csv", "residual_load")
-    merge_and_save_generation(gen_rows, DATA_DIR / "generation")
+    print("保存/合并文件 [data/entsoe/]...")
+    merge_and_save_wide(price_cols,  "price", "price")
+    merge_and_save_wide(load_cols,   "load",  "load")
+    merge_and_save_wide(solar_cols,  "solar", "solar")
+    merge_and_save_wide(wind_cols,   "wind",  "wind")
+    merge_and_save_generation(gen_rows)
     print()
 
-    print("保存/合并原始数据 [raw_data/]...")
-    merge_and_save_raw_wide(raw_price_cols, RAW_DIR / "A44.csv", "A44 price")
-    merge_and_save_raw_wide(raw_load_cols,  RAW_DIR / "A65.csv", "A65 load")
-    merge_and_save_raw_generation(raw_gen_by_country, RAW_DIR / "generation")
+    print("保存/合并 15 分钟数据...")
+    merge_and_save_raw_wide(raw_price_cols, "price", "day-ahead price")
+    merge_and_save_raw_wide(raw_load_cols, "load", "load")
+    merge_and_save_raw_generation(raw_gen_by_country)
     print()
 
     print("=" * 62)
+    store.write_manifest(DATA_DIR)
     print(f"完成！{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     print("=" * 62)
 

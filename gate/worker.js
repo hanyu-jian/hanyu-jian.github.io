@@ -21,7 +21,7 @@ const PAGES = new Set([
 ]);
 const OPS_COOKIE = "ops_token";
 // 运营页面：对外地址 /ops/<name> → 文件 ops/ops-<name>.html。新增页面（如 capture-price）时把名字加进来即可。
-const OPS_PAGE_NAMES = new Set(["overview", "capture-price", "imbalance", "go", "id-curtailment"]);
+const OPS_PAGE_NAMES = new Set(["overview", "capture-price", "imbalance", "go", "id-curtailment", "trading"]);
 const OPS_HOME = "/ops/overview";
 const MAX_AGE = 60 * 60 * 24 * 30;
 
@@ -145,6 +145,28 @@ async function loadFile(env, path, repo = env.GITHUB_REPO || "hanyu-jian/vcom", 
   return text;
 }
 
+// ── R2（binding UST，同一个存储桶）里的实测辐照和理论发电量 ───────────────────────────
+// 服务器上的采集程序每 5 分钟从远景 SCADA 更新，历史部分是一次性从 vcom 仓库导入的（2024 年起）。网站只读 R2，不再读 vcom 仓库里的这两类数据。
+//   irradiance/<场站>/{5min,15min}/<年>.csv                  辐照：5min 是区间终点标签，15min 是区间起点标签
+//   theoretical-production/<场站>/{5min,15min}/<年>.csv      理论发电量：区间起点标签，列：Date, POA avg, MWh, kWh, Theoretical power [MW]
+//   theoretical-production/<场站>/hourly/<年>.csv   小时（4 个 15min 相加，缺一不可；区间起点标签），由采集程序算好
+const IRRADIANCE_PREFIX = "irradiance";
+const THEORY_PREFIX = "theoretical-production";
+const r2Slug = (site) => site.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");   // Szuhakálló 1 -> szuhakallo-1，和采集程序一致
+
+async function loadR2(env, key) {
+  const o = await env.UST.get(key);
+  if (!o) return null;
+  let text = await o.text();
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  return text;
+}
+
+// 理论发电量：resolution = 15min 或 hourly，都是 R2 里现成的文件（小时文件由采集程序算好，Worker 不做聚合）
+async function loadTheory(env, y, resolution, site) {
+  return loadR2(env, `${THEORY_PREFIX}/${r2Slug(site)}/${resolution}/${y}.csv`);
+}
+
 // ── /production：理论发电量 + 预测发电量 ─────────────────────────────────────
 // 两个目录的 15min / hourly 都是布达佩斯当地时间、区间起点标签，可以直接按时间戳对齐。
 const PROD_RESOLUTIONS = ["15min", "hourly"];
@@ -198,7 +220,7 @@ async function handleProduction(url, env) {
   let any = false;
   for (let y = y0; y <= y1; y++) {
     const [theo, fc] = await Promise.all([
-      loadFile(env, `data/theoretical production/${y}/${resolution}/${name}.csv`),
+      loadTheory(env, y, resolution, site),
       loadFile(env, `data/production forecast/${y}/${resolution}/${name}.csv`),
     ]);
     // theoretical 列：Date, POA, MWh, kWh → 取第 3 列；forecast 列：Date, I..N → 取第 1~6 列
@@ -347,10 +369,10 @@ async function handleUst(url, env) {
 
   const merged = new Map();
   let any = false;
-  // 理论发电量 + DA 预测：和 /production 一样来自 vcom 仓库（15min 或 hourly 文件）
+  // 理论发电量来自 R2（15min 或 hourly 文件），DA 预测来自 vcom 仓库
   for (let y = y0; y <= y1; y++) {
     const [theo, fc] = await Promise.all([
-      loadFile(env, `data/theoretical production/${y}/${resolution}/${name}.csv`),
+      loadTheory(env, y, resolution, site),
       loadFile(env, `data/production forecast/${y}/${resolution}/${name}.csv`),
     ]);
     // theoretical 列：Date, POA, MWh, kWh → 取第 3 列；production forecast 列：Date, I..N → 只取第 1 列（I = DA）
@@ -447,7 +469,7 @@ async function handleUstRange(url, env) {
   const merged = new Map();
   for (let y = y0; y <= y1; y++) {
     const [theo, fc] = await Promise.all([
-      loadFile(env, `data/theoretical production/${y}/${resolution}/${name}.csv`),
+      loadTheory(env, y, resolution, site),
       loadFile(env, `data/production forecast/${y}/${resolution}/${name}.csv`),
     ]);
     if (theo) sliceRows(theo, startKey, endKey, [3], merged, 0, width);
@@ -566,7 +588,7 @@ async function handleImbalance(url, env) {
   const merged = new Map();            // 时段 -> [理论, DA, h15..h240]
   for (let y = y0; y <= y1; y++) {
     const [theo, fc] = await Promise.all([
-      loadFile(env, `data/theoretical production/${y}/15min/${name}.csv`),
+      loadTheory(env, y, "15min", site),
       loadFile(env, `data/production forecast/${y}/15min/${name}.csv`),
     ]);
     if (theo) sliceRows(theo, startKey, endKey, [3], merged, 0, width);
@@ -662,14 +684,14 @@ async function handleGoSales(env, file = "tokaj_go_sales.csv") {
 }
 
 // Capture Price 页面需要 2024 年至今的全部 15 分钟数据，/production 单次最多 100 天，所以另开这个接口。
-// 返回 vcom 仓库里 data/theoretical production/<年>/15min/<场站>.csv 的原文（列：Date, POA, MWh, kWh），边缘会自动压缩。
+// 返回 R2 里 theoretical-production/<场站>/15min/<年>.csv 的原文（列：Date, POA, MWh, kWh, Theoretical power [MW]），边缘会自动压缩。
 async function handleTheoretical(url, env) {
   const site = url.searchParams.get("site");
   const year = url.searchParams.get("year") || "";
   if (!SITES.includes(site)) return json({ error: `site must be one of ${SITES.join(" / ")}` }, 400);
   if (!/^\d{4}$/.test(year) || Number(year) < FIRST_YEAR || Number(year) > FIRST_YEAR + 20)
     return json({ error: `year must be ${FIRST_YEAR} or later` }, 400);
-  const text = await loadFile(env, `data/theoretical production/${year}/15min/${encodeURIComponent(site)}.csv`);
+  const text = await loadR2(env, `${THEORY_PREFIX}/${r2Slug(site)}/15min/${year}.csv`);
   if (text === null) return json({ error: "No data for this site / year" }, 404);
   return new Response(text, {
     headers: { "content-type": "text/csv; charset=utf-8", "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex" },
@@ -680,7 +702,6 @@ async function handleTheoretical(url, env) {
 //   inverter  → data/inverter settle point/<年>/15min/<场站>.csv（列：Date, Active power [%]，PPC 有功功率设定值）
 //   id-inputs → data/id curtailment/<年>/<场站>.csv（手工输入：EB reference、aFRR、检修、历史 inverter 设定值）
 const VCOM_YEAR_CSV = {
-  irradiance: (y, name) => `data/irradiance/${y}/15min/${name}.csv`,        // 15-min POA / GHI per sensor (used by the workbook export)
   inverter: (y, name) => `data/inverter settle point/${y}/15min/${name}.csv`,
   "id-inputs": (y, name) => `data/id curtailment/${y}/${name}.csv`,
 };
@@ -698,7 +719,8 @@ async function handleVcomYearCsv(kind, url, env) {
   if (!SITES.includes(site)) return json({ error: `site must be one of ${SITES.join(" / ")}` }, 400);
   if (!/^\d{4}$/.test(year) || Number(year) < FIRST_YEAR || Number(year) > FIRST_YEAR + 20)
     return json({ error: `year must be ${FIRST_YEAR} or later` }, 400);
-  const text = await loadFile(env, VCOM_YEAR_CSV[kind](year, encodeURIComponent(site)));
+  const text = kind === "irradiance" ? await loadR2(env, `${IRRADIANCE_PREFIX}/${r2Slug(site)}/15min/${year}.csv`)       // 辐照来自 R2（远景 SCADA + 导入的 VCOM 历史）
+    : await loadFile(env, VCOM_YEAR_CSV[kind](year, encodeURIComponent(site)));
   if (text === null) return json({ error: "No data for this site / year" }, 404);
   return new Response(text, {
     headers: { "content-type": "text/csv; charset=utf-8", "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex" },

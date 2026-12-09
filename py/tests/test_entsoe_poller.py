@@ -1,0 +1,88 @@
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "poller"))
+import entsoe_poller as P  # noqa: E402
+
+IV = {"imbalance": 15, "gen_load": 30, "price_window": 10, "price_idle": 60, "afrr": 60}
+UTC = timezone.utc
+
+
+def at(s):                       # 'YYYY-MM-DD HH:MM' 当 UTC
+    return datetime.strptime(s, "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
+
+
+def all_recent(now, **over):     # 所有周期性任务刚跑过，每月 / 每天的任务今天也已经跑过
+    last = {k: now - timedelta(minutes=1) for k in ("imbalance", "gen_load", "price", "afrr")}
+    last["full_sync"] = now - timedelta(minutes=1)
+    last["capacity"] = now - timedelta(minutes=1)
+    last.update(over)
+    return last
+
+
+def test_first_start_runs_everything_periodic():
+    jobs = P.due_jobs(at("2026-12-09 10:00"), {}, IV)
+    assert {"imbalance", "gen_load", "price", "afrr", "full_sync"} <= set(jobs) and "capacity" not in jobs     # 9 号不跑装机容量
+
+
+def test_intervals_per_job():
+    now = at("2026-12-09 20:00")                                   # 布鲁塞尔 21:00，不在日前价窗口
+    last = all_recent(now, imbalance=now - timedelta(minutes=16), gen_load=now - timedelta(minutes=20), price=now - timedelta(minutes=30), afrr=now - timedelta(minutes=59))
+    assert P.due_jobs(now, last, IV) == ["imbalance"]              # 不平衡价 15 分钟到了，发电 30 分钟没到，日前价平时每小时、aFRR 差 1 分钟
+    last = all_recent(now, gen_load=now - timedelta(minutes=30), price=now - timedelta(minutes=60), afrr=now - timedelta(minutes=60))
+    assert P.due_jobs(now, last, IV) == ["gen_load", "price", "afrr"]
+
+
+def test_price_polled_often_only_in_publication_window():
+    # 冬令时 CET = UTC+1：UTC 11:30 = 布鲁塞尔 12:30（窗口内）；夏令时 CEST = UTC+2：UTC 10:30 = 12:30
+    for now in (at("2026-12-09 11:30"), at("2026-07-09 10:30")):
+        last = all_recent(now, price=now - timedelta(minutes=10))
+        assert "price" in P.due_jobs(now, last, IV), now
+    now = at("2026-12-09 17:30")                                   # 布鲁塞尔 18:30，窗口外
+    assert "price" not in P.due_jobs(now, all_recent(now, price=now - timedelta(minutes=10)), IV)
+
+
+def test_capacity_once_a_month_and_full_sync_once_a_day():
+    now = at("2026-12-01 05:10")
+    assert "capacity" in P.due_jobs(now, all_recent(now, capacity=at("2026-11-01 05:20")), IV)
+    assert "capacity" not in P.due_jobs(now, all_recent(now, capacity=at("2026-12-01 05:05")), IV)     # 本月跑过了
+    assert "capacity" not in P.due_jobs(at("2026-12-01 04:00"), all_recent(at("2026-12-01 04:00"), capacity=at("2026-11-01 05:20")), IV)   # 05:00 UTC 之前不跑
+    now = at("2026-12-09 03:40")
+    assert "full_sync" in P.due_jobs(now, all_recent(now, full_sync=at("2026-12-08 03:35")), IV)
+    assert "full_sync" not in P.due_jobs(now, all_recent(now, full_sync=at("2026-12-09 03:31")), IV)    # 今天跑过了
+    assert "full_sync" not in P.due_jobs(at("2026-12-09 03:00"), all_recent(at("2026-12-09 03:00"), full_sync=at("2026-12-08 03:35")), IV)
+
+
+def test_cycle_runs_jobs_then_syncs_only_changed_files(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(P, "STATUS", tmp_path / "status.json")
+    monkeypatch.setattr(P, "run_job", lambda j: (calls.append(("job", j)), j != "afrr")[1])    # aFRR 失败，其余成功
+    import entsoe_store
+    monkeypatch.setattr(entsoe_store, "write_manifest", lambda root: calls.append(("manifest", str(root))))
+    import sync_to_r2
+    monkeypatch.setattr(sync_to_r2, "sync", lambda s3, b, src, sub, **kw: (calls.append(("sync", kw["exclude"], kw["min_mtime"] is not None)), 0)[1])
+    status = {}
+    P.cycle(["imbalance", "afrr"], object(), "b", status)
+    assert [c for c in calls if c[0] == "job"] == [("job", "imbalance"), ("job", "afrr")]
+    assert ("sync", P.BIG_EXCLUDE, True) in calls                  # 平时：排除大文件、只看刚改过的
+    assert status["imbalance"].get("last_ok") and "last_ok" not in status["afrr"] and status["afrr"]["last_run"]
+    assert status["sync"]["last_ok"]
+    calls.clear()
+    P.cycle(["full_sync"], object(), "b", status)
+    assert calls == [("sync", None, False)]                         # 完整同步：不排除、核对全部文件；没有抓取任务就不更新清单
+    assert status["full_sync"]["last_ok"]
+
+
+def test_failed_sync_is_reported_not_raised(monkeypatch, tmp_path):
+    monkeypatch.setattr(P, "STATUS", tmp_path / "status.json")
+    monkeypatch.setattr(P, "run_job", lambda j: True)
+    import entsoe_store
+    monkeypatch.setattr(entsoe_store, "write_manifest", lambda root: None)
+    import sync_to_r2
+    def boom(*a, **k):
+        raise ConnectionError("net down")
+    monkeypatch.setattr(sync_to_r2, "sync", boom)
+    status = {}
+    P.cycle(["gen_load"], object(), "b", status)                    # 不抛异常，下个周期会重试
+    assert "last_ok" not in status["sync"]

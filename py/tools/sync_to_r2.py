@@ -16,8 +16,10 @@ manifest.json 最后上传，这样读的人不会看到"清单已更新、数�
     python py/tools/sync_to_r2.py                           # 同步 data/entsoe/
     python py/tools/sync_to_r2.py --subdir enappsys         # 以后别的数据来源同样处理
     python py/tools/sync_to_r2.py --delete                  # 同时删除桶里本地已经没有的对象
+    python py/tools/sync_to_r2.py --pull                    # 反方向：把桶里的数据下载到本地（新服务器第一次起来时用）
 """
 import argparse
+import fnmatch
 import hashlib
 import os
 import sys
@@ -28,10 +30,23 @@ from pathlib import Path
 CONTENT_TYPES = {".csv": "text/csv; charset=utf-8", ".json": "application/json"}
 
 
-def local_files(src: Path, subdir: str) -> dict[str, Path]:
-    """{对象键: 本地路径}，键相对 src（所以以 subdir 开头）。"""
+def excluded(key: str, exclude) -> bool:
+    return any(fnmatch.fnmatch(key, pat) for pat in (exclude or ()))
+
+
+def local_files(src: Path, subdir: str, exclude=None, min_mtime: float | None = None) -> dict[str, Path]:
+    """{对象键: 本地路径}，键相对 src（所以以 subdir 开头）。
+    exclude：fnmatch 模式列表（匹配对象键），命中的不参与同步；min_mtime：只看修改时间不早于它的文件（定时抓取只关心刚改过的）。"""
     base = src / subdir
-    return {p.relative_to(src).as_posix(): p for p in sorted(base.rglob("*")) if p.is_file()}
+    out = {}
+    for p in sorted(base.rglob("*")):
+        if not p.is_file():
+            continue
+        key = p.relative_to(src).as_posix()
+        if excluded(key, exclude) or (min_mtime is not None and p.stat().st_mtime < min_mtime):
+            continue
+        out[key] = p
+    return out
 
 
 def md5_hex(path: Path) -> str:
@@ -76,6 +91,29 @@ def upload(s3, bucket: str, key: str, path: Path) -> None:
     s3.put_object(Bucket=bucket, Key=key, Body=path.read_bytes(), ContentType=ctype)
 
 
+def pull(s3, bucket: str, dest: Path, subdir: str, dry_run: bool = False) -> int:
+    """R2 → 本地：下载本地没有、或大小 / 内容不同的对象（新服务器第一次起来、或本地数据丢了时用）。不删除本地文件。"""
+    remote = list_remote(s3, bucket, subdir)
+    todo = []
+    for key, (size, etag) in sorted(remote.items()):
+        p = dest / key
+        if not p.exists() or p.stat().st_size != size or md5_hex(p) != etag:
+            todo.append(key)
+    print(f"桶里 {len(remote)} 个对象；要下载 {len(todo)} 个（{sum(remote[k][0] for k in todo) / 1e6:.1f} MB）")
+    if dry_run:
+        return 0
+    for i, key in enumerate(todo, 1):
+        p = dest / key
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + ".part")
+        tmp.write_bytes(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+        tmp.replace(p)                                         # 整个文件下完才换上，不会留下半个文件
+        if i % 50 == 0:
+            print(f"  已下载 {i}/{len(todo)}")
+    print("完成")
+    return 0
+
+
 def make_s3():
     import boto3
     from botocore.config import Config
@@ -93,11 +131,16 @@ def make_s3():
     return s3, os.environ["R2_MARKET_BUCKET"].strip()
 
 
-def sync(s3, bucket: str, src: Path, subdir: str, dry_run: bool = False, delete: bool = False, workers: int = 8) -> int:
-    local = local_files(src, subdir)
-    if not local:
+def sync(s3, bucket: str, src: Path, subdir: str, dry_run: bool = False, delete: bool = False, workers: int = 8,
+         exclude=None, min_mtime: float | None = None) -> int:
+    """本地 → R2。exclude / min_mtime 见 local_files；用了它们就不做删除（只看了一部分本地文件，不能据此判断桶里哪些多余）。"""
+    local = local_files(src, subdir, exclude, min_mtime)
+    if not local and min_mtime is None:
         raise SystemExit(f"{src / subdir} 下没有文件")
-    remote = list_remote(s3, bucket, subdir)
+    remote = {k: v for k, v in list_remote(s3, bucket, subdir).items() if not excluded(k, exclude)}
+    if min_mtime is not None:
+        remote = {k: v for k, v in remote.items() if k in local}                 # 只比较刚改过的那几个文件
+        delete = False
     todo, gone = plan(local, remote, delete)
     total = sum(local[k].stat().st_size for k in todo) / 1e6
     print(f"本地 {len(local)} 个文件，桶里 {len(remote)} 个；要上传 {len(todo)} 个（{total:.1f} MB），要删除 {len(gone)} 个")
@@ -147,9 +190,13 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--delete", action="store_true", help="删除桶里本地已经没有的对象")
     ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--exclude", action="append", default=[], help="不同步的对象键模式（fnmatch），可重复，如 'entsoe/generation/*/15min/*'")
+    ap.add_argument("--pull", action="store_true", help="反方向：从 R2 下载到本地（本地没有或不同的文件）")
     a = ap.parse_args()
     s3, bucket = make_s3()
-    sys.exit(sync(s3, bucket, Path(a.src), a.subdir, a.dry_run, a.delete, a.workers))
+    if a.pull:
+        sys.exit(pull(s3, bucket, Path(a.src), a.subdir, a.dry_run))
+    sys.exit(sync(s3, bucket, Path(a.src), a.subdir, a.dry_run, a.delete, a.workers, a.exclude))
 
 
 if __name__ == "__main__":

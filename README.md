@@ -62,6 +62,52 @@ data/
 
 **从 R2 读取**：页面读 ENTSO-E 数据**只走 R2，没有退回静态文件**（所以仓库里的 `data/entsoe/` 以后可以删）。Worker 有一条只读路径 `/r2/entsoe/<路径>`，从 R2 桶 `eu-market-data` 原样转发 `entsoe/<路径>`（绑定名 `MARKET`，见 `wrangler.jsonc`；同样受 Cloudflare Access 保护，只读，支持 ETag / 304）。`html/entsoe-data.js`、aFRR 页、装机容量页都读 `/r2/entsoe/…`，运营页的 `/ops/api/price` 由 Worker 直接读 R2 里的 HU 价格文件。**R2 是页面的唯一数据来源**：R2 里的数据由 `py/tools/sync_to_r2.py` 同步（见上）；在服务器抓取程序接手之前，仓库里的每日 Actions 更新完数据后，要再手动运行一次 **Sync ENTSO-E data to R2**，页面才会看到新数据。
 
+### 服务器抓取程序（ENTSO-E 定时更新）
+
+`py/poller/entsoe_poller.py` 跑在服务器的 Docker 里，是 ENTSO-E 数据**唯一的写入方**（取代 GitHub Actions 的每日更新）。流程：抓 ENTSO-E 增量 → 本地 `data/entsoe/` → 更新清单和宽表缓存 → 只把有变化的文件同步到 R2 → 页面经 Worker 读 R2。本地数据只是工作副本，第一次启动时从 R2 拉下来（丢了也能再拉回来）。
+
+| 数据 | 节奏 |
+|---|---|
+| 不平衡价 | 每 15 分钟 |
+| 发电 + 负荷（并重建 15 分钟光伏 / 风电） | 每 30 分钟 |
+| 日前价 | 每天布鲁塞尔时间 12:00–15:00 每 10 分钟（价格一般 12:45 前后发布），其余时间每小时 |
+| aFRR 容量 | 每小时 |
+| 装机容量 | 每月 1 号 05:00 UTC 之后一次 |
+| 完整同步（含很大、前端不读的 15 分钟发电文件） | 每天 03:30 UTC 之后一次 |
+
+节奏可用环境变量调整（`POLL_*_MIN`，见 `deploy/.env.example`）。每次只上传有变化的文件；一次发电 + 负荷更新大约上传 150 MB（当年的文件整个重传），默认每 30 分钟一次，约 7 GB/天。
+
+**部署（在服务器上）**
+```bash
+# 1. 只取程序文件（不用下载 1 GB 多的数据；私有仓库需要先配置 git 凭据或 deploy key）
+git clone --filter=blob:none --sparse https://github.com/hanyu-jian/hanyu-jian.github.io.git market-data
+cd market-data && git sparse-checkout set py deploy Dockerfile .dockerignore
+
+# 2. 配置：复制示例文件并填写 ENTSOE_TOKEN 和 R2 的几项（deploy/.env 不会被提交）
+cp deploy/.env.example deploy/.env && nano deploy/.env
+mkdir -p /srv/entsoe-data
+
+# 3. 构建并启动（开机自启、崩溃自动重启）
+docker compose -f deploy/docker-compose.yml up -d --build
+docker compose -f deploy/docker-compose.yml logs -f
+```
+第一次启动会先从 R2 拉数据（1.3 GB），然后立刻跑一轮全部任务。状态在 `/srv/entsoe-data/poller_status.json`（各任务上次运行 / 成功的时间）。
+
+**手动补数据 / 重抓**（容器里执行，数据在同一个挂载目录）
+```bash
+# 只跑指定的几项并同步（跑之前会先从 R2 拉数据）
+docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/poller/entsoe_poller.py --once imbalance price gen_load
+# 重抓全部历史（会补回早先在冬令时回拨日丢掉的那一小时），之后做一次完整同步
+docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/fetch/entsoe/fetch_entsoe.py --mode full
+docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/fetch/entsoe/fetch_imbalance.py --mode full
+docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/poller/entsoe_poller.py --once full_sync --no-pull
+```
+增量模式默认只回看最近 7 天；如果服务器停了超过 7 天，先手动补一次（上面的 `--mode full`，或 `--start/--end` 指定日期）。
+
+**搬到新服务器**：在新机器上按上面部署、填同样的 `.env`（第一次启动会从 R2 拉全部数据），确认日志正常后，**再停掉旧服务器上的容器**——同一时间只能有一个在写 R2。
+
+**已知限制**：罗马尼亚 aFRR 需要汇率文件 `data/fx/MNB.csv`（还没迁到 R2），容器里没有它时程序会跳过罗马尼亚并在日志里说明，其他国家不受影响；EnAppSys / MAVIR 等其他来源还没迁移。
+
 覆盖国家（13 个）：AT BG DE ES FR GR HR HU IT PL RO RS SK。时间轴为 CET/CEST（Europe/Brussels）当地时间，与 ENTSO-E 网站一致，各国同一条时间轴，可直接横向对比。
 文件里的 `Date` 带偏移量，如 `2026-10-25T02:00+02:00`（夏令时 +02:00，冬令时 +01:00）。**冬夏令时不做任何特殊处理，数据是什么就存什么**：回拨日 02:00–02:59 出现两遍（偏移量不同），两遍都保留；跳时那天缺的那一小时没有数据，不补；小时均值按真实的整小时算。页面读到的仍是原来的 `YYYY/M/D H:MM` 标签（`html/entsoe-data.js` 只改写字符串，不做时区计算；回拨日会有两个相同标签的行），没有数据的小时页面直接跳过。
 （历史上旧文件在回拨日丢过第一遍那一小时，迁移时没有改动任何数值；要补回，到有 `ENTSOE_TOKEN` 的机器上跑 `fetch_entsoe.py --mode full`、`fetch_imbalance.py --mode full` 重抓即可，新数据会按偏移量并进去。）

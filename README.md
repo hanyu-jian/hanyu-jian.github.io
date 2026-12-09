@@ -60,7 +60,7 @@ data/
 
 **R2 备份 / 同步**：`py/tools/sync_to_r2.py` 把 `data/entsoe/` 同步到 R2 桶 `eu-market-data`（对象键 = 相对 `data/` 的路径，如 `entsoe/price/HU/15min/HU_2026.csv`）。只上传桶里没有或内容不同的文件，`manifest.json` 最后上传，默认不删除多余对象；Actions 里手动运行 **Sync ENTSO-E data to R2**（先勾 `dry_run` 看一眼）。需要仓库 Secrets：`R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`（都是已有的；对应的 R2 API 令牌权限设为「Object Read & Write、所有桶」，这样同时能读写 `poa-forecast` 和 `eu-market-data`），再新增 `R2_MARKET_BUCKET`（桶名）。脚本内部读 `R2_MARKET_*` 环境变量，由工作流从这几个 Secrets 映射过去。
 
-**从 R2 读取（对比 / 切换前验证）**：Worker 有一条只读路径 `/r2/entsoe/<路径>`，从 R2 桶 `eu-market-data` 原样转发 `entsoe/<路径>`（绑定名 `MARKET`，见 `wrangler.jsonc`；和静态的 `/data/entsoe/<路径>` 一一对应，同样受 Cloudflare Access 保护，只读，支持 ETag / 304）。页面默认仍读 `/data/entsoe`；在页面网址后加 `?src=r2`（如 `/capture-price?src=r2`），`html/entsoe-data.js` 就改读 `/r2/entsoe`，用来逐页对比，去掉参数即恢复。
+**从 R2 读取**：页面现在**默认读 R2**。Worker 有一条只读路径 `/r2/entsoe/<路径>`，从 R2 桶 `eu-market-data` 原样转发 `entsoe/<路径>`（绑定名 `MARKET`，见 `wrangler.jsonc`；和仓库里静态的 `/data/entsoe/<路径>` 一一对应，同样受 Cloudflare Access 保护，只读，支持 ETag / 304）。`html/entsoe-data.js` 先读 R2，**R2 出错 / 读不到时自动退回读仓库里的静态文件**，所以 R2 出问题不会让页面打不开。排查时可在页面网址后加 `?src=static`（只读静态）或 `?src=r2`（只读 R2、不退回）。R2 里的数据由 `py/tools/sync_to_r2.py` 同步（见上）；仓库里的静态文件目前仍由每日 Actions 更新，作为备份和退路。注意：`/ops/api/price`（运营页的 HU 价格）仍读静态文件，停掉 Actions 更新之前要先改成读 R2。
 
 覆盖国家（13 个）：AT BG DE ES FR GR HR HU IT PL RO RS SK。时间轴为 CET/CEST（Europe/Brussels）当地时间，与 ENTSO-E 网站一致，各国同一条时间轴，可直接横向对比。
 文件里的 `Date` 带偏移量，如 `2026-10-25T02:00+02:00`（夏令时 +02:00，冬令时 +01:00）。**冬夏令时不做任何特殊处理，数据是什么就存什么**：回拨日 02:00–02:59 出现两遍（偏移量不同），两遍都保留；跳时那天缺的那一小时没有数据，不补；小时均值按真实的整小时算。页面读到的仍是原来的 `YYYY/M/D H:MM` 标签（`html/entsoe-data.js` 只改写字符串，不做时区计算；回拨日会有两个相同标签的行），没有数据的小时页面直接跳过。

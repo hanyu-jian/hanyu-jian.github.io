@@ -1,7 +1,7 @@
 /*
  * ENTSO-E 数据加载层。
  *
- * 数据按   <来源>/<种类>/<国家>/<精度>/<国家>_<年>.csv   存放（说明见 README 和 py/fetch/entsoe/entsoe_store.py），
+ * 数据按   /r2/entsoe/<种类>/<国家>/<精度>/<国家>_<年>.csv   存放（R2 桶里的 entsoe/…；说明见 README 和 py/fetch/entsoe/entsoe_store.py），
  * 文件里的时间是 CET/CEST 当地时间，带偏移量，如 "2026-10-25T02:00+02:00"；冬夏令时不做任何特殊处理：
  * 回拨日 02:00~02:59 的两个小时都在（偏移量不同），跳时那天缺的那一小时没有数据。
  * 页面的图表代码按"一张 13 国宽表 + 时间标签 'YYYY/M/D H:MM'"处理数据，这里负责：
@@ -15,8 +15,7 @@
  *   ENTSOE.fetchGeneration(cc[, res])      分技术发电长表（date,category,value），所有年份拼在一起，res 默认 hourly；
  *                                          date 保持文件里的 ISO 格式（如 2026-10-25T02:00+02:00），不改写
  *   ENTSOE.fetchCapacity()                 装机容量
- *
- * 数据来源：默认读 R2（/r2/entsoe），读不到自动退回仓库里的静态文件（/data/entsoe）；网址加 ?src=static 只读静态，?src=r2 只读 R2。
+
  *
  * 返回的都是 Promise<Response>（text/csv），和 fetch() 用法一样（r.ok / r.text()）。
  * 每个种类有哪些国家、哪些年份，由 /data/entsoe/manifest.json 告诉（抓取脚本每次运行后更新），所以不会有多余的 404 请求。
@@ -26,27 +25,16 @@
   else root.ENTSOE = factory(function (u) { return root.fetch(u); }, root.Response);
 })(typeof self !== "undefined" ? self : this, function (fetchFn, ResponseCls) {
   "use strict";
-  // 数据来源：默认读 R2（Worker 转发的 /r2/entsoe，桶 eu-market-data）；R2 读不到（出错 / 404）就自动退回仓库里的静态文件 /data/entsoe（两边路径和内容一致）。
-  // 网址后加 ?src=static 只读静态文件，加 ?src=r2 只读 R2（不退回），用来对比 / 排查。
-  var srcParam = typeof location !== "undefined" ? /[?&]src=(static|r2)(?:&|$)/.exec(location.search || "") : null;
-  var MODE = srcParam ? srcParam[1] : "auto";
-  var R2_BASE = "/r2/entsoe", STATIC_BASE = "/data/entsoe";
-  var BASES = MODE === "static" ? [STATIC_BASE] : MODE === "r2" ? [R2_BASE] : [R2_BASE, STATIC_BASE];
+  // 数据来源：R2（桶 eu-market-data，由 Worker 的 /r2/entsoe/ 路径只读转发）；没有退回的来源。
+  var BASE = "/r2/entsoe";
+
   var manifestPromise = null;
 
-  // 依次试各个来源，第一个成功的为准；全部失败才报错
   function fetchOk(path) {
-    var i = 0, lastErr = null;
-    function next() {
-      if (i >= BASES.length) return Promise.reject(lastErr || new Error(path + " → no source"));
-      var base = BASES[i++];
-      return Promise.resolve(fetchFn(base + path)).then(function (r) {
-        if (r.ok) return r;
-        lastErr = new Error(base + path + " → HTTP " + r.status);
-        return next();
-      }, function (e) { lastErr = e; return next(); });
-    }
-    return next();
+    return Promise.resolve(fetchFn(BASE + path)).then(function (r) {
+      if (!r.ok) throw new Error(BASE + path + " → HTTP " + r.status);
+      return r;
+    });
   }
   function getText(path) {
     return fetchOk(path).then(function (r) { return r.text(); });

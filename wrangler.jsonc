@@ -10,6 +10,7 @@
     "run_worker_first": true
   },
   "r2_buckets": [
-    { "binding": "UST", "bucket_name": "poa-forecast" }
+    { "binding": "UST", "bucket_name": "poa-forecast" },
+    { "binding": "MARKET", "bucket_name": "eu-market-data" }
   ]
 }

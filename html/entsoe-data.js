@@ -24,7 +24,8 @@
   else root.ENTSOE = factory(function (u) { return root.fetch(u); }, root.Response);
 })(typeof self !== "undefined" ? self : this, function (fetchFn, ResponseCls) {
   "use strict";
-  var BASE = "/data/entsoe";
+  // 默认读仓库里的静态文件 /data/entsoe；网址后加 ?src=r2 时改读 Worker 转发的 R2 桶（/r2/entsoe，内容和路径与前者完全一致），用来对比 / 切换前验证
+  var BASE = (typeof location !== "undefined" && /[?&]src=r2(&|$)/.test(location.search)) ? "/r2/entsoe" : "/data/entsoe";
   var manifestPromise = null;
 
   function getText(url) {

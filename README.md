@@ -33,6 +33,7 @@ data/
     generation/<国家>/<15min|hourly>/<国家>_<年>.csv   分技术发电（长表：Date,category,value）
     afrr/<国家>/<up|down>/15min/<国家>_<年>.csv        aFRR 容量
     capacity/capacity.csv   装机容量（不是时间序列）
+    wide/<种类>/<精度>/<种类>_<年>.csv   派生缓存：把各国文件按年拼成宽表（Date,AT,BG,…），前端优先读它（一年一个文件，请求少、不用在浏览器里拼表）；由各国文件自动生成（`entsoe_store.write_manifest` 每次抓取 / 构建后更新），不要手改
     manifest.json   每个种类 / 精度下有哪些国家、哪些年份（抓取脚本每次运行后重新生成，前端靠它拼文件、避免 404）
     （代码里读写这些文件一律通过 py/fetch/entsoe/entsoe_store.py，不要自己拼路径；15min 的 solar / wind 由 generation 生成，py/build/build_15min.py）
   enappsys/  Montel / EnAppSys 数据（按年份拆分，避免单文件过大）
@@ -60,7 +61,7 @@ data/
 覆盖国家（13 个）：AT BG DE ES FR GR HR HU IT PL RO RS SK。时间轴为 CET/CEST（Europe/Brussels）当地时间，与 ENTSO-E 网站一致，各国同一条时间轴，可直接横向对比。
 文件里的 `Date` 带偏移量，如 `2026-10-25T02:00+02:00`（夏令时 +02:00，冬令时 +01:00）。**冬夏令时不做任何特殊处理，数据是什么就存什么**：回拨日 02:00–02:59 出现两遍（偏移量不同），两遍都保留；跳时那天缺的那一小时没有数据，不补；小时均值按真实的整小时算。页面读到的仍是原来的 `YYYY/M/D H:MM` 标签（`html/entsoe-data.js` 只改写字符串，不做时区计算；回拨日会有两个相同标签的行），没有数据的小时页面直接跳过。
 （历史上旧文件在回拨日丢过第一遍那一小时，迁移时没有改动任何数值；要补回，到有 `ENTSOE_TOKEN` 的机器上跑 `fetch_entsoe.py --mode full`、`fetch_imbalance.py --mode full` 重抓即可，新数据会按偏移量并进去。）
-前端读取：页面不直接拼文件路径，统一用 `html/entsoe-data.js` 的 `ENTSOE.fetchWide(kind, res)` / `fetchGeneration(cc)` / `fetchCapacity()`，它按 `manifest.json` 把各国各年的文件拼回原来的宽表，所以页面的解析和图表代码没有变。
+前端读取：页面不直接拼文件路径，统一用 `html/entsoe-data.js` 的 `ENTSOE.fetchWide(kind, res)` / `fetchGeneration(cc)` / `fetchCapacity()`，它优先读 `wide/` 下按年拼好的宽表（没有再按 `manifest.json` 拼各国文件），并把时间改写回原来的 `YYYY/M/D H:MM` 标签，所以页面的解析和图表代码没有变。分技术发电（`fetchGeneration`）不改写时间，原样拼接各年文件，页面的 `parseDate` 直接认带偏移量的格式。
 
 ## 通用约定
 

@@ -58,3 +58,17 @@ def test_generation_merge_dedups_on_date_and_category(tmp_path):
 def test_manifest_lists_countries_and_years(tmp_path):
     S.merge_wide("price", "hourly", wide(["2025-06-01T00:00+02:00", "2026-06-01T00:00+02:00"], HU=[1.0, 2.0]), tmp_path)
     assert S.build_manifest(tmp_path)["price"]["hourly"] == {"HU": [2025, 2026]}
+
+
+def test_build_wide_matches_year_wide_and_is_idempotent(tmp_path):
+    idx = ["2026-10-25T02:00+02:00", "2026-10-25T02:00+01:00", "2026-10-25T03:00+01:00"]
+    S.write_year_wide("price", "hourly", 2026, pd.DataFrame({"AT": [1.0, 2.0, 3.0], "HU": [4.0, None, 6.0]}, index=idx), tmp_path)
+    S.write_year_wide("price", "hourly", 2025, pd.DataFrame({"AT": [9.0]}, index=["2025-01-01T00:00+01:00"]), tmp_path)
+    assert S.build_wide(tmp_path) == 2
+    text = S.wide_path("price", "hourly", 2026, tmp_path).read_text(encoding="utf-8")
+    assert text.splitlines()[0] == "Date,AT,HU"
+    assert text.splitlines()[1:] == ["2026-10-25T02:00+02:00,1.0,4.0", "2026-10-25T02:00+01:00,2.0,", "2026-10-25T03:00+01:00,3.0,6.0"]
+    # 某年没有数据的国家整列留空，列和其他年一致
+    assert S.wide_path("price", "hourly", 2025, tmp_path).read_text(encoding="utf-8").splitlines() == ["Date,AT,HU", "2025-01-01T00:00+01:00,9.0,"]
+    assert S.build_wide(tmp_path) == 0           # 没变化不重写
+    assert S.build_manifest(tmp_path)["wide"]["price"]["hourly"] == [2025, 2026]

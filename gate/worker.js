@@ -998,6 +998,29 @@ async function accessUser(request, env) {
   }
 }
 
+// /r2/entsoe/<路径>：只读地把 R2 桶 eu-market-data 里的 ENTSO-E 数据原样转发（对象键 = entsoe/<路径>，和仓库 data/entsoe/ 一一对应）。
+// 和静态的 /data/entsoe/... 并行存在：页面默认还读 /data，在网址后加 ?src=r2 才会改读这里，用来对比；切换完成前不影响任何页面。
+// 只转发字节（不解析），省 Worker CPU；支持 If-None-Match（ETag）→ 304。
+const R2_DATA_KEY = /^entsoe\/[A-Za-z0-9_./-]+\.(csv|json)$/;
+async function handleR2Data(request, env, url) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
+  }
+  if (!env.MARKET) return json({ error: "R2 binding MARKET is not configured" }, 500);
+  let key = url.pathname.slice("/r2/".length);
+  try { key = decodeURIComponent(key); } catch { return new Response("Bad Request", { status: 400 }); }
+  if (!R2_DATA_KEY.test(key) || key.includes("..") || key.includes("//")) return new Response("Not Found", { status: 404 });
+  const obj = await env.MARKET.get(key, { onlyIf: request.headers });
+  if (!obj) return new Response("Not Found", { status: 404 });
+  const headers = new Headers();
+  obj.writeHttpMetadata(headers);
+  headers.set("ETag", obj.httpEtag);
+  headers.set("Cache-Control", "private, no-cache");
+  headers.set("X-Robots-Tag", "noindex");
+  if (!("body" in obj)) return new Response(null, { status: 304, headers });      // If-None-Match 命中
+  return new Response(request.method === "HEAD" ? null : obj.body, { status: 200, headers });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -1016,6 +1039,8 @@ export default {
     if (norm === "/ops" || norm.startsWith("/ops/")) {
       return handleOps(request, env, url, norm === "/ops" ? "/ops/" : norm);
     }
+
+    if (url.pathname.startsWith("/r2/entsoe/")) return handleR2Data(request, env, url);
 
     // 页面文件放在 html/ 里，但对外网址保持 /price-overview、/load.html 这样（不带 /html/）：
     // 在服务器内部把请求映射到 html/ 下的文件，浏览器地址栏不变。

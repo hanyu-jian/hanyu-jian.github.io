@@ -755,14 +755,15 @@ async function handleVcomYearCsv(kind, url, env) {
 // ── 运营数据（/ops/…）：独立的 token 和 Cookie，Cookie 只在 /ops 路径下发送 ──────────────
 const OPS_LOGIN = { action: "/ops/login", title: "Operations Access", sub: "Enter your operations access token" };
 
-const PRICE_FIRST_YEAR = 2024;      // data/entsoe/price/HU/15min 里最早的年份
-async function handleOpsPrice(url, env) {
-  const last = new Date().getUTCFullYear() + 1;   // 当地新年那几个小时 UTC 还在旧年，多探一年，没有的当 404 跳过
+const PRICE_FIRST_YEAR = 2024;      // R2 里 entsoe/price/HU/15min 最早的年份
+async function handleOpsPrice(env) {
+  if (!env.MARKET) return json({ error: "R2 binding MARKET is not configured" }, 500);
+  const last = new Date().getUTCFullYear() + 1;   // 当地新年那几个小时 UTC 还在旧年，多探一年，没有的跳过
   const years = [];
   for (let y = PRICE_FIRST_YEAR; y <= last; y++) years.push(y);
   const parts = await Promise.all(years.map(async (y) => {
-    const res = await env.ASSETS.fetch(new Request(new URL(`/data/entsoe/price/HU/15min/HU_${y}.csv`, url)));
-    return res.ok ? res.arrayBuffer() : null;
+    const o = await env.MARKET.get(`entsoe/price/HU/15min/HU_${y}.csv`);
+    return o ? o.arrayBuffer() : null;
   }));
   const ok = parts.filter(Boolean);
   if (!ok.length) return json({ error: "Price data unavailable" }, 502);
@@ -906,12 +907,12 @@ async function handleOps(request, env, url, path) {
     }
   }
 
-  // 日前价（HU，15 分钟）：运营 Cookie 只在 /ops 下发送，页面拿不到 /data/ 下的文件，所以在这里转发。
-  // 数据按年存放（data/entsoe/price/HU/15min/HU_<年>.csv，列：Date, Price (EUR/MWh)），这里只是把各年文件按先后顺序原样拼起来，不解析，几乎不占 CPU；
+  // 日前价（HU，15 分钟）：运营 Cookie 只在 /ops 下发送，页面拿不到 /r2/ 下的文件，所以在这里转发。
+  // 数据按年存放在 R2（entsoe/price/HU/15min/HU_<年>.csv，列：Date, Price (EUR/MWh)），这里只是把各年文件按先后顺序原样拼起来，不解析，几乎不占 CPU；
   // 每个文件自带一行表头，页面解析时会跳过非数据行。
   if (path === "/ops/api/price") {
     if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
-    return handleOpsPrice(url, env);
+    return handleOpsPrice(env);
   }
 
   // 云量预报（Open-Meteo，小时值，Budapest 本地时间）：model=<模型 id>、src=day1（提前 24 小时的预报，DA 用）或 hist（Historical Forecast，IDC 用）；
@@ -998,8 +999,7 @@ async function accessUser(request, env) {
   }
 }
 
-// /r2/entsoe/<路径>：只读地把 R2 桶 eu-market-data 里的 ENTSO-E 数据原样转发（对象键 = entsoe/<路径>，和仓库 data/entsoe/ 一一对应）。
-// 和静态的 /data/entsoe/... 并行存在：页面默认还读 /data，在网址后加 ?src=r2 才会改读这里，用来对比；切换完成前不影响任何页面。
+// /r2/entsoe/<路径>：只读地把 R2 桶 eu-market-data 里的 ENTSO-E 数据原样转发（对象键 = entsoe/<路径>）。页面读 ENTSO-E 数据只走这条路径。
 // 只转发字节（不解析），省 Worker CPU；支持 If-None-Match（ETag）→ 304。
 const R2_DATA_KEY = /^entsoe\/[A-Za-z0-9_./-]+\.(csv|json)$/;
 async function handleR2Data(request, env, url) {

@@ -1,7 +1,7 @@
 /*
  * ENTSO-E 数据加载层。
  *
- * 数据按   /data/entsoe/<种类>/<国家>/<精度>/<国家>_<年>.csv   存放（说明见 README 和 py/fetch/entsoe/entsoe_store.py），
+ * 数据按   /r2/entsoe/<种类>/<国家>/<精度>/<国家>_<年>.csv   存放（R2 桶里的 entsoe/…；说明见 README 和 py/fetch/entsoe/entsoe_store.py），
  * 文件里的时间是 CET/CEST 当地时间，带偏移量，如 "2026-10-25T02:00+02:00"；冬夏令时不做任何特殊处理：
  * 回拨日 02:00~02:59 的两个小时都在（偏移量不同），跳时那天缺的那一小时没有数据。
  * 页面的图表代码按"一张 13 国宽表 + 时间标签 'YYYY/M/D H:MM'"处理数据，这里负责：
@@ -15,6 +15,7 @@
  *   ENTSOE.fetchGeneration(cc[, res])      分技术发电长表（date,category,value），所有年份拼在一起，res 默认 hourly；
  *                                          date 保持文件里的 ISO 格式（如 2026-10-25T02:00+02:00），不改写
  *   ENTSOE.fetchCapacity()                 装机容量
+
  *
  * 返回的都是 Promise<Response>（text/csv），和 fetch() 用法一样（r.ok / r.text()）。
  * 每个种类有哪些国家、哪些年份，由 /data/entsoe/manifest.json 告诉（抓取脚本每次运行后更新），所以不会有多余的 404 请求。
@@ -24,19 +25,23 @@
   else root.ENTSOE = factory(function (u) { return root.fetch(u); }, root.Response);
 })(typeof self !== "undefined" ? self : this, function (fetchFn, ResponseCls) {
   "use strict";
-  // 默认读仓库里的静态文件 /data/entsoe；网址后加 ?src=r2 时改读 Worker 转发的 R2 桶（/r2/entsoe，内容和路径与前者完全一致），用来对比 / 切换前验证
-  var BASE = (typeof location !== "undefined" && /[?&]src=r2(&|$)/.test(location.search)) ? "/r2/entsoe" : "/data/entsoe";
+  // 数据来源：R2（桶 eu-market-data，由 Worker 的 /r2/entsoe/ 路径只读转发）；没有退回的来源。
+  var BASE = "/r2/entsoe";
+
   var manifestPromise = null;
 
-  function getText(url) {
-    return fetchFn(url).then(function (r) {
-      if (!r.ok) throw new Error(url + " → HTTP " + r.status);
-      return r.text();
+  function fetchOk(path) {
+    return Promise.resolve(fetchFn(BASE + path)).then(function (r) {
+      if (!r.ok) throw new Error(BASE + path + " → HTTP " + r.status);
+      return r;
     });
+  }
+  function getText(path) {
+    return fetchOk(path).then(function (r) { return r.text(); });
   }
   function manifest() {
     if (!manifestPromise) {
-      manifestPromise = getText(BASE + "/manifest.json").then(JSON.parse);
+      manifestPromise = getText("/manifest.json").then(JSON.parse);
       manifestPromise.catch(function () { manifestPromise = null; });   // 失败后允许重试
     }
     return manifestPromise;
@@ -93,7 +98,7 @@
       var cache = {};
       return Promise.all(ys.map(function (y) {
         if (cached.indexOf(y) >= 0) {
-          return getText(BASE + "/wide/" + kind + "/" + res + "/" + kind + "_" + y + ".csv").then(function (t) {
+          return getText("/wide/" + kind + "/" + res + "/" + kind + "_" + y + ".csv").then(function (t) {
             var head = t.slice(0, t.indexOf("\n"));
             if (head !== header) throw new Error("wide cache out of date: " + kind + "/" + res + "/" + y);   // 列和清单对不上就别用
             return relabel(t.slice(t.indexOf("\n") + 1), cache);
@@ -101,7 +106,7 @@
         }
         var have = ccs.filter(function (cc) { return perCc[cc].indexOf(y) >= 0; });
         return Promise.all(have.map(function (cc) {
-          return getText(BASE + "/" + kind + "/" + cc + "/" + res + "/" + cc + "_" + y + ".csv");
+          return getText("/" + kind + "/" + cc + "/" + res + "/" + cc + "_" + y + ".csv");
         })).then(function (texts) {
           // 没有这一年文件的国家整列留空
           var full = ccs.map(function (cc) { var i = have.indexOf(cc); return i >= 0 ? texts[i] : "Date,v\n"; });
@@ -120,7 +125,7 @@
       var ys = ((mf.generation && mf.generation[res] && mf.generation[res][cc]) || []).slice().sort(function (a, b) { return a - b; });
       if (!ys.length) throw new Error("no data: generation/" + cc + "/" + res);
       return Promise.all(ys.map(function (y) {
-        return getText(BASE + "/generation/" + cc + "/" + res + "/" + cc + "_" + y + ".csv");
+        return getText("/generation/" + cc + "/" + res + "/" + cc + "_" + y + ".csv");
       })).then(function (texts) {
         return "date,category,value\n" + texts.map(function (t) { return t.slice(t.indexOf("\n") + 1); }).join("");
       });
@@ -133,7 +138,7 @@
     localLabel: localLabel,
     fetchWide: function (kind, res, year) { return wideText(kind, res, year).then(csvResponse, fail); },
     fetchGeneration: function (cc, res) { return generationText(cc, res || "hourly").then(csvResponse, fail); },
-    fetchCapacity: function () { return fetchFn(BASE + "/capacity/capacity.csv"); },
+    fetchCapacity: function () { return fetchOk("/capacity/capacity.csv").catch(fail); },
     manifest: manifest,
   };
 });

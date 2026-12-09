@@ -58,7 +58,7 @@ data/
 
 每个种类 / 国家下 `15min/` 是 ENTSO-E 原始的 15 分钟数据，`hourly/` 是对应的整小时均值（页面按需选用）；每个文件只含有数据的行，按当地年份分文件。剩余负荷（负荷 − 光伏 − 风电）不再单独存，需要时现算。
 
-**R2 备份 / 同步**：`py/tools/sync_to_r2.py` 把 `data/entsoe/` 同步到 R2 桶 `eu-market-data`（对象键 = 相对 `data/` 的路径，如 `entsoe/price/HU/15min/HU_2026.csv`）。只上传桶里没有或内容不同的文件，`manifest.json` 最后上传，默认不删除多余对象；Actions 里手动运行 **Sync ENTSO-E data to R2**（先勾 `dry_run` 看一眼）。需要仓库 Secrets：`R2_ACCOUNT_ID`（已有）、`R2_MARKET_ACCESS_KEY_ID`、`R2_MARKET_SECRET_ACCESS_KEY`、`R2_MARKET_BUCKET`（对 `eu-market-data` 有读写权限的 R2 API 令牌，和 `poa-forecast` 的那组分开）。
+**R2 备份 / 同步**：`py/tools/sync_to_r2.py` 把 `data/entsoe/` 同步到 R2 桶 `eu-market-data`（对象键 = 相对 `data/` 的路径，如 `entsoe/price/HU/15min/HU_2026.csv`）。只上传桶里没有或内容不同的文件，`manifest.json` 最后上传，默认不删除多余对象；Actions 里手动运行 **Sync ENTSO-E data to R2**（先勾 `dry_run` 看一眼）。需要仓库 Secrets：`R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`（都是已有的；对应的 R2 API 令牌权限设为「Object Read & Write、所有桶」，这样同时能读写 `poa-forecast` 和 `eu-market-data`），再新增 `R2_MARKET_BUCKET`（桶名）。脚本内部读 `R2_MARKET_*` 环境变量，由工作流从这几个 Secrets 映射过去。
 
 覆盖国家（13 个）：AT BG DE ES FR GR HR HU IT PL RO RS SK。时间轴为 CET/CEST（Europe/Brussels）当地时间，与 ENTSO-E 网站一致，各国同一条时间轴，可直接横向对比。
 文件里的 `Date` 带偏移量，如 `2026-10-25T02:00+02:00`（夏令时 +02:00，冬令时 +01:00）。**冬夏令时不做任何特殊处理，数据是什么就存什么**：回拨日 02:00–02:59 出现两遍（偏移量不同），两遍都保留；跳时那天缺的那一小时没有数据，不补；小时均值按真实的整小时算。页面读到的仍是原来的 `YYYY/M/D H:MM` 标签（`html/entsoe-data.js` 只改写字符串，不做时区计算；回拨日会有两个相同标签的行），没有数据的小时页面直接跳过。

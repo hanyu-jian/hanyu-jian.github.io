@@ -6,7 +6,8 @@ const src = fs.readFileSync(new URL("../worker.js", import.meta.url), "utf-8").r
 const { handleR2Data } = await import(new URL("data:text/javascript;base64," + Buffer.from(src + "\nexport { handleR2Data };").toString("base64")));
 
 const store = { "entsoe/price/HU/15min/HU_2026.csv": { text: "Date,Price\n2026-01-01T00:00+01:00,1\n", type: "text/csv; charset=utf-8", etag: "abc" },
-                "entsoe/manifest.json": { text: "{}\n", type: "application/json", etag: "m1" } };
+                "entsoe/manifest.json": { text: "{}\n", type: "application/json", etag: "m1" },
+                "fx/MNB.csv": { text: "Date,EUR\n2026/9/30,366.31\n", type: "text/csv; charset=utf-8", etag: "f1" } };
 const asked = [];
 const env = { MARKET: { get: async (k, opts) => {
   asked.push(k);
@@ -35,9 +36,12 @@ assert.equal(r.status, 304); assert.equal(await r.text(), "");
 r = await call("/r2/entsoe/price/HU/15min/HU_2026.csv", { method: "HEAD" });
 assert.equal(r.status, 200); assert.equal(await r.text(), "");
 
+r = await call("/r2/fx/MNB.csv");
+assert.equal(r.status, 200); assert.equal(asked.at(-1), "fx/MNB.csv"); assert.match(await r.text(), /366\.31/);          // 汇率也能读
+
 assert.equal((await call("/r2/entsoe/nope.csv")).status, 404);                                // 没有这个对象
 const before = asked.length;
-for (const bad of ["/r2/entsoe/../x.csv", "/r2/entsoe/%2e%2e/x.csv", "/r2/other/x.csv", "/r2/entsoe/a.txt", "/r2/entsoe//x.csv", "/r2/entsoe/%zz.csv"]) {
+for (const bad of ["/r2/entsoe/../x.csv", "/r2/entsoe/%2e%2e/x.csv", "/r2/other/x.csv", "/r2/fx/a.txt", "/r2/entsoe/a.txt", "/r2/entsoe//x.csv", "/r2/entsoe/%zz.csv"]) {
   const s = (await call(bad)).status;
   assert.ok(s === 404 || s === 400, `${bad} -> ${s}`);
 }

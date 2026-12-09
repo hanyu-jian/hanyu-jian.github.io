@@ -541,7 +541,7 @@ function parseMNBDate(s) {
    LOAD & CONVERT DATA
 ================================================================ */
 async function loadMNBRates() {
-    const res = await fetch('/data/fx/MNB.csv');
+    const res = await fetch('/r2/fx/MNB.csv');
     if (!res.ok) throw new Error('Failed to load MNB.csv');
     const rows = parseCSV(await res.text());
 

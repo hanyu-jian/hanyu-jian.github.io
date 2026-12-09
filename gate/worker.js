@@ -999,9 +999,9 @@ async function accessUser(request, env) {
   }
 }
 
-// /r2/entsoe/<路径>：只读地把 R2 桶 eu-market-data 里的 ENTSO-E 数据原样转发（对象键 = entsoe/<路径>）。页面读 ENTSO-E 数据只走这条路径。
+// /r2/entsoe/<路径>、/r2/fx/<路径>：只读地把 R2 桶 eu-market-data 里的 ENTSO-E 数据和汇率（MNB）原样转发（对象键 = 请求路径去掉 /r2/）。页面读这些数据只走这条路径。
 // 只转发字节（不解析），省 Worker CPU；支持 If-None-Match（ETag）→ 304。
-const R2_DATA_KEY = /^entsoe\/[A-Za-z0-9_./-]+\.(csv|json)$/;
+const R2_DATA_KEY = /^(?:entsoe|fx)\/[A-Za-z0-9_./-]+\.(csv|json)$/;
 async function handleR2Data(request, env, url) {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
@@ -1040,7 +1040,7 @@ export default {
       return handleOps(request, env, url, norm === "/ops" ? "/ops/" : norm);
     }
 
-    if (url.pathname.startsWith("/r2/entsoe/")) return handleR2Data(request, env, url);
+    if (url.pathname.startsWith("/r2/entsoe/") || url.pathname.startsWith("/r2/fx/")) return handleR2Data(request, env, url);
 
     // 页面文件放在 html/ 里，但对外网址保持 /price-overview、/load.html 这样（不带 /html/）：
     // 在服务器内部把请求映射到 html/ 下的文件，浏览器地址栏不变。

@@ -188,7 +188,8 @@ def main() -> int:
 
     if not a.no_pull:
         log("从 R2 拉取数据（本地已有且相同的文件会跳过）...")
-        T.pull(s3, bucket, DATA, SUBDIR)
+        for sub in (SUBDIR, "fx"):                                      # fx = 汇率（MNB.csv，罗马尼亚 aFRR 折算用）
+            T.pull(s3, bucket, DATA, sub)
 
     status: dict = json.loads(STATUS.read_text(encoding="utf-8")) if STATUS.exists() else {}
     if a.once:

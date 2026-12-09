@@ -9,6 +9,7 @@
     generation       分技术发电  Date, category, value   （长表）
     afrr/<国家>/<up|down>/<精度>/   aFRR 容量（fetch_afrr_capacity.py 自己写，布局相同，多一层方向）
     capacity/capacity.csv           装机容量（不是时间序列，不分国家）
+    wide/<种类>/<精度>/<种类>_<年>.csv   派生缓存：把各国文件按年拼成宽表（Date,AT,BG,…），前端优先读它（write_manifest 时自动更新，可随时由各国文件重新生成）
 
 时间：沿用现在的时间轴——CET/CEST（Europe/Brussels）当地时间，和 ENTSO-E 网站一致，各国在同一条时间轴上可以直接横向对比；
 写成带偏移量的 ISO 格式 "YYYY-MM-DDTHH:MM+02:00"（夏令时 +02:00，冬令时 +01:00）。
@@ -201,10 +202,42 @@ def merge_generation(cc: str, res: str, new_rows: pd.DataFrame, root: Path = ROO
     return written
 
 
+# ── 宽表缓存：前端一次读一张按年的宽表，不用把 13 个国家的几十个小文件拼起来 ─────────────
+
+WIDE = "wide"
+
+
+def wide_path(kind: str, res: str, year: int, root: Path = ROOT) -> Path:
+    return Path(root) / WIDE / kind / res / f"{kind}_{int(year)}.csv"
+
+
+def build_wide(root: Path = ROOT) -> int:
+    """由各国文件生成 data/entsoe/wide/<种类>/<精度>/<种类>_<年>.csv（Date,AT,BG,...，只含有数据的行）。
+    这只是"按国家拆开的文件"的派生缓存，给前端加载用（请求少、不用在浏览器里拼表）；内容没变的文件不重写。返回写了几个文件。"""
+    n = 0
+    for kind in VALUE_COL:
+        for res in RESOLUTIONS:
+            # 列 = 这个种类 / 精度下所有有文件的国家（各年一致，和清单里的国家列表对得上；某年没有数据的国家整列为空）
+            ccs = sorted(cc for cc in countries(kind, root) if any((Path(root) / kind / cc / res).glob(f"{cc}_*.csv")))
+            for y in years(kind, res, root):
+                df = read_year_wide(kind, res, y, root)
+                if df is None:
+                    continue
+                text = df.reindex(columns=ccs).to_csv(index_label="Date")
+                p = wide_path(kind, res, y, root)
+                if p.exists() and p.read_text(encoding="utf-8") == text:
+                    continue
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(text, encoding="utf-8")
+                n += 1
+    return n
+
+
 # ── 清单：前端加载层靠它知道每个种类有哪些国家 / 年份（避免大量 404 探测）────────────
 
 def build_manifest(root: Path = ROOT) -> dict:
-    """{"price": {"15min": {"AT": [2024, 2025, 2026], ...}, "hourly": {...}}, ..., "generation": {...}}"""
+    """{"price": {"15min": {"AT": [2024, 2025, 2026], ...}, "hourly": {...}}, ..., "generation": {...},
+        "wide": {"price": {"15min": [2024, 2025, 2026], ...}, ...}}"""
     out: dict = {}
     for kind in [*VALUE_COL, "generation"]:
         out[kind] = {}
@@ -215,10 +248,19 @@ def build_manifest(root: Path = ROOT) -> dict:
                 if ys:
                     per_cc[cc] = ys
             out[kind][res] = per_cc
+    out[WIDE] = {}
+    for kind in VALUE_COL:
+        out[WIDE][kind] = {}
+        for res in RESOLUTIONS:
+            ys = sorted(int(f.stem.rsplit("_", 1)[1]) for f in (Path(root) / WIDE / kind / res).glob(f"{kind}_*.csv"))
+            if ys:
+                out[WIDE][kind][res] = ys
     return out
 
 
 def write_manifest(root: Path = ROOT) -> Path:
+    """每次抓取 / 构建结束后调用：先更新宽表缓存，再写清单。"""
+    build_wide(root)
     p = Path(root) / MANIFEST
     p.write_text(json.dumps(build_manifest(root), separators=(",", ":"), sort_keys=True) + "\n", encoding="utf-8")
     return p

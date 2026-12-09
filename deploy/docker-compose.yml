@@ -1,0 +1,15 @@
+# 在服务器上：docker compose -f deploy/docker-compose.yml up -d --build
+# 配置放在 deploy/.env（复制 deploy/.env.example 填写，不要提交）。数据工作副本放在宿主机的 DATA_DIR（默认 /srv/entsoe-data）。
+services:
+  entsoe-poller:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: entsoe-poller
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ${DATA_DIR:-/srv/entsoe-data}:/app/data
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }

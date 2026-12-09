@@ -58,9 +58,55 @@ data/
 
 每个种类 / 国家下 `15min/` 是 ENTSO-E 原始的 15 分钟数据，`hourly/` 是对应的整小时均值（页面按需选用）；每个文件只含有数据的行，按当地年份分文件。剩余负荷（负荷 − 光伏 − 风电）不再单独存，需要时现算。
 
-**R2 备份 / 同步**：`py/tools/sync_to_r2.py` 把 `data/entsoe/` 同步到 R2 桶 `eu-market-data`（对象键 = 相对 `data/` 的路径，如 `entsoe/price/HU/15min/HU_2026.csv`）。只上传桶里没有或内容不同的文件，`manifest.json` 最后上传，默认不删除多余对象；Actions 里手动运行 **Sync ENTSO-E data to R2**（先勾 `dry_run` 看一眼）。需要仓库 Secrets：`R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`（都是已有的；对应的 R2 API 令牌权限设为「Object Read & Write、所有桶」，这样同时能读写 `poa-forecast` 和 `eu-market-data`），再新增 `R2_MARKET_BUCKET`（桶名）。脚本内部读 `R2_MARKET_*` 环境变量，由工作流从这几个 Secrets 映射过去。
+**R2 备份 / 同步**：`py/tools/sync_to_r2.py` 把 `data/entsoe/` 同步到 R2 桶 `eu-market-data`（对象键 = 相对 `data/` 的路径，如 `entsoe/price/HU/15min/HU_2026.csv`）。只上传桶里没有或内容不同的文件，`manifest.json` 最后上传，默认不删除多余对象；Actions 里手动运行 **Sync data to R2**（先勾 `dry_run` 看一眼；`subdir` 选 `entsoe` 或 `fx`）。需要仓库 Secrets：`R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`（都是已有的；对应的 R2 API 令牌权限设为「Object Read & Write、所有桶」，这样同时能读写 `poa-forecast` 和 `eu-market-data`），再新增 `R2_MARKET_BUCKET`（桶名）。脚本内部读 `R2_MARKET_*` 环境变量，由工作流从这几个 Secrets 映射过去。
 
-**从 R2 读取**：页面读 ENTSO-E 数据**只走 R2，没有退回静态文件**（所以仓库里的 `data/entsoe/` 以后可以删）。Worker 有一条只读路径 `/r2/entsoe/<路径>`，从 R2 桶 `eu-market-data` 原样转发 `entsoe/<路径>`（绑定名 `MARKET`，见 `wrangler.jsonc`；同样受 Cloudflare Access 保护，只读，支持 ETag / 304）。`html/entsoe-data.js`、aFRR 页、装机容量页都读 `/r2/entsoe/…`，运营页的 `/ops/api/price` 由 Worker 直接读 R2 里的 HU 价格文件。**R2 是页面的唯一数据来源**：R2 里的数据由 `py/tools/sync_to_r2.py` 同步（见上）；在服务器抓取程序接手之前，仓库里的每日 Actions 更新完数据后，要再手动运行一次 **Sync ENTSO-E data to R2**，页面才会看到新数据。
+**从 R2 读取**：页面读 ENTSO-E 数据**只走 R2，没有退回静态文件**（所以仓库里的 `data/entsoe/` 以后可以删）。Worker 有一条只读路径 `/r2/entsoe/<路径>`，从 R2 桶 `eu-market-data` 原样转发 `entsoe/<路径>`（绑定名 `MARKET`，见 `wrangler.jsonc`；同样受 Cloudflare Access 保护，只读，支持 ETag / 304）。`html/entsoe-data.js`、aFRR 页、装机容量页都读 `/r2/entsoe/…`，运营页的 `/ops/api/price` 由 Worker 直接读 R2 里的 HU 价格文件；Imbalance 页的汇率读 `/r2/fx/MNB.csv`。**R2 是页面的唯一数据来源**：R2 里的数据由 `py/tools/sync_to_r2.py` 同步（见上）；在服务器抓取程序接手之前，仓库里的每日 Actions 更新完数据后，要再手动运行一次 **Sync data to R2**，页面才会看到新数据。
+
+### 服务器抓取程序（ENTSO-E 定时更新）
+
+`py/poller/entsoe_poller.py` 跑在服务器的 Docker 里，是 ENTSO-E 数据**唯一的写入方**（取代 GitHub Actions 的每日更新）。流程：抓 ENTSO-E 增量 → 本地 `data/entsoe/` → 更新清单和宽表缓存 → 只把有变化的文件同步到 R2 → 页面经 Worker 读 R2。本地数据只是工作副本，第一次启动时从 R2 拉下来（丢了也能再拉回来）。
+
+| 数据 | 节奏 |
+|---|---|
+| 不平衡价 | 每 15 分钟 |
+| 发电 + 负荷（并重建 15 分钟光伏 / 风电） | 每 30 分钟 |
+| 日前价 | 每天布鲁塞尔时间 12:00–15:00 每 10 分钟（价格一般 12:45 前后发布），其余时间每小时 |
+| aFRR 容量 | 每小时 |
+| 装机容量 | 每月 1 号 05:00 UTC 之后一次 |
+| 完整同步（含很大、前端不读的 15 分钟发电文件） | 每天 03:30 UTC 之后一次 |
+
+节奏可用环境变量调整（`POLL_*_MIN`，见 `deploy/.env.example`）。每次只上传有变化的文件；一次发电 + 负荷更新大约上传 150 MB（当年的文件整个重传），默认每 30 分钟一次，约 7 GB/天。
+
+**部署（在服务器上）**
+```bash
+# 1. 只取程序文件（不用下载 1 GB 多的数据；私有仓库需要先配置 git 凭据或 deploy key）
+git clone --filter=blob:none --sparse https://github.com/hanyu-jian/hanyu-jian.github.io.git market-data
+cd market-data && git sparse-checkout set py deploy Dockerfile .dockerignore
+
+# 2. 配置：复制示例文件并填写 ENTSOE_TOKEN 和 R2 的几项（deploy/.env 不会被提交）
+cp deploy/.env.example deploy/.env && nano deploy/.env
+mkdir -p /srv/entsoe-data
+
+# 3. 构建并启动（开机自启、崩溃自动重启）
+docker compose -f deploy/docker-compose.yml up -d --build
+docker compose -f deploy/docker-compose.yml logs -f
+```
+第一次启动会先从 R2 拉数据（1.3 GB），然后立刻跑一轮全部任务。状态在 `/srv/entsoe-data/poller_status.json`（各任务上次运行 / 成功的时间）。
+
+**手动补数据 / 重抓**（容器里执行，数据在同一个挂载目录）
+```bash
+# 只跑指定的几项并同步（跑之前会先从 R2 拉数据）
+docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/poller/entsoe_poller.py --once imbalance price gen_load
+# 重抓全部历史（会补回早先在冬令时回拨日丢掉的那一小时），之后做一次完整同步
+docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/fetch/entsoe/fetch_entsoe.py --mode full
+docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/fetch/entsoe/fetch_imbalance.py --mode full
+docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/poller/entsoe_poller.py --once full_sync --no-pull
+```
+增量模式默认只回看最近 7 天；如果服务器停了超过 7 天，先手动补一次（上面的 `--mode full`，或 `--start/--end` 指定日期）。
+
+**搬到新服务器**：在新机器上按上面部署、填同样的 `.env`（第一次启动会从 R2 拉全部数据），确认日志正常后，**再停掉旧服务器上的容器**——同一时间只能有一个在写 R2。
+
+**汇率文件**：`data/fx/MNB.csv` 也在 R2 里（`fx/MNB.csv`，页面读 `/r2/fx/MNB.csv`，程序启动时会一起拉下来，罗马尼亚 aFRR 折算要用）。文件最后一行是 2026-09-30，之后没有再更新（HU 不平衡价 2026-10 起已是欧元）；需要更新时改仓库里的文件，再运行 Actions 的 **Sync data to R2**（选 `fx`）。EnAppSys / MAVIR 等其他来源还没迁移。
 
 覆盖国家（13 个）：AT BG DE ES FR GR HR HU IT PL RO RS SK。时间轴为 CET/CEST（Europe/Brussels）当地时间，与 ENTSO-E 网站一致，各国同一条时间轴，可直接横向对比。
 文件里的 `Date` 带偏移量，如 `2026-10-25T02:00+02:00`（夏令时 +02:00，冬令时 +01:00）。**冬夏令时不做任何特殊处理，数据是什么就存什么**：回拨日 02:00–02:59 出现两遍（偏移量不同），两遍都保留；跳时那天缺的那一小时没有数据，不补；小时均值按真实的整小时算。页面读到的仍是原来的 `YYYY/M/D H:MM` 标签（`html/entsoe-data.js` 只改写字符串，不做时区计算；回拨日会有两个相同标签的行），没有数据的小时页面直接跳过。

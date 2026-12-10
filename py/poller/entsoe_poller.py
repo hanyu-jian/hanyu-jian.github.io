@@ -47,10 +47,14 @@ AFRR_COUNTRIES = ["RO", "HU", "DE", "BG", "GR"]
 BIG_EXCLUDE = [f"{SUBDIR}/generation/*/15min/*"]
 
 PY = sys.executable
+LOOKBACK_DAYS = 7              # 增量回看天数（和 fetch_entsoe 的增量模式一致）
+START_TOKEN = "{LOOKBACK_START}"   # 命令里的占位符，运行时换成"布鲁塞尔今天 - LOOKBACK_DAYS"
 JOBS: dict[str, list[list[str]]] = {
     "imbalance": [[PY, "py/fetch/entsoe/fetch_imbalance.py", "--mode", "incremental"]],
-    "gen_load": [[PY, "py/fetch/entsoe/fetch_entsoe.py", "--mode", "gen_load"], [PY, "py/build/build_15min.py"]],
-    "price": [[PY, "py/fetch/entsoe/fetch_entsoe.py", "--mode", "price_only"]],
+    # price_only / gen_load 两个模式默认从 2024-01-01 全量拉，所以必须带 --start，只回看最近几天
+    "gen_load": [[PY, "py/fetch/entsoe/fetch_entsoe.py", "--mode", "gen_load", "--start", START_TOKEN],
+                 [PY, "py/build/build_15min.py"]],
+    "price": [[PY, "py/fetch/entsoe/fetch_entsoe.py", "--mode", "price_only", "--start", START_TOKEN]],
     "afrr": [[PY, "py/fetch/entsoe/fetch_afrr_capacity.py", "--country", c] for c in AFRR_COUNTRIES],
     "capacity": [[PY, "py/fetch/entsoe/fetch_capacity.py"]],
 }
@@ -106,7 +110,18 @@ def log(msg: str) -> None:
     print(f"{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}Z {msg}", flush=True)
 
 
+def lookback_start(now: datetime | None = None) -> str:
+    now = now or datetime.now(BRUSSELS)
+    return (now.astimezone(BRUSSELS).date() - timedelta(days=LOOKBACK_DAYS)).isoformat()
+
+
+def resolve(cmd: list[str], now: datetime | None = None) -> list[str]:
+    start = lookback_start(now)
+    return [start if a == START_TOKEN else a for a in cmd]
+
+
 def run_cmd(cmd: list[str]) -> bool:
+    cmd = resolve(cmd)
     log("运行 " + " ".join(cmd[1:]))
     try:
         r = subprocess.run(cmd, cwd=ROOT, timeout=JOB_TIMEOUT)

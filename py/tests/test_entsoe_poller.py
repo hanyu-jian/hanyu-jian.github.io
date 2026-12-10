@@ -86,3 +86,15 @@ def test_failed_sync_is_reported_not_raised(monkeypatch, tmp_path):
     status = {}
     P.cycle(["gen_load"], object(), "b", status)                    # 不抛异常，下个周期会重试
     assert "last_ok" not in status["sync"]
+
+
+def test_price_and_gen_load_only_look_back_a_few_days():
+    """price_only / gen_load 不带 --start 会从 2024-01-01 全量拉；轮询必须只回看最近几天。"""
+    from datetime import datetime
+    now = datetime(2026, 12, 10, 15, 0, tzinfo=P.BRUSSELS)
+    assert P.lookback_start(now) == "2026-12-03"
+    for job in ("price", "gen_load"):
+        fetch = [c for c in P.JOBS[job] if "fetch_entsoe.py" in c[1]][0]
+        resolved = P.resolve(fetch, now)
+        assert "--start" in resolved and resolved[resolved.index("--start") + 1] == "2026-12-03"
+        assert P.START_TOKEN not in resolved

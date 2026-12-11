@@ -25,15 +25,16 @@ ENTSO-E API ──抓取最近几天──▶ 服务器本地 data/entsoe/ ─�
 
 | 任务 | 更新内容 | 频率 | 每次抓取的时间范围 | 脚本 |
 |---|---|---|---|---|
-| `imbalance` | 不平衡价 | 每 **15 分钟** | 最近 7 天 | `entsoe/fetch_imbalance.py --mode incremental` |
-| `gen_load` | 负荷、分技术发电、光伏、风电；并重建 15 分钟光伏/风电 | 每 **30 分钟** | 最近 7 天 | `entsoe/fetch_entsoe.py --mode gen_load` + `build/build_15min.py` |
-| `price` | 日前价 | 布鲁塞尔时间 **12:00–15:00 每 10 分钟**，其余时间**每小时** | 最近 7 天 | `entsoe/fetch_entsoe.py --mode price_only` |
+| `imbalance` | 不平衡价 | 每 **15 分钟** | 最近 7 天 → 今天 | `entsoe/fetch_imbalance.py --mode incremental` |
+| `gen_load` | 负荷、分技术发电、光伏、风电；并重建 15 分钟光伏/风电 | 每 **30 分钟** | 最近 7 天 → 今天 | `entsoe/fetch_entsoe.py --mode gen_load` + `build/build_15min.py` |
+| `price` | 日前价 | 布鲁塞尔时间 **12:00–15:00 每 10 分钟**，其余时间**每小时** | 最近 7 天 → **明天** | `entsoe/fetch_entsoe.py --mode price_only` |
 | `afrr` | aFRR 容量（up / down 的容量与价格） | 每 **小时** | 今天 −3 天 ～ 明天 | `entsoe/fetch_afrr_capacity.py --country RO/HU/DE/BG/GR` |
 | `capacity` | 装机容量 | 每月 **1 号** 05:00 UTC 之后一次 | 当前年 | `entsoe/fetch_capacity.py` |
 | `full_sync` | 完整同步：把本地全部文件和 R2 核对，缺的补传（含很大的 15 分钟发电文件） | 每天 **03:30 UTC** 之后一次 | —— | `py/tools/sync_to_r2.py` |
 
 说明：
 
+- **结束日期**：抓取脚本自己的默认结束日期是"昨天"（原来每天跑一次的设定），轮询程序显式覆盖了它：不平衡价、发电、负荷抓到**今天**（当天已经发布的小时 / 15 分钟马上就会进来，当前这一小时按已有的点算均值，剩下的点发布后会被新值覆盖）；日前价每天中午发布的是**明天**的价格，所以抓到**明天**。
 - **"最近 7 天"**：每次都把最近 7 天重抓一遍并覆盖已有数据，这样 ENTSO-E 事后修正的数值也能更新进来；服务器停机不超过 7 天就不会出现缺口。停机更久要手动补（见第 6 节）。
 - **日前价**一般在布鲁塞尔时间 12:45 前后发布，所以这个时间窗口里查得最勤。
 - **每个任务的节奏**可以在 `deploy/.env` 里改（第 5 节）。

@@ -101,7 +101,8 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
           </div>
           <label>Year</label>
           <select class="ctrl-select" id="yearSelect"></select>
-          <button class="export-btn" id="xlsxBtn" title="The workbook layout has the three EB sites">Export XLSX (EB sites)</button>
+          <button class="export-btn" id="xlsxBtn" title="Workbook of the three EB sites">Export XLSX (EB)</button>
+          <button class="export-btn" id="xlsxBtnAxpo" title="Workbook of the two AXPO sites">Export XLSX (AXPO)</button>
         </div>
       </div>
       <div id="chart" style="width:100%;height:480px;"></div>
@@ -216,7 +217,7 @@ async function loadSite(site, years) {
     getText(`/ops/api/inverter?${q(y)}`).then(t => { if (t) parseCsv(t, { v: h => h.includes("[%]") }).forEach((r, k) => d.inv.set(k, r.v)); else n.inverter.push(y); }),
     getText(`/ops/api/id-inputs?${q(y)}`).then(t => {
       if (!t) { n.inputs.push(y); return; }
-      parseCsv(t, { ref: h => h.startsWith("EB reference"), af: h => h.startsWith("aFRR"), mt: h => h.startsWith("Tech maintenance") })
+      parseCsv(t, { ref: h => h.startsWith("EB reference"), af: h => h.startsWith("aFRR"), mt: h => h.startsWith("Tech maintenance"), ic: h => h.startsWith("Intraday curtailment") })
         .forEach((r, k) => d.inp.set(k, r));
     }),
   ]));
@@ -245,23 +246,23 @@ function computeSite(site, year) {
     }
     const M = d.me.get(k) || 0;                            // vcom theoretical production already includes the DC-to-AC limit; blank = 0
     const inp = d.inp.get(k) || {};
-    const ref = inp.ref || 0, af = inp.af || 0, mt = inp.mt || 0;
+    const ref = inp.ref || 0, af = inp.af || 0, mt = inp.mt || 0, ic = inp.ic || 0;   // ic = intraday curtailment by AXPO (AXPO sites only)
     const econ = econHit(price.get(k)) ? W : 0;                                   // economic curtailment = W while the price is below (<=) the threshold
     const sp = d.inv.get(k);
     const U = sp === undefined ? 0 : (W <= sp * P.cap / 100 ? 0 : W - sp * P.cap / 100);   // inverter actions (MWh)
-    const rem = sp > state.sp ? 0 : W - af - mt - M - econ;               // an empty setpoint is not > threshold -> calculated
+    const rem = sp > state.sp ? 0 : W - af - mt - ic - M - econ;               // an empty setpoint is not > threshold -> calculated
     // theoretical (or EB reference) - economic curtailment - aFRR - maintenance - meter, only where the inverter is (nearly) uncurtailed (setpoint > the chosen threshold, default 95 %)
     const gapOk = sp !== undefined && sp > state.sp;
-    recs.push({ k, eb, date: k.slice(0, 10), T: W, M, ref, af, mt, econ, U, rem, gapOk, gap: gapOk ? W - af - mt - M - econ : 0, gapRef: gapOk ? ref - af - mt - M - econ : 0 });
+    recs.push({ k, eb, date: k.slice(0, 10), T: W, M, ref, af, mt, ic, econ, U, rem, gapOk, gap: gapOk ? W - af - mt - ic - M - econ : 0, gapRef: gapOk ? ref - af - mt - ic - M - econ : 0 });
   }
   return (cache[ck] = { recs });
 }
-const emptyAgg = () => ({ T: 0, ref: 0, M: 0, af: 0, mt: 0, econ: 0, U: 0, pos: 0, neg: 0, gap: 0, gapRef: 0, fT: 0, fM: 0, fR: 0, nEb: 0, n: 0 });
+const emptyAgg = () => ({ T: 0, ref: 0, M: 0, af: 0, mt: 0, ic: 0, econ: 0, U: 0, pos: 0, neg: 0, gap: 0, gapRef: 0, fT: 0, fM: 0, fR: 0, nEb: 0, nAx: 0, n: 0 });
 function addRec(g, r) {
-  g.T += r.T; g.ref += r.ref; g.M += r.M; g.af += r.af; g.mt += r.mt; g.econ += r.econ; g.U += r.U;
+  g.T += r.T; g.ref += r.ref; g.M += r.M; g.af += r.af; g.mt += r.mt; g.ic += r.ic; g.econ += r.econ; g.U += r.U;
   if (r.rem > state.tol) { if (r.rem > 0) g.pos += r.rem; else g.neg += r.rem; }   // only intervals above the tolerance are flagged ("check")
   if (r.gapOk) { g.gap += r.gap; g.fT += r.T; g.fM += r.M; if (r.eb) { g.gapRef += r.gapRef; g.fR += r.ref; } }
-  if (r.eb) g.nEb++;
+  if (r.eb) g.nEb++; else g.nAx++;
   g.n++;
 }
 function getISOWeek(dateStr) {
@@ -297,7 +298,7 @@ function renderChart() {
       const line = (c, n, v) => `<div style="display:flex;justify-content:space-between;gap:24px;font-size:12px"><span><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${c};margin-right:6px"></span>${n}</span><b>${fmt(v)}</b></div>`;
       h += line('#2c7fb8', 'Remaining (+)', g.pos) + line('#e67e22', 'Remaining (−)', g.neg) + line('#2c3e50', 'Net', g.pos + g.neg);
       h += `<div style="border-top:1px solid #eee;margin:5px 0"></div>`;
-      h += [['Theoretical', g.T], ['Meter', g.M], ['aFRR', g.af], ['Maintenance', g.mt], ['Inverter actions', g.U], ['Economic curtailment', g.econ]].map(([n, v]) => `<div style="display:flex;justify-content:space-between;gap:24px;font-size:12px;color:#6c757d"><span>${n}</span><span>${fmt(v)}</span></div>`).join('');
+      h += [['Theoretical', g.T], ['Meter', g.M], ['aFRR', g.af], ['Maintenance', g.mt], ['Intraday curtailment (AXPO)', g.ic], ['Inverter actions', g.U], ['Economic curtailment', g.econ]].map(([n, v]) => `<div style="display:flex;justify-content:space-between;gap:24px;font-size:12px;color:#6c757d"><span>${n}</span><span>${fmt(v)}</span></div>`).join('');
       return h + `<div style="font-size:11px;color:#aaa;margin-top:4px">MWh</div>`;
     } },
     xAxis: { type: 'category', data: x, ...axisStyle, axisLabel: { color: '#6c757d', fontSize: 11, hideOverlap: true } },
@@ -333,7 +334,7 @@ function renderFullChart() {
 }
 
 /* ── Summary table (months of the selected year) ───────────── */
-const COLS = [["T", "Theoretical"], ["ref", "EB reference"], ["M", "Meter"], ["af", "aFRR"], ["mt", "Maintenance"], ["econ", "Economic curt."], ["U", "Inverter actions"], ["net", "Remaining"], ["pct", "Remaining (%)"], ["gap", "Theo. − Meter at > setpoint"], ["gapRef", "EB ref. − Meter at > setpoint"]];
+const COLS = [["T", "Theoretical"], ["ref", "EB reference"], ["M", "Meter"], ["af", "aFRR"], ["mt", "Maintenance"], ["ic", "Intraday curt. (AXPO)"], ["econ", "Economic curt."], ["U", "Inverter actions"], ["net", "Remaining"], ["pct", "Remaining (%)"], ["gap", "Theo. − Meter at > setpoint"], ["gapRef", "EB ref. − Meter at > setpoint"]];
 let sumRows = [];
 function renderTable() {
   const g = aggregate(state.site, state.year, r => r.date.slice(5, 7)), tot = emptyAgg();
@@ -345,7 +346,7 @@ function renderTable() {
   }
   sumRows.push(["Year", tot]);
   const cell = (k, a) => {
-    if ((k === "ref" || k === "gapRef") && !a.nEb) return `<td>–</td>`;          // no EB site in this selection -> no EB reference
+    if ((k === "ref" || k === "gapRef") && !a.nEb || k === "ic" && !a.nAx) return `<td>–</td>`;   // EB reference only exists for EB sites, intraday curtailment only for AXPO sites          // no EB site in this selection -> no EB reference
     const v = k === "net" ? a.pos + a.neg : k === "pct" ? (a.T ? (a.pos + a.neg) / a.T * 100 : null) : a[k];
     const cls = k === "net" || k === "pct" || k === "gap" || k === "gapRef" ? (v > 0.05 ? "pos" : v < -0.05 ? "neg" : "") : "";
     return `<td class="${cls}">${k === "pct" ? (v == null ? "–" : v.toFixed(1) + "%") : fmt(v)}</td>`;
@@ -368,10 +369,17 @@ const colIdx = c => [...c].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0);
 const xesc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const b64z = b => fflate.strFromU8(fflate.unzlibSync(Uint8Array.from(atob(b), c => c.charCodeAt(0))));
 const sA = s => s == null ? "" : ` s="${s}"`;
-const numCell = (ref, s, v) => `<c r="${ref}"${sA(s)}><v>${v}</v></c>`;
-const strCell = (ref, s, t) => `<c r="${ref}"${sA(s)} t="inlineStr"><is><t>${t}</t></is></c>`;   // t is already escaped
-const fCell = (ref, s, f) => `<c r="${ref}"${sA(s)}><f>${xesc(f)}</f></c>`;
-const blankCell = (ref, s) => `<c r="${ref}"${sA(s)}/>`;
+// All code below addresses the columns of the three-site EB workbook ("template letters"); cl() / rc() / fm() translate them to the columns of the
+// workbook actually written (the AXPO workbook has two sites per group and an extra "Intraday curtailment" group), see setLayout().
+let COLMAP = null;
+const colLetter = n => { let t = ""; while (n > 0) { t = String.fromCharCode(65 + (n - 1) % 26) + t; n = Math.floor((n - 1) / 26); } return t; };
+const cl = c => COLMAP && COLMAP[colIdx(c)] ? colLetter(COLMAP[colIdx(c)]) : c;
+const rc = ref => { const m = ref.match(/^([A-Z]+)(\d+)$/); return m ? cl(m[1]) + m[2] : ref; };
+const fm = f => f.replace(/(?<![A-Za-z_!.])(\$?)([A-Z]{1,3})(\$?)(\d+)(?![\d(])/g, (x, a, c, b, d) => a + cl(c) + b + d);
+const numCell = (ref, s, v) => `<c r="${rc(ref)}"${sA(s)}><v>${v}</v></c>`;
+const strCell = (ref, s, t) => `<c r="${rc(ref)}"${sA(s)} t="inlineStr"><is><t>${t}</t></is></c>`;   // t is already escaped
+const fCell = (ref, s, f) => `<c r="${rc(ref)}"${sA(s)}><f>${xesc(fm(f))}</f></c>`;
+const blankCell = (ref, s) => `<c r="${rc(ref)}"${sA(s)}/>`;
 const SC = {      // columns of the workbook, one entry per site (KAZ / SZU / SZELES)
   poa: [["E", "F", "G"], ["H", "I", "J"], ["K", "L", "M"]], th: ["O", "P", "Q"], irr: ["S", "T", "U"], w: ["W", "X", "Y"], ref: ["AA", "AB", "AC"],
   sp: ["AE", "AF", "AG"], u: ["AI", "AJ", "AK"], af: ["AM", "AN", "AO"], mt: ["AQ", "AR", "AS"], me: ["AU", "AV", "AW"], econ: ["BA", "BB", "BC"],
@@ -380,7 +388,22 @@ const SC = {      // columns of the workbook, one entry per site (KAZ / SZU / SZ
 const GC = { gap: ["BY", "BZ", "CA"], gapRef: ["CC", "CD", "CE"] };   // extra columns: "Theo. - Meter" and "EB ref. - Meter" where the setpoint is above the threshold (threshold in BY6)
 const GAP_COLS = [...GC.gap, ...GC.gapRef];
 GAP_COLS.forEach(c => { TPL.dataStyle[c] = 34; TPL.subStyle[c] = 52; TPL.monStyle[c] = 52; });
-const SUM_COLS = [...["th", "irr", "w", "ref", "u", "af", "mt", "me", "econ", "rem", "chk", "flag", "eur"].flatMap(k => SC[k]), ...GAP_COLS];
+const IC = ["ZA", "ZB"], IC_SPACER = "ZC";   // AXPO only: group "Intraday curtailment by AXPO" (an input), placed after the maintenance group
+const EXPORTS = { EB: { sites: EB_SITES, keys: ["KAZ", "SZU", "SZELES"], ic: false, file: "ID_curtailment_checking_for_EB_consideration" },
+  AXPO: { sites: AXPO_SITES, keys: ["PUT", "SER"], ic: true, file: "ID_curtailment_checking_for_AXPO_consideration" } };
+let EXP = EXPORTS.EB, SUM_COLS = [];
+const gapSlot = c => Math.max(GC.gap.indexOf(c), GC.gapRef.indexOf(c));
+function setLayout(key) {
+  EXP = EXPORTS[key]; const n = EXP.sites.length, drop = new Set();
+  if (n < 3) for (const g of [...Object.values(SC), ...Object.values(GC)]) (Array.isArray(g[0]) ? g.slice(n).flat() : g.slice(n)).forEach(c => drop.add(c));   // the third site of every group
+  EXP.drop = drop; const order = [];
+  for (let i = 1; i <= colIdx("CE"); i++) { if (EXP.ic && i === colIdx("AU")) order.push(colIdx(IC[0]), colIdx(IC[1]), colIdx(IC_SPACER)); if (!drop.has(colLetter(i))) order.push(i); }
+  COLMAP = {}; order.forEach((o, k) => { COLMAP[o] = k + 1; });
+  IC.forEach(c => { TPL.dataStyle[c] = TPL.dataStyle.AQ; TPL.subStyle[c] = 52; TPL.monStyle[c] = 52; });
+  const kept = c => !drop.has(c), groups = ["th", "irr", "w", "ref", "u", "af", "mt", "ic", "me", "econ", "rem", "chk", "flag", "eur"];
+  SUM_COLS = [...groups.flatMap(k => k === "ic" ? (EXP.ic ? IC : []) : SC[k]).filter(kept), ...GAP_COLS.filter(kept)];
+}
+setLayout("EB");
 function parsePoa(text) {
   const head = text.replace(/^﻿/, "").split(/\r?\n/)[0].split(","), idx = [];
   head.forEach((h, i) => { if (h.endsWith("POA) [W/m²]")) idx.push(i); });
@@ -391,7 +414,7 @@ function parsePoa(text) {
 }
 // A formula cell with its cached result, so viewers that do not recalculate (Protected View, previews, phones) still show the values.
 function fvCell(ref, s, f, v) {
-  const a = `<c r="${ref}"${sA(s)}`, ft = `<f>${xesc(f)}</f>`;
+  const a = `<c r="${rc(ref)}"${sA(s)}`, ft = `<f>${xesc(fm(f))}</f>`;
   if (typeof v === "number") return `${a}>${ft}<v>${Number.isFinite(v) ? v : 0}</v></c>`;
   if (typeof v === "boolean") return `${a} t="b">${ft}<v>${v ? 1 : 0}</v></c>`;
   return `${a} t="str">${ft}<v>${xesc(v == null ? "" : v)}</v></c>`;
@@ -402,7 +425,7 @@ function calcRow(i, key, irr, lastKey, priceCut) {
   R.A = mo; R.B = +key.slice(8, 10); R.C = +key.slice(11, 13) + 1; R.D = X.serial0 + i / 96;
   const pr = key <= priceCut ? price.get(key) : undefined; if (pr !== undefined) R.AY = pr;
   let any = false;
-  EB_SITES.forEach((s, si) => {
+  EXP.sites.forEach((s, si) => {
     const d = data[s], P = params[s], on = key <= lastKey[s], g = n => SC[n][si];
     const p = [0, 1, 2].map(k => on ? irr[s].get(key, k) : undefined);
     p.forEach((v, k) => { if (v !== undefined) R[SC.poa[si][k]] = v; });
@@ -413,14 +436,16 @@ function calcRow(i, key, irr, lastKey, priceCut) {
     if (inp.ref !== undefined) R[g("ref")] = inp.ref;
     if (inp.af !== undefined) R[g("af")] = inp.af;
     if (inp.mt !== undefined) R[g("mt")] = inp.mt;
+    const ic = EXP.ic ? inp.ic || 0 : 0;
+    if (EXP.ic && inp.ic !== undefined) R[IC[si]] = inp.ic;
     if (sp !== undefined) R[g("sp")] = sp;
     if (me !== undefined) R[g("me")] = me;
     const lim = sp === undefined ? 0 : (w <= sp * P.cap / 100 ? 0 : w - P.cap * sp / 100);
     const econ = econHit(pr) ? w : 0;
-    const rem = sp !== undefined && sp > state.sp ? 0 : w - (inp.af || 0) - (inp.mt || 0) - (me || 0) - econ;
+    const rem = sp !== undefined && sp > state.sp ? 0 : w - (inp.af || 0) - (inp.mt || 0) - ic - (me || 0) - econ;
     const chk = rem > tol ? "check" : "", flag = chk === "check" ? rem : "";
     if (chk) any = true;
-    const gOk = sp !== undefined && sp > state.sp, gBase = (inp.af || 0) + (inp.mt || 0) + (me || 0) + econ;
+    const gOk = sp !== undefined && sp > state.sp, gBase = (inp.af || 0) + (inp.mt || 0) + ic + (me || 0) + econ;
     R[GC.gap[si]] = gOk ? w - gBase : 0; R[GC.gapRef[si]] = gOk ? (inp.ref || 0) - gBase : 0;
     Object.assign(R, { [g("th")]: th, [g("irr")]: irrV, [g("w")]: w, [g("u")]: lim, [g("econ")]: econ, [g("rem")]: rem, [g("chk")]: chk, [g("flag")]: flag,
       [g("pct")]: w === 0 ? "" : (flag === "" ? 0 : flag) / w, [g("eur")]: flag === "" ? "" : flag * (pr === undefined ? 0 : pr) });
@@ -433,7 +458,18 @@ function sheetRowsHead(irr, T) {
   const LASTR = X.last;
   for (let r = 1; r <= 8; r++) {
     const row = TPL.head[r]; let cells = "";
-    for (const [c, s, v] of row.cells) {
+    let icDone = !EXP.ic;
+    const icCells = () => { icDone = true; let t = "";
+      if (r === 2) t = strCell(IC[0] + "2", 11, "Intraday Curtailment by AXPO");
+      if (r === 5) t = IC.map(c => fvCell(c + "5", 15, `SUM(${c}9:${c}${LASTR})`, T.total[c])).join("");
+      if (r === 7) t = IC.map((c, i) => strCell(c + "7", 22, EXP.keys[i])).join("");
+      if (r === 8) t = IC.map(c => strCell(c + "8", 22, "MWh")).join("");
+      return t; };
+    for (const [c, s, v0] of row.cells) {
+      if (EXP.drop.has(c)) continue;
+      if (!icDone && colIdx(c) >= colIdx("AU")) cells += icCells();
+      let v = v0; if (typeof v === "string" && ["KAZ", "SZU", "SZELES"].includes(v)) v = EXP.keys[["KAZ", "SZU", "SZELES"].indexOf(v)];
+      if (EXP.ic && v === "Reference by EB") v = "Reference by AXPO";
       const ref = c + r; let cell;
       if (r === 5) {
         if (sumRow5.has(c)) cell = fvCell(ref, s, `SUM(${c}9:${c}${LASTR})`, T.total[c]);
@@ -441,22 +477,22 @@ function sheetRowsHead(irr, T) {
         else cell = blankCell(ref, s);
       } else if (r === 6) {
         const pi = SC.poa.flat().indexOf(c);
-        if (pi >= 0) cell = strCell(ref, s, xesc(irr[EB_SITES[Math.floor(pi / 3)]].names[pi % 3]));
+        if (pi >= 0) cell = strCell(ref, s, xesc(irr[EXP.sites[Math.floor(pi / 3)]].names[pi % 3]));
         else if (SC.irr.includes(c)) cell = numCell(ref, s, state.loss / 100);
-        else if (SC.w.includes(c)) cell = numCell(ref, s, params[EB_SITES[SC.w.indexOf(c)]].cap);
+        else if (SC.w.includes(c)) cell = numCell(ref, s, params[EXP.sites[SC.w.indexOf(c)]].cap);
         else if (SC.ref.includes(c)) { const m = SC.me[SC.ref.indexOf(c)]; cell = fvCell(ref, s, `${c}5-${m}5`, T.total[c] - T.total[m]); }
-        else if (SC.u.includes(c)) cell = fvCell(ref, s, `${SC.w[SC.u.indexOf(c)]}6`, params[EB_SITES[SC.u.indexOf(c)]].cap);
+        else if (SC.u.includes(c)) cell = fvCell(ref, s, `${SC.w[SC.u.indexOf(c)]}6`, params[EXP.sites[SC.u.indexOf(c)]].cap);
         else cell = blankCell(ref, s);
       } else if (v == null) cell = blankCell(ref, s);
       else if (typeof v === "number") cell = numCell(ref, s, r === 1 ? X.year : v);
       else cell = strCell(ref, s, v);
       cells += cell;
     }
-    if (r === 2) cells += strCell("BY2", 12, "Theo. − Meter, setpoint &gt; BY6 (MWh)") + strCell("CC2", 12, "EB ref. − Meter, setpoint &gt; BY6 (MWh)");
-    if (r === 5) for (const c of GAP_COLS) cells += fvCell(c + "5", 17, `SUM(${c}9:${c}${LASTR})`, T.total[c]);
+    if (r === 2) cells += strCell("BY2", 12, `Theo. − Meter, setpoint &gt; ${cl("BY")}6 (MWh)`) + strCell("CC2", 12, `${EXP.ic ? "AXPO" : "EB"} ref. − Meter, setpoint &gt; ${cl("BY")}6 (MWh)`);
+    if (r === 5) for (const c of GAP_COLS.filter(c => !EXP.drop.has(c))) cells += fvCell(c + "5", 17, `SUM(${c}9:${c}${LASTR})`, T.total[c]);
     if (r === 6) cells += numCell("BY6", 18, state.sp);
-    if (r === 7) GAP_COLS.forEach((c, i) => { cells += strCell(c + "7", 22, ["KAZ", "SZU", "SZELES"][i % 3]); });
-    if (r === 8) GAP_COLS.forEach(c => { cells += strCell(c + "8", 22, "MWh"); });
+    if (r === 7) GAP_COLS.filter(c => !EXP.drop.has(c)).forEach(c => { cells += strCell(c + "7", 22, EXP.keys[gapSlot(c)]); });
+    if (r === 8) GAP_COLS.filter(c => !EXP.drop.has(c)).forEach(c => { cells += strCell(c + "8", 22, "MWh"); });
     out.push(`<row r="${r}" ${row.attrs.replace(/\s*spans="[^"]*"/, "")}>${cells}</row>`);
   }
   return out;
@@ -466,13 +502,13 @@ function sheetRowsTail(T) {
   const sub = L + 2;   // subtotal row, then the 12 month rows two lines below (same offsets as the original workbook)
   let cells = strCell("D" + sub, TPL.subStyle.D, "Subtotal");
   for (const c of SUM_COLS) cells += fvCell(c + sub, TPL.subStyle[c], `SUBTOTAL(9,${c}9:${c}${L})`, T.total[c]);
-  SC.pct.forEach((c, i) => { const w = T.total[SC.w[i]]; cells += fvCell(c + sub, TPL.subStyle[c], `IFERROR(${SC.flag[i]}${sub}/${SC.w[i]}${sub},"")`, w ? T.total[SC.flag[i]] / w : ""); });
+  SC.pct.slice(0, EXP.sites.length).forEach((c, i) => { const w = T.total[SC.w[i]]; cells += fvCell(c + sub, TPL.subStyle[c], `IFERROR(${SC.flag[i]}${sub}/${SC.w[i]}${sub},"")`, w ? T.total[SC.flag[i]] / w : ""); });
   out.push(`<row r="${sub}">${cells}</row>`);
   for (let m = 0; m < 12; m++) {
     const r = L + 4 + m, M = T.m[m];
     let t = numCell("A" + r, null, m + 1);                      // fixed 1-12: the month of this subtotal row
     for (const c of SUM_COLS) t += fvCell(c + r, TPL.monStyle[c], `SUMIF($A$7:$A$${L + 1},$A${r},${c}$7:${c}$${L + 1})`, M[c]);
-    SC.pct.forEach((c, i) => { const w = M[SC.w[i]]; t += fvCell(c + r, TPL.monStyle[c], `IFERROR(${SC.flag[i]}${r}/${SC.w[i]}${r},"")`, w ? M[SC.flag[i]] / w : ""); });
+    SC.pct.slice(0, EXP.sites.length).forEach((c, i) => { const w = M[SC.w[i]]; t += fvCell(c + r, TPL.monStyle[c], `IFERROR(${SC.flag[i]}${r}/${SC.w[i]}${r},"")`, w ? M[SC.flag[i]] / w : ""); });
     out.push(`<row r="${r}">${t}</row>`);
   }
   return out;
@@ -481,8 +517,8 @@ function sheetRowsTail(T) {
 function dataSpecs() {
   const specs = [], st = c => TPL.dataStyle[c], PRC = ["B", "C", "D"];
   specs.push({ c: "A", f: r => `MONTH(D${r})` }, { c: "B", f: r => `DAY(D${r})` }, { c: "C", f: r => `HOUR(D${r})+1` }, { c: "D", s: st("D") });
-  EB_SITES.forEach((s, si) => {
-    const g = n => SC[n][si];
+  EXP.sites.forEach((s, si) => {
+    const g = n => SC[n][si], icRef = r => EXP.ic ? `-${IC[si]}${r}` : "";   // AXPO: the intraday curtailment input is subtracted too
     for (let k = 0; k < 3; k++) specs.push({ c: SC.poa[si][k], s: st(SC.poa[si][k]) });
     const a = SC.poa[si][0], z = SC.poa[si][2], pc = PRC[si];
     specs.push(
@@ -494,35 +530,47 @@ function dataSpecs() {
       { c: g("af"), s: st(g("af")) }, { c: g("mt"), s: st(g("mt")) }, { c: g("me"), s: st(g("me")) },
       { c: g("econ"), s: st(g("econ")), f: r => `IF(AY${r}${state.op === "lt" ? "<" : "<="}${state.thr},${g("w")}${r},0)` },
       { c: g("pct"), s: st(g("pct")), f: r => `IFERROR(IF(${g("flag")}${r}="",0,${g("flag")}${r})/${g("w")}${r},"")` },
-      { c: g("rem"), s: st(g("rem")), f: r => `IF(${g("sp")}${r}>${state.sp},0,${g("w")}${r}-${g("af")}${r}-${g("mt")}${r}-${g("me")}${r}-${g("econ")}${r})` },
+      { c: g("rem"), s: st(g("rem")), f: r => `IF(${g("sp")}${r}>${state.sp},0,${g("w")}${r}-${g("af")}${r}-${g("mt")}${r}${icRef(r)}-${g("me")}${r}-${g("econ")}${r})` },
       { c: g("chk"), s: st(g("chk")), f: r => `IF(${g("rem")}${r}>${g("chk")}$5,"check","")` },
       { c: g("flag"), s: st(g("flag")), f: r => `IF(${g("chk")}${r}="check",${g("rem")}${r},"")` },
       { c: g("eur"), s: st(g("eur")), f: r => `IFERROR(${g("flag")}${r}*AY${r},"")` },
       ...[["gap", g("w")], ["gapRef", g("ref")]].map(([k, base]) => ({ c: GC[k][si], s: st(GC[k][si]),
-        f: r => `IF(${g("sp")}${r}="",0,IF(${g("sp")}${r}>$BY$6,${base}${r}-${g("af")}${r}-${g("mt")}${r}-${g("me")}${r}-${g("econ")}${r},0))` })));
+        f: r => `IF(${g("sp")}${r}="",0,IF(${g("sp")}${r}>$BY$6,${base}${r}-${g("af")}${r}-${g("mt")}${r}${icRef(r)}-${g("me")}${r}-${g("econ")}${r},0))` })));
+    if (EXP.ic) specs.push({ c: IC[si], s: TPL.dataStyle[IC[si]] });
   });
-  specs.push({ c: "AY", s: st("AY") }, { c: "BP", f: r => `OR(BM${r}="check",BN${r}="check",BO${r}="check")` });
-  specs.sort((p, q) => colIdx(p.c) - colIdx(q.c));
-  return specs;
+  specs.push({ c: "AY", s: st("AY") }, { c: "BP", f: r => `OR(${SC.chk.slice(0, EXP.sites.length).map(c => `${c}${r}="check"`).join(",")})` });
+  specs.sort((p, q) => COLMAP[colIdx(p.c)] - COLMAP[colIdx(q.c)]);
+  return specs.filter(sp => !EXP.drop.has(sp.c));
 }
 function prSheet() {
   const row = (r, cells) => `<row r="${r}">${cells}</row>`, t = (ref, v) => strCell(ref, null, xesc(v)), n = (ref, v) => numCell(ref, null, v);
   let x = row(1, t("A1", "Theoretical production parameters")) + row(2, t("A2", "15min MWh = MAX(0, avg(3 POA)) / 1000 x DC capacity (MWp) x monthly PR / 4"));
-  x += row(4, t("A4", "Site") + EB_SITES.map((s, i) => t("BCD"[i] + "4", ["KAZ", "SZU", "SZELES"][i])).join(""));
-  x += row(5, t("A5", "DC capacity (MWp)") + EB_SITES.map((s, i) => n("BCD"[i] + "5", params[s].dc)).join(""));
-  x += row(6, t("A6", "Site name (vcom)") + EB_SITES.map((s, i) => t("BCD"[i] + "6", s)).join(""));
+  x += row(4, t("A4", "Site") + EXP.sites.map((s, i) => t("BCD"[i] + "4", EXP.keys[i])).join(""));
+  x += row(5, t("A5", "DC capacity (MWp)") + EXP.sites.map((s, i) => n("BCD"[i] + "5", params[s].dc)).join(""));
+  x += row(6, t("A6", "Site name (vcom)") + EXP.sites.map((s, i) => t("BCD"[i] + "6", s)).join(""));
   x += row(7, t("A7", "Month / PR"));
-  for (let m = 0; m < 12; m++) x += row(8 + m, n("A" + (8 + m), m + 1) + EB_SITES.map((s, i) => n("BCD"[i] + (8 + m), params[s].pr[m])).join(""));
+  for (let m = 0; m < 12; m++) x += row(8 + m, n("A" + (8 + m), m + 1) + EXP.sites.map((s, i) => n("BCD"[i] + (8 + m), params[s].pr[m])).join(""));
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="1" width="20" customWidth="1"/><col min="2" max="4" width="15" customWidth="1"/></cols><sheetData>${x}</sheetData></worksheet>`;
 }
 const X = {};
-async function buildWorkbook(year, irr) {
+// <cols> of the template with the column numbers translated to the layout in use (dropped columns vanish, the AXPO-only group gets a default width)
+function colsXml() {
+  const out = [];
+  TPL.cols.replace(/<col min="(\d+)" max="(\d+)"([^>]*)\/>/g, (x, a, b, attrs) => {
+    for (let i = +a; i <= +b; i++) { const n = COLMAP[i]; if (n) out.push([n, attrs]); }
+  });
+  if (EXP.ic) IC.forEach(c => out.push([COLMAP[colIdx(c)], ' width="12" customWidth="1"']));
+  out.sort((p, q) => p[0] - q[0]);
+  return "<cols>" + out.map(([n, attrs]) => `<col min="${n}" max="${n}"${attrs}/>`).join("") + "</cols>";
+}
+async function buildWorkbook(year, irr, key) {
+  setLayout(key);
   const days = (year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)) ? 366 : 365, N = days * 96;
   Object.assign(X, { year, last: 9 + N - 1, serial0: (Date.UTC(year, 0, 1) - Date.UTC(1899, 11, 30)) / 864e5 });
   const dayStr = []; for (let d = 0; d < days; d++) dayStr.push(new Date(Date.UTC(year, 0, 1 + d)).toISOString().slice(0, 10));
   const slot = []; for (let q = 0; q < 96; q++) slot.push(String(q >> 2).padStart(2, "0") + ":" + String((q & 3) * 15).padStart(2, "0"));
   const lastKey = {}; let priceCut = "";
-  EB_SITES.forEach(s => { let l = ""; for (const k of data[s].me.keys()) if (k.startsWith(String(year)) && k > l) l = k; lastKey[s] = l; if (l > priceCut) priceCut = l; });
+  EXP.sites.forEach(s => { let l = ""; for (const k of data[s].me.keys()) if (k.startsWith(String(year)) && k > l) l = k; lastKey[s] = l; if (l > priceCut) priceCut = l; });
   const specs = dataSpecs(), enc = new TextEncoder();
   const chunks = []; let done; const finished = new Promise(res => { done = res; });
   const zip = new fflate.Zip((err, chunk, final) => { if (err) throw err; chunks.push(chunk); if (final) done(new Blob(chunks, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })); });
@@ -536,7 +584,7 @@ async function buildWorkbook(year, irr) {
   addSmall("xl/worksheets/sheet2.xml", prSheet());
   const sheet = new fflate.ZipDeflate("xl/worksheets/sheet1.xml", { level: 3 }); zip.add(sheet);
   const push = (str, final = false) => sheet.push(enc.encode(str), final);
-  push(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:CE${X.last + 15}"/><sheetViews><sheetView tabSelected="1" zoomScale="60" zoomScaleNormal="60" workbookViewId="0"><pane xSplit="4" ySplit="8" topLeftCell="E9" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight" activeCell="E9" sqref="E9"/></sheetView></sheetViews><sheetFormatPr defaultColWidth="9" defaultRowHeight="14"/>${TPL.cols}<sheetData>`);
+  push(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:${cl("CE")}${X.last + 15}"/><sheetViews><sheetView tabSelected="1" zoomScale="60" zoomScaleNormal="60" workbookViewId="0"><pane xSplit="4" ySplit="8" topLeftCell="E9" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight" activeCell="E9" sqref="E9"/></sheetView></sheetViews><sheetFormatPr defaultColWidth="9" defaultRowHeight="14"/>${colsXml()}<sheetData>`);
   const T = { total: {}, m: Array.from({ length: 12 }, () => ({})) };           // pass 1: values and totals (needed for the cached results of the sum rows)
   SUM_COLS.forEach(c => { T.total[c] = 0; T.m.forEach(M => { M[c] = 0; }); });
   const rows = new Array(N), keyOf = i => dayStr[(i / 96) | 0] + " " + slot[i % 96];
@@ -553,35 +601,37 @@ async function buildWorkbook(year, irr) {
       for (const sp of specs) {
         const ref = sp.c + r, v = R[sp.c];
         if (sp.f) row += fvCell(ref, sp.s, sp.f(r), v);
-        else if (typeof v === "number" && Number.isFinite(v)) row += `<c r="${ref}"${sA(sp.s)}><v>${v}</v></c>`;
+        else if (typeof v === "number" && Number.isFinite(v)) row += `<c r="${rc(ref)}"${sA(sp.s)}><v>${v}</v></c>`;
       }
       buf += row + "</row>";
     }
     push(buf);
     await new Promise(res => setTimeout(res, 0));
   }
-  push(sheetRowsTail(T).join("") + `</sheetData><autoFilter ref="A8:CE${X.last}"/><mergeCells count="3"><mergeCell ref="BM2:BO2"/><mergeCell ref="BQ2:BS2"/><mergeCell ref="BU2:BW2"/></mergeCells><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>`, true);
+  push(sheetRowsTail(T).join("") + `</sheetData><autoFilter ref="A8:${cl("CE")}${X.last}"/><mergeCells count="3">${["chk", "flag", "eur"].map(k => `<mergeCell ref="${cl(SC[k][0])}2:${cl(SC[k][EXP.sites.length - 1])}2"/>`).join("")}</mergeCells><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>`, true);
   zip.end();
   return finished;
 }
-$("xlsxBtn").onclick = async () => {
-  const btn = $("xlsxBtn"), label = btn.textContent; btn.disabled = true;
+const exportXlsx = key => async () => {
+  const btn = $(key === "EB" ? "xlsxBtn" : "xlsxBtnAxpo"), label = btn.textContent; btn.disabled = true;
   try {
     const year = +state.year, irr = {};
     btn.textContent = "Loading…";
-    await Promise.all(EB_SITES.map(async s => {
+    await Promise.all(EXPORTS[key].sites.map(async s => {
       const t = await getText(`/ops/api/irradiance?site=${encodeURIComponent(s)}&year=${year}`);
       if (!t) throw new Error(`No irradiance data for ${s} ${year}`);
       irr[s] = parsePoa(t);
     }));
     btn.textContent = "Building…";
     await new Promise(res => setTimeout(res, 20));
-    const blob = await buildWorkbook(year, irr);
+    const blob = await buildWorkbook(year, irr, key);
     const a = document.createElement("a"), url = URL.createObjectURL(blob);
-    a.href = url; a.download = `ID_curtailment_checking_for_EB_consideration_${year}.xlsx`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+    a.href = url; a.download = `${EXPORTS[key].file}_${year}.xlsx`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
   } catch (e) { $("status").className = "status err"; $("status").textContent = "Export failed: " + (e.message || e); }
   finally { btn.disabled = false; btn.textContent = label; }
 };
+$("xlsxBtn").onclick = exportXlsx("EB");
+$("xlsxBtnAxpo").onclick = exportXlsx("AXPO");
 
 /* ── Controls ────────────────────────────────────────────── */
 function render() { syncUrl(); renderChart(); renderFullChart(); renderTable(); renderStatus(); }

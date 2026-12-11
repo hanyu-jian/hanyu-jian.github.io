@@ -34,10 +34,14 @@ B10 Hydro Pumped Storage 过滤说明：
 """
 
 import argparse
+import builtins
 import functools
 import re
 import os
+import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -52,6 +56,32 @@ import entsoe_store as store
 # ─────────────────────────────────────────────────────────────
 
 ENTSOE_TOKEN = os.environ["ENTSOE_TOKEN"]
+
+# ── 多线程下的日志：每个任务先把自己的输出攒起来，完成后整块打印，免得多个国家的日志穿插在一起 ──
+_tl = threading.local()
+_print = builtins.print
+
+
+def print(*args, sep=" ", end="\n", **kw):          # noqa: A001 —— 有意遮住内置 print，本模块里的 print 都走这里
+    buf = getattr(_tl, "buf", None)
+    if buf is None or "file" in kw:
+        return _print(*args, sep=sep, end=end, **kw)
+    buf.append(sep.join(str(a) for a in args))
+
+
+def capture(fn, *args, **kwargs):
+    """运行 fn，返回 (结果, 它打印的行)。出异常时先把已有输出打印出来再抛。"""
+    prev, buf = getattr(_tl, "buf", None), []
+    _tl.buf = buf
+    try:
+        res = fn(*args, **kwargs)
+    except BaseException:
+        _tl.buf = prev
+        for line in buf:
+            print(line)
+        raise
+    _tl.buf = prev
+    return res, buf
 API_URL      = "https://web-api.tp.entsoe.eu/api"
 
 
@@ -104,6 +134,11 @@ PSR_TYPE_MAP = {
 }
 
 COUNTRIES             = list(COUNTRY_CONFIG.keys())
+# 并行度：ENTSO-E 单个请求要十几秒，顺序抓一个国家 6~7 分钟，13 个国家 90 分钟。
+# 请求之间互不依赖，所以同时发：一个国家内部同时抓 GEN_WORKERS 种发电类型，同时抓 COUNTRY_WORKERS 个国家。
+# 最多同时 GEN_WORKERS × COUNTRY_WORKERS 个请求，远低于 ENTSO-E 每分钟 400 次的限制。
+GEN_WORKERS           = int(os.environ.get("ENTSOE_GEN_WORKERS", "5"))
+COUNTRY_WORKERS       = int(os.environ.get("ENTSOE_COUNTRY_WORKERS", "2"))
 FULL_START_DATE       = "2024-01-01"
 LOOKBACK_DAYS         = 7
 REQUEST_DELAY         = 1.5
@@ -551,11 +586,12 @@ def fetch_load(bzn_eic: str, start: str,
 
 def fetch_generation(in_domain: str, start: str,
                      end_inclusive: str) -> tuple[dict[str, pd.Series], dict[str, pd.Series]]:
+    """各发电类型互相独立，同时抓 GEN_WORKERS 个；结果和日志仍按 PSR_TYPE_MAP 的顺序整理。"""
     hourly_series: dict[str, pd.Series] = {}
     raw_series:    dict[str, pd.Series] = {}
     chunks = date_chunks(start, end_inclusive, chunk_days=CHUNK_DAYS)
 
-    for psr_code, psr_name in PSR_TYPE_MAP.items():
+    def one_type(psr_code: str, psr_name: str):
         period_series_list: list[tuple[int, pd.Series]] = []
 
         for cs, ce in chunks:
@@ -577,12 +613,22 @@ def fetch_generation(in_domain: str, start: str,
                         period_series_list.append((point_count, s))
 
         raw_c = _merge_gen_periods_best_wins(period_series_list)
-        if raw_c is not None:
-            raw_series[psr_name] = raw_c
-            h_c = raw_c.resample("h").mean()
-            hourly_series[psr_name] = h_c
-            print(f"     ✓ {psr_name:<35} {h_c.notna().sum()} 有效值(1h) | "
-                  f"{raw_c.notna().sum()} 原始点")
+        if raw_c is None:
+            return psr_name, None, None
+        h_c = raw_c.resample("h").mean()
+        print(f"     ✓ {psr_name:<35} {h_c.notna().sum()} 有效值(1h) | "
+              f"{raw_c.notna().sum()} 原始点")
+        return psr_name, raw_c, h_c
+
+    with ThreadPoolExecutor(max_workers=max(1, GEN_WORKERS)) as ex:
+        futs = [ex.submit(capture, one_type, code, name) for code, name in PSR_TYPE_MAP.items()]
+        for f in futs:
+            (psr_name, raw_c, h_c), lines = f.result()
+            for line in lines:
+                print(line)
+            if raw_c is not None:
+                raw_series[psr_name] = raw_c
+                hourly_series[psr_name] = h_c
 
     return hourly_series, raw_series
 
@@ -733,144 +779,72 @@ def main():
     else:
         countries_to_run = COUNTRIES
 
-    # ── price_only 分支 ──────────────────────────────────────
-    if args.mode == "price_only":
-        print(f"国家: {[c.upper() for c in countries_to_run]}\n")
-        price_cols:     dict[str, pd.Series] = {}
-        raw_price_cols: dict[str, pd.Series] = {}
-
-        for cc in countries_to_run:
-            cfg     = COUNTRY_CONFIG[cc]
-            bzn_eic = cfg["bzn_eic"]
-            col     = cc.upper()
-            print(f"[{col}]")
-            print(f"  → A44 price  eic={bzn_eic}")
-            s_hourly, s_raw = fetch_price(bzn_eic, start_date, end_date)
-            if s_hourly is not None:
-                s_hourly = s_hourly[s_hourly.index < cutoff_naive]
-                price_cols[col]     = s_hourly
-                raw_price_cols[col] = s_raw[s_raw.index < cutoff_naive]
-                print(f"     ✓ {price_cols[col].notna().sum()} 有效值(1h) | "
-                      f"{raw_price_cols[col].notna().sum()} 原始点")
-            else:
-                print(f"     [WARN] 无价格数据")
-            flush(price=price_cols, raw_price=raw_price_cols)       # 抓完一个国家就保存
-            print()
-
-        store.write_manifest(DATA_DIR)
-        return
-
-    # ── gen_load 分支 ────────────────────────────────────────
-    if args.mode == "gen_load":
-        print(f"国家: {[c.upper() for c in countries_to_run]}\n")
-
-        load_cols:     dict[str, pd.Series] = {}
-        solar_cols:    dict[str, pd.Series] = {}
-        wind_cols:     dict[str, pd.Series] = {}
-        gen_rows:      list[dict]           = []
-        raw_load_cols:      dict[str, pd.Series]            = {}
-        raw_gen_by_country: dict[str, dict[str, pd.Series]] = {}
-
-        for cc in countries_to_run:
-            cfg         = COUNTRY_CONFIG[cc]
-            bzn_eic     = cfg["bzn_eic"]
-            load_domain = cfg.get("load_eic", bzn_eic)
-            gen_domain  = cfg.get("gen_eic",  bzn_eic)
-            col         = cc.upper()
-            print(f"[{col}]")
-
-            print(f"  → A65 load   eic={load_domain}")
-            s_hourly, s_raw = fetch_load(load_domain, start_date, end_date)
-            if s_hourly is not None:
-                s_hourly = s_hourly[s_hourly.index < cutoff_naive]
-                load_cols[col]     = s_hourly
-                raw_load_cols[col] = s_raw[s_raw.index < cutoff_naive]
-                print(f"     ✓ {load_cols[col].notna().sum()} 有效值(1h) | "
-                      f"{raw_load_cols[col].notna().sum()} 原始点")
-            else:
-                print(f"     [WARN] 无负荷数据")
-
-            print(f"  → A75 gen    in_Domain={gen_domain}")
-            hourly_dict, raw_dict = fetch_generation(gen_domain, start_date, end_date)
-            result = build_generation_result(hourly_dict)
-
-            if raw_dict:
-                raw_gen_by_country[col] = {
-                    k: v[v.index < cutoff_naive] for k, v in raw_dict.items()
-                }
-
-            for field, target_dict, lbl in [
-                ("solar", solar_cols, "solar"),
-                ("wind",  wind_cols,  "wind"),
-            ]:
-                s = result.get(field)
-                if s is not None:
-                    target_dict[col] = s[s.index < cutoff_naive]
-                    print(f"     ✓ {lbl:<8} {target_dict[col].notna().sum()} 有效值")
-                else:
-                    print(f"     [WARN] {lbl} 无数据")
-
-
-            gen_df: pd.DataFrame = result.get("generation", pd.DataFrame())
-            if not gen_df.empty:
-                gen_df = gen_df[gen_df.index < cutoff_naive]
-                for cat in gen_df.columns:
-                    for dt, val in gen_df[cat].items():
-                        gen_rows.append({
-                            "Date":     _fmt_dt(dt),
-                            "country":  col,
-                            "category": cat,
-                            "value":    val,
-                        })
-                print(f"     ✓ generation {len(gen_df.columns)} 类型, {len(gen_df)} 行")
-            flush(load=load_cols, solar=solar_cols, wind=wind_cols, gen_rows=gen_rows,
-                  raw_load=raw_load_cols, raw_gen=raw_gen_by_country)   # 抓完一个国家就保存
-            print()
-
-        store.write_manifest(DATA_DIR)
-        return
-
-    # ── incremental / full 分支 ──────────────────────────────
+    do_price     = args.mode in ("incremental", "full", "price_only")
+    do_load_gen  = args.mode in ("incremental", "full", "gen_load")
     print(f"国家: {[c.upper() for c in countries_to_run]}\n")
 
-    price_cols:    dict[str, pd.Series] = {}
-    load_cols:     dict[str, pd.Series] = {}
-    solar_cols:    dict[str, pd.Series] = {}
-    wind_cols:     dict[str, pd.Series] = {}
-    gen_rows:      list[dict]           = []
+    def work(cc: str) -> dict:
+        return process_country(cc, start_date, end_date, cutoff_naive, do_price, do_load_gen)
 
-    raw_price_cols:     dict[str, pd.Series]            = {}
-    raw_load_cols:      dict[str, pd.Series]            = {}
-    raw_gen_by_country: dict[str, dict[str, pd.Series]] = {}
+    # 抓取在线程里并行，保存只在这里（主线程）一个国家一个国家地做：抓完一个存一个，也不会有两个线程同时写文件
+    failed: list[str] = []
+    with ThreadPoolExecutor(max_workers=max(1, COUNTRY_WORKERS)) as ex:
+        futs = {ex.submit(capture, work, cc): cc for cc in countries_to_run}
+        for fut in as_completed(futs):
+            cc = futs[fut]
+            try:
+                out, lines = fut.result()
+            except Exception as e:                       # 某个国家出了意外错误：记下来，不影响别的国家
+                print(f"[FAIL] {cc.upper()}: {store.redact(e)}\n")
+                failed.append(cc.upper())
+                continue
+            for line in lines:
+                print(line)
+            flush(**out)
+            print()
 
-    for cc in countries_to_run:
-        cfg         = COUNTRY_CONFIG[cc]
-        bzn_eic     = cfg["bzn_eic"]
-        load_domain = cfg.get("load_eic", bzn_eic)
-        gen_domain  = cfg.get("gen_eic",  bzn_eic)
-        col         = cc.upper()
+    print("=" * 62)
+    store.write_manifest(DATA_DIR)
+    print(f"完成！{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}" + (f"  失败的国家: {failed}" if failed else ""))
+    print("=" * 62)
+    if failed:
+        sys.exit(1)
 
-        print(f"[{col}]")
 
+def process_country(cc: str, start_date: str, end_date: str, cutoff_naive: pd.Timestamp,
+                    do_price: bool, do_load_gen: bool) -> dict:
+    """抓一个国家的数据（价格 / 负荷 / 发电），返回可以直接交给 flush() 的各类缓存。只抓取，不写文件。"""
+    cfg         = COUNTRY_CONFIG[cc]
+    bzn_eic     = cfg["bzn_eic"]
+    load_domain = cfg.get("load_eic", bzn_eic)
+    gen_domain  = cfg.get("gen_eic",  bzn_eic)
+    col         = cc.upper()
+    out = {"price": {}, "load": {}, "solar": {}, "wind": {}, "gen_rows": [],
+           "raw_price": {}, "raw_load": {}, "raw_gen": {}}
+
+    print(f"[{col}]")
+
+    if do_price:
         print(f"  → A44 price  eic={bzn_eic}")
         s_hourly, s_raw = fetch_price(bzn_eic, start_date, end_date)
         if s_hourly is not None:
             s_hourly = s_hourly[s_hourly.index < cutoff_naive]
-            price_cols[col]     = s_hourly
-            raw_price_cols[col] = s_raw[s_raw.index < cutoff_naive]
-            print(f"     ✓ {price_cols[col].notna().sum()} 有效值(1h) | "
-                  f"{raw_price_cols[col].notna().sum()} 原始点")
+            out["price"][col]     = s_hourly
+            out["raw_price"][col] = s_raw[s_raw.index < cutoff_naive]
+            print(f"     ✓ {out['price'][col].notna().sum()} 有效值(1h) | "
+                  f"{out['raw_price'][col].notna().sum()} 原始点")
         else:
             print(f"     [WARN] 无价格数据")
 
+    if do_load_gen:
         print(f"  → A65 load   eic={load_domain}")
         s_hourly, s_raw = fetch_load(load_domain, start_date, end_date)
         if s_hourly is not None:
             s_hourly = s_hourly[s_hourly.index < cutoff_naive]
-            load_cols[col]     = s_hourly
-            raw_load_cols[col] = s_raw[s_raw.index < cutoff_naive]
-            print(f"     ✓ {load_cols[col].notna().sum()} 有效值(1h) | "
-                  f"{raw_load_cols[col].notna().sum()} 原始点")
+            out["load"][col]     = s_hourly
+            out["raw_load"][col] = s_raw[s_raw.index < cutoff_naive]
+            print(f"     ✓ {out['load'][col].notna().sum()} 有效值(1h) | "
+                  f"{out['raw_load'][col].notna().sum()} 原始点")
         else:
             print(f"     [WARN] 无负荷数据")
 
@@ -879,28 +853,22 @@ def main():
         result = build_generation_result(hourly_dict)
 
         if raw_dict:
-            raw_gen_by_country[col] = {
-                k: v[v.index < cutoff_naive] for k, v in raw_dict.items()
-            }
+            out["raw_gen"][col] = {k: v[v.index < cutoff_naive] for k, v in raw_dict.items()}
 
-        for field, target_dict, lbl in [
-            ("solar", solar_cols, "solar"),
-            ("wind",  wind_cols,  "wind"),
-        ]:
+        for field, lbl in (("solar", "solar"), ("wind", "wind")):
             s = result.get(field)
             if s is not None:
-                target_dict[col] = s[s.index < cutoff_naive]
-                print(f"     ✓ {lbl:<8} {target_dict[col].notna().sum()} 有效值")
+                out[field][col] = s[s.index < cutoff_naive]
+                print(f"     ✓ {lbl:<8} {out[field][col].notna().sum()} 有效值")
             else:
                 print(f"     [WARN] {lbl} 无数据")
-
 
         gen_df: pd.DataFrame = result.get("generation", pd.DataFrame())
         if not gen_df.empty:
             gen_df = gen_df[gen_df.index < cutoff_naive]
             for cat in gen_df.columns:
                 for dt, val in gen_df[cat].items():
-                    gen_rows.append({
+                    out["gen_rows"].append({
                         "Date":     _fmt_dt(dt),
                         "country":  col,
                         "category": cat,
@@ -908,14 +876,7 @@ def main():
                     })
             print(f"     ✓ generation {len(gen_df.columns)} 类型, {len(gen_df)} 行")
 
-        flush(price=price_cols, load=load_cols, solar=solar_cols, wind=wind_cols, gen_rows=gen_rows,
-              raw_price=raw_price_cols, raw_load=raw_load_cols, raw_gen=raw_gen_by_country)   # 抓完一个国家就保存
-        print()
-
-    print("=" * 62)
-    store.write_manifest(DATA_DIR)
-    print(f"完成！{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    print("=" * 62)
+    return out
 
 
 if __name__ == "__main__":

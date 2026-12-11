@@ -141,7 +141,7 @@ const $ = id => document.getElementById(id);
 const URLQ = new URLSearchParams(location.search);
 const qget = (k, ok) => { const v = URLQ.get(k); return v != null && ok(v) ? v : null; };
 function syncUrl() {
-  try { const p = new URLSearchParams(); for (const [k, v] of Object.entries({ site: state.site, year: state.year, freq: state.freq, loss: state.loss || "", tol: state.tol, sp: state.sp === 95 ? "" : state.sp, thr: state.thr.EB || "", op: state.op.EB === "le" ? "" : state.op.EB, thrA: state.thr.AXPO === 5.25 ? "" : (state.thr.AXPO || "0"), opA: state.op.AXPO === "lt" ? "" : state.op.AXPO })) if (v) p.set(k, v);
+  try { const p = new URLSearchParams(); for (const [k, v] of Object.entries({ site: state.site, year: state.year, freq: state.freq, loss: state.loss || "", tol: state.tol, sp: state.sp === 95 ? "" : state.sp, thr: state.thr.EB || "", op: state.op.EB === "lt" ? "" : state.op.EB, thrA: state.thr.AXPO === 5.25 ? "" : (state.thr.AXPO || "0"), opA: state.op.AXPO === "lt" ? "" : state.op.AXPO })) if (v) p.set(k, v);
     history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* the address bar is only a convenience */ }
 }
 const state = {
@@ -151,9 +151,9 @@ const state = {
   loss: +(qget("loss", v => v.trim() !== "" && Number.isFinite(+v) && +v >= 0 && +v < 100) ?? 0),   // optional loss applied to the vcom theoretical production (workbook: 1.8 %)
   tol: +(qget("tol", v => v.trim() !== "" && Number.isFinite(+v)) ?? 1),     // per-site, per-15-min threshold (workbook default 1 MWh)
   sp: +(qget("sp", v => v.trim() !== "" && Number.isFinite(+v) && +v >= 0 && +v <= 100) ?? 95),   // setpoint threshold (%) for the "uncurtailed" statistics
-  // economic curtailment price threshold (EUR/MWh) and condition, set per group: EB workbook "price <= 0", AXPO workbook "price < 5.25"
+  // economic curtailment price threshold (EUR/MWh) and condition, set per group: EB "price < 0" (EB gives a reference > 0 when the DA price is exactly 0), AXPO workbook "price < 5.25"
   thr: { EB: +(qget("thr", v => v.trim() !== "" && Number.isFinite(+v)) ?? 0), AXPO: +(qget("thrA", v => v.trim() !== "" && Number.isFinite(+v)) ?? 5.25) },
-  op: { EB: qget("op", v => v === "lt" || v === "le") || "le", AXPO: qget("opA", v => v === "lt" || v === "le") || "lt" },   // "le": price <= threshold, "lt": price < threshold
+  op: { EB: qget("op", v => v === "lt" || v === "le") || "lt", AXPO: qget("opA", v => v === "lt" || v === "le") || "lt" },   // "le": price <= threshold, "lt": price < threshold
 };
 // Economic curtailment applies when the day-ahead price is below (or equal to) the threshold; an empty price counts as 0, as in the workbook.
 const grpOf = site => EB_SITES.includes(site) ? "EB" : "AXPO";

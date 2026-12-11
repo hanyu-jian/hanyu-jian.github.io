@@ -235,3 +235,123 @@
   }
 
 })();
+
+/**
+ * URL state — mirrors every control on the page into the address bar and restores it on load.
+ *
+ *   price-intraday.html?idaYear=2025&idaFreq=daily&idaSel=ida1
+ *
+ * Handles <select>, <input> (text/date/number/range), single checkboxes, checkbox groups
+ * (value = checked items, omitted when all are checked), radio groups and button groups
+ * (.btn-group-*, value = the active button's data-* value or label). Key = element id (radio: name).
+ * Controls that are filled in later (after data loads) are restored as soon as they exist.
+ * Unknown/invalid values are ignored. Other query parameters are left untouched.
+ */
+(function () {
+  'use strict';
+  const NAV_IDS = /^nav/;
+  const dataVal = b => { for (const a of b.attributes) if (a.name.startsWith('data-')) return a.value; return b.textContent.trim(); };
+  const btnMatches = (b, v) => [...b.attributes].some(a => a.name.startsWith('data-') && a.value === v) || b.textContent.trim() === v;
+
+  function controls() {
+    const list = [], inGroup = new Set();
+    /* checkbox groups */
+    const groups = new Map();
+    document.querySelectorAll('input[type=checkbox][value]').forEach(cb => {
+      const c = cb.parentElement && cb.parentElement.closest('[id]');
+      if (c && !NAV_IDS.test(c.id)) (groups.get(c) || groups.set(c, []).get(c)).push(cb);
+    });
+    groups.forEach((cbs, c) => {
+      if (cbs.length < 2) return;
+      cbs.forEach(cb => inGroup.add(cb));
+      list.push({
+        key: c.id,
+        get: () => { const on = cbs.filter(x => x.checked); return on.length === cbs.length ? '' : on.map(x => x.value).join(','); },
+        set: v => { const want = new Set(v.split(',')); if (!cbs.some(x => want.has(x.value))) return false;
+          cbs.forEach(x => { if (x.checked !== want.has(x.value)) { x.checked = want.has(x.value); x.dispatchEvent(new Event('change', { bubbles: true })); } }); return true; }
+      });
+    });
+    /* radio groups */
+    const radios = {};
+    document.querySelectorAll('input[type=radio][name]').forEach(r => (radios[r.name] = radios[r.name] || []).push(r));
+    Object.entries(radios).forEach(([name, rs]) => {
+      rs.forEach(r => inGroup.add(r));
+      list.push({
+        key: name,
+        get: () => { const r = rs.find(x => x.checked); return r ? r.value : ''; },
+        set: v => { const r = rs.find(x => x.value === v); if (!r) return false; if (!r.checked) r.click(); return true; }
+      });
+    });
+    /* button groups */
+    document.querySelectorAll('[id][class*="btn-group"]').forEach(g => {
+      if (NAV_IDS.test(g.id)) return;
+      const bs = () => [...g.querySelectorAll('button')];
+      list.push({
+        key: g.id,
+        get: () => { const a = bs().find(b => b.classList.contains('active')); return a ? dataVal(a) : ''; },
+        set: v => { const b = bs().find(x => btnMatches(x, v)); if (!b) return false; if (!b.classList.contains('active')) b.click(); return true; }
+      });
+    });
+    /* selects and inputs */
+    document.querySelectorAll('select[id], input[id]').forEach(el => {
+      if (NAV_IDS.test(el.id) || inGroup.has(el)) return;
+      const t = (el.type || '').toLowerCase();
+      if (['button', 'submit', 'reset', 'file', 'hidden', 'password', 'radio'].includes(t)) return;
+      if (t === 'checkbox') {
+        list.push({ key: el.id, get: () => (el.checked ? '1' : '0'),
+          set: v => { const on = v === '1'; if (el.checked !== on) { el.checked = on; el.dispatchEvent(new Event('change', { bubbles: true })); } return true; } });
+        return;
+      }
+      list.push({
+        key: el.id,
+        get: () => (el.disabled ? '' : el.value),
+        set: v => {
+          if (el.disabled) return false;
+          if (el.tagName === 'SELECT' && ![...el.options].some(o => o.value === v)) return false;
+          if (el.value !== v) { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
+          return true;
+        }
+      });
+    });
+    return list;
+  }
+
+  const want = new URLSearchParams(location.search);
+  let restoring = true, seen = new Set(), timer = null;
+
+  function writeUrl() {
+    if (restoring) return;
+    try {
+      const p = new URLSearchParams(location.search);
+      controls().forEach(c => { seen.add(c.key); const v = c.get(); if (v !== '' && v != null) p.set(c.key, v); else p.delete(c.key); });
+      const q = p.toString();
+      history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + location.hash);
+    } catch (e) { /* the address bar is only a convenience */ }
+  }
+  const scheduleWrite = () => { clearTimeout(timer); timer = setTimeout(writeUrl, 150); };
+
+  function start() {
+    ['change', 'input', 'click'].forEach(ev => document.addEventListener(ev, () => setTimeout(scheduleWrite, 30), true));
+    const requested = [...want.keys()];
+    const attempts = {};
+    let ticks = 0, quiet = 0;
+    const finish = () => { restoring = false; clearInterval(iv); writeUrl(); };
+    ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, e => { if (restoring && e.isTrusted) finish(); }, true));
+    const iv = setInterval(() => {
+      ticks++;
+      const byKey = {}; controls().forEach(c => { byKey[c.key] = c; });
+      let ok = true;
+      requested.forEach(k => {
+        const c = byKey[k]; if (!c) { ok = false; return; }
+        if (c.get() === want.get(k)) return;
+        if ((attempts[k] = (attempts[k] || 0) + 1) > 8) return;      // give up on this one
+        if (!c.set(want.get(k))) ok = false;
+      });
+      quiet = ok ? quiet + 1 : 0;
+      if (quiet >= 6 || ticks > 80 || !requested.length) finish();   // stable for ~1.5 s, or 20 s max
+    }, 250);
+    if (!requested.length) finish();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();

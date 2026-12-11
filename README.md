@@ -75,11 +75,11 @@ data/
 | 装机容量 | 每月 1 号 05:00 UTC 之后一次 |
 | 完整同步（含很大、前端不读的 15 分钟发电文件） | 每天 03:30 UTC 之后一次 |
 
-节奏可用环境变量调整（`POLL_*_MIN`，见 `deploy/.env.example`）。每次只上传有变化的文件；一次发电 + 负荷更新大约上传 150 MB（当年的文件整个重传），默认每 30 分钟一次，约 7 GB/天。
+各任务的抓取内容、时间范围、并行方式、运维命令见 **`py/fetch/README.md`**。节奏可用环境变量调整（`POLL_*_MIN`，见 `deploy/.env.example`）。ENTSO-E 单个请求要十几秒，发电 + 负荷按国家 / 发电类型并行抓取（默认 2 国 × 5 类型同时），13 个国家一轮约 10 分钟（顺序抓要约 90 分钟）；每抓完一个国家就保存一次，超时或出错不会丢掉已经抓完的国家。每次只上传有变化的文件；一次发电 + 负荷更新大约上传 150 MB（当年的文件整个重传），默认每 30 分钟一次，约 7 GB/天。
 
 **部署（在服务器上）**
 ```bash
-# 1. 只取程序文件（不用下载 1 GB 多的数据；私有仓库需要先配置 git 凭据或 deploy key）
+# 1. 只取程序文件（不用下载 1 GB 多的数据；私有仓库用只读 deploy key：ssh-keygen 生成，公钥加到仓库 Settings → Deploy keys，不勾写权限）
 git clone --filter=blob:none --sparse https://github.com/hanyu-jian/hanyu-jian.github.io.git market-data
 cd market-data && git sparse-checkout set py deploy Dockerfile .dockerignore
 
@@ -91,18 +91,19 @@ mkdir -p /srv/entsoe-data
 docker compose -f deploy/docker-compose.yml up -d --build
 docker compose -f deploy/docker-compose.yml logs -f
 ```
-第一次启动会先从 R2 拉数据（1.3 GB），然后立刻跑一轮全部任务。状态在 `/srv/entsoe-data/poller_status.json`（各任务上次运行 / 成功的时间）。
+如果服务器上已有别的 compose 项目（例如另一个也放在名为 `deploy` 的目录里），所有 `docker compose` 命令都加 `-p market-poller`，把本程序隔离成独立项目。
+第一次启动会先从 R2 拉数据（1.3 GB），然后立刻跑一轮全部任务；之后重启会按 `poller_status.json` 里记录的上次运行时间接着原来的节奏。状态在 `/srv/entsoe-data/poller_status.json`（各任务上次运行 / 成功的时间）。
 
 **手动补数据 / 重抓**（容器里执行，数据在同一个挂载目录）
 ```bash
-# 只跑指定的几项并同步（跑之前会先从 R2 拉数据）
+# 只跑指定的几项并同步（跑之前会先从 R2 拉数据；本地已经是最新的可以加 --no-pull）
 docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/poller/entsoe_poller.py --once imbalance price gen_load
 # 重抓全部历史（会补回早先在冬令时回拨日丢掉的那一小时），之后做一次完整同步
 docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/fetch/entsoe/fetch_entsoe.py --mode full
 docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/fetch/entsoe/fetch_imbalance.py --mode full
 docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/poller/entsoe_poller.py --once full_sync --no-pull
 ```
-增量模式默认只回看最近 7 天；如果服务器停了超过 7 天，先手动补一次（上面的 `--mode full`，或 `--start/--end` 指定日期）。
+增量模式默认只回看最近 7 天；如果服务器停了超过 7 天，先手动补一次（上面的 `--mode full`，或 `--start/--end` 指定日期）。注意 `fetch_entsoe.py` 的 `price_only`、`gen_load` 模式不带 `--start` 时默认从 2024-01-01 全量拉取，定时程序已经带了 `--start`，手动运行时要自己加。
 
 **搬到新服务器**：在新机器上按上面部署、填同样的 `.env`（第一次启动会从 R2 拉全部数据），确认日志正常后，**再停掉旧服务器上的容器**——同一时间只能有一个在写 R2。
 

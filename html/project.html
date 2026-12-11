@@ -772,13 +772,13 @@ function featureCountryName(feature) {
     return null;
 }
 
-/* Label position tweaks (SVG units from the country centre; a leader line is drawn) so the crowded Balkans stay readable */
-const LABEL_OFFSET = {
-    Hungary:    [-34, -16, 'end'],
-    Romania:    [ 36, -22, 'start'],
-    Serbia:     [-38,   8, 'end'],
-    Montenegro: [-38,  22, 'end'],
-    Malta:      [  0,  14]
+/* Labels sit inside each country. Small nudges [dx, dy] (SVG units from the centroid) and font size keep them clear of the markers */
+const LABEL_TWEAK = {
+    Hungary:    { d: [-4, 5],  fs: 6.5 },
+    Romania:    { d: [14, 7],  fs: 7 },
+    Serbia:     { d: [-1, 9],  fs: 5.5 },
+    Montenegro: { d: [ 5, 14], fs: 4 },
+    Malta:      { d: [ 0, 9],  fs: 6 }
 };
 
 /* ─── Build Europe SVG ─── */
@@ -821,18 +821,14 @@ function buildEuropeMap() {
         const ctr = getFeatureCentroid(f);
         if (ctr) {
             let [cx, cy] = lonlatToXY(ctr[0], ctr[1]);
-            const off = LABEL_OFFSET[cn];
-            let anchor = 'middle';
-            if (off) {
-                const lx = cx + off[0], ly = cy + off[1];
-                html += `<path class="leader" d="M ${cx.toFixed(1)},${cy.toFixed(1)} L ${lx.toFixed(1)},${ly.toFixed(1)}"/>`;
-                cx = lx; cy = ly; anchor = off[2] || 'middle';
-            }
+            const tw = LABEL_TWEAK[cn] || {}, fs = tw.fs || 7;
+            if (tw.d) { cx += tw.d[0]; cy += tw.d[1]; }
+            const cls = isSelected ? ' sel' : '';
             html += `
-                <text class="map-lbl${isSelected && !off ? ' sel' : ''}" x="${cx.toFixed(1)}" y="${(cy-1).toFixed(1)}" text-anchor="${anchor}"
-                    font-size="7" font-weight="800" fill="${isSelected && !off ? '#fff' : '#18384f'}">${cn}</text>
-                <text class="map-lbl map-lbl-mw${isSelected && !off ? ' sel' : ''}" x="${cx.toFixed(1)}" y="${(cy+7).toFixed(1)}" text-anchor="${anchor}"
-                    font-size="6" fill="${isSelected && !off ? '#dbe7f2' : '#2a5a7a'}">${totalMW} MW</text>`;
+                <text class="map-lbl${cls}" x="${cx.toFixed(1)}" y="${(cy-1).toFixed(1)}" text-anchor="middle"
+                    font-size="${fs}" font-weight="800" fill="${isSelected ? '#fff' : '#18384f'}">${cn}</text>
+                <text class="map-lbl map-lbl-mw${cls}" x="${cx.toFixed(1)}" y="${(cy+fs).toFixed(1)}" text-anchor="middle"
+                    font-size="${(fs*0.85).toFixed(1)}" fill="${isSelected ? '#dbe7f2' : '#2a5a7a'}">${totalMW} MW</text>`;
         }
         projects.forEach(p => {
             const [mx, my] = lonlatToXY(p.coord[0], p.coord[1]);

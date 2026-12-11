@@ -141,7 +141,7 @@ const $ = id => document.getElementById(id);
 const URLQ = new URLSearchParams(location.search);
 const qget = (k, ok) => { const v = URLQ.get(k); return v != null && ok(v) ? v : null; };
 function syncUrl() {
-  try { const p = new URLSearchParams(); for (const [k, v] of Object.entries({ site: state.site, year: state.year, freq: state.freq, loss: state.loss || "", tol: state.tol, sp: state.sp === 95 ? "" : state.sp, thr: state.thr || "", op: state.op === "le" ? "" : state.op })) if (v) p.set(k, v);
+  try { const p = new URLSearchParams(); for (const [k, v] of Object.entries({ site: state.site, year: state.year, freq: state.freq, loss: state.loss || "", tol: state.tol, sp: state.sp === 95 ? "" : state.sp, thr: state.thr.EB || "", op: state.op.EB === "le" ? "" : state.op.EB, thrA: state.thr.AXPO === 5.25 ? "" : (state.thr.AXPO || "0"), opA: state.op.AXPO === "lt" ? "" : state.op.AXPO })) if (v) p.set(k, v);
     history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* the address bar is only a convenience */ }
 }
 const state = {
@@ -151,11 +151,13 @@ const state = {
   loss: +(qget("loss", v => v.trim() !== "" && Number.isFinite(+v) && +v >= 0 && +v < 100) ?? 0),   // optional loss applied to the vcom theoretical production (workbook: 1.8 %)
   tol: +(qget("tol", v => v.trim() !== "" && Number.isFinite(+v)) ?? 1),     // per-site, per-15-min threshold (workbook default 1 MWh)
   sp: +(qget("sp", v => v.trim() !== "" && Number.isFinite(+v) && +v >= 0 && +v <= 100) ?? 95),   // setpoint threshold (%) for the "uncurtailed" statistics
-  thr: +(qget("thr", v => v.trim() !== "" && Number.isFinite(+v)) ?? 0),     // economic curtailment price threshold (EUR/MWh; workbook: 0)
-  op: qget("op", v => v === "lt" || v === "le") || "le",                      // "le": price <= threshold, "lt": price < threshold (workbook: <=)
+  // economic curtailment price threshold (EUR/MWh) and condition, set per group: EB workbook "price <= 0", AXPO workbook "price < 5.25"
+  thr: { EB: +(qget("thr", v => v.trim() !== "" && Number.isFinite(+v)) ?? 0), AXPO: +(qget("thrA", v => v.trim() !== "" && Number.isFinite(+v)) ?? 5.25) },
+  op: { EB: qget("op", v => v === "lt" || v === "le") || "le", AXPO: qget("opA", v => v === "lt" || v === "le") || "lt" },   // "le": price <= threshold, "lt": price < threshold
 };
 // Economic curtailment applies when the day-ahead price is below (or equal to) the threshold; an empty price counts as 0, as in the workbook.
-const econHit = pr => { const p = pr === undefined ? 0 : pr; return state.op === "lt" ? p < state.thr : p <= state.thr; };
+const grpOf = site => EB_SITES.includes(site) ? "EB" : "AXPO";
+const econHit = (pr, grp) => { const p = pr === undefined ? 0 : pr; return state.op[grp] === "lt" ? p < state.thr[grp] : p <= state.thr[grp]; };
 let chart = null, chartFull = null, price = null, params = {}, data = {}, notes = {}, cache = {};
 
 /* ── Loading ─────────────────────────────────────────────── */
@@ -233,7 +235,7 @@ async function load() {
 
 /* ── Calculation (one record per 15-min interval of a site) ── */
 function computeSite(site, year) {
-  const ck = site + year + "|" + state.loss + "|" + state.thr + "|" + state.op + "|" + state.sp; if (cache[ck]) return cache[ck];
+  const ck = site + year + "|" + state.loss + "|" + JSON.stringify(state.thr) + "|" + JSON.stringify(state.op) + "|" + state.sp; if (cache[ck]) return cache[ck];
   const d = data[site], P = params[site], recs = [], eb = EB_SITES.includes(site);   // AXPO sites have no EB reference
   let last = ""; for (const k of d.me.keys()) if (k > last) last = k;            // the workbook only has rows up to the last meter reading
   const keys = new Set([...d.th.keys(), ...d.me.keys()]);
@@ -247,7 +249,7 @@ function computeSite(site, year) {
     const M = d.me.get(k) || 0;                            // vcom theoretical production already includes the DC-to-AC limit; blank = 0
     const inp = d.inp.get(k) || {};
     const ref = inp.ref || 0, af = inp.af || 0, mt = inp.mt || 0, ic = inp.ic || 0;   // ic = intraday curtailment by AXPO (AXPO sites only)
-    const econ = econHit(price.get(k)) ? W : 0;                                   // economic curtailment = W while the price is below (<=) the threshold
+    const econ = econHit(price.get(k), grpOf(site)) ? W : 0;                                   // economic curtailment = W while the price is below (<=) the threshold
     const sp = d.inv.get(k);
     const U = sp === undefined ? 0 : (W <= sp * P.cap / 100 ? 0 : W - sp * P.cap / 100);   // inverter actions (MWh)
     const rem = sp > state.sp ? 0 : W - af - mt - ic - M - econ;               // an empty setpoint is not > threshold -> calculated
@@ -389,8 +391,8 @@ const GC = { gap: ["BY", "BZ", "CA"], gapRef: ["CC", "CD", "CE"] };   // extra c
 const GAP_COLS = [...GC.gap, ...GC.gapRef];
 GAP_COLS.forEach(c => { TPL.dataStyle[c] = 34; TPL.subStyle[c] = 52; TPL.monStyle[c] = 52; });
 const IC = ["ZA", "ZB"], IC_SPACER = "ZC";   // AXPO only: group "Intraday curtailment by AXPO" (an input), placed after the maintenance group
-const EXPORTS = { EB: { sites: EB_SITES, keys: ["KAZ", "SZU", "SZELES"], ic: false, file: "ID_curtailment_checking_for_EB_consideration" },
-  AXPO: { sites: AXPO_SITES, keys: ["PUT", "SER"], ic: true, file: "ID_curtailment_checking_for_AXPO_consideration" } };
+const EXPORTS = { EB: { grp: "EB", sites: EB_SITES, keys: ["KAZ", "SZU", "SZELES"], ic: false, file: "ID_curtailment_checking_for_EB_consideration" },
+  AXPO: { grp: "AXPO", sites: AXPO_SITES, keys: ["PUT", "SER"], ic: true, file: "ID_curtailment_checking_for_AXPO_consideration" } };
 let EXP = EXPORTS.EB, SUM_COLS = [];
 const gapSlot = c => Math.max(GC.gap.indexOf(c), GC.gapRef.indexOf(c));
 function setLayout(key) {
@@ -441,7 +443,7 @@ function calcRow(i, key, irr, lastKey, priceCut) {
     if (sp !== undefined) R[g("sp")] = sp;
     if (me !== undefined) R[g("me")] = me;
     const lim = sp === undefined ? 0 : (w <= sp * P.cap / 100 ? 0 : w - P.cap * sp / 100);
-    const econ = econHit(pr) ? w : 0;
+    const econ = econHit(pr, EXP.grp) ? w : 0;
     const rem = sp !== undefined && sp > state.sp ? 0 : w - (inp.af || 0) - (inp.mt || 0) - ic - (me || 0) - econ;
     const chk = rem > tol ? "check" : "", flag = chk === "check" ? rem : "";
     if (chk) any = true;
@@ -528,7 +530,7 @@ function dataSpecs() {
       { c: g("ref"), s: st(g("ref")) }, { c: g("sp"), s: st(g("sp")) },
       { c: g("u"), s: st(g("u")), f: r => { const sp = g("sp") + r, w = g("w") + r, cap = `$${g("u")}$6`; return `IF(${sp}="",0,(${w}<=(${sp}*${cap}/100))*0+(${w}>(${sp}*${cap}/100))*(-${cap}*${sp}/100+${w}))`; } },
       { c: g("af"), s: st(g("af")) }, { c: g("mt"), s: st(g("mt")) }, { c: g("me"), s: st(g("me")) },
-      { c: g("econ"), s: st(g("econ")), f: r => `IF(AY${r}${state.op === "lt" ? "<" : "<="}${state.thr},${g("w")}${r},0)` },
+      { c: g("econ"), s: st(g("econ")), f: r => `IF(AY${r}${state.op[EXP.grp] === "lt" ? "<" : "<="}${state.thr[EXP.grp]},${g("w")}${r},0)` },
       { c: g("pct"), s: st(g("pct")), f: r => `IFERROR(IF(${g("flag")}${r}="",0,${g("flag")}${r})/${g("w")}${r},"")` },
       { c: g("rem"), s: st(g("rem")), f: r => `IF(${g("sp")}${r}>${state.sp},0,${g("w")}${r}-${g("af")}${r}-${g("mt")}${r}${icRef(r)}-${g("me")}${r}-${g("econ")}${r})` },
       { c: g("chk"), s: st(g("chk")), f: r => `IF(${g("rem")}${r}>${g("chk")}$5,"check","")` },
@@ -634,7 +636,8 @@ $("xlsxBtn").onclick = exportXlsx("EB");
 $("xlsxBtnAxpo").onclick = exportXlsx("AXPO");
 
 /* ── Controls ────────────────────────────────────────────── */
-function render() { syncUrl(); renderChart(); renderFullChart(); renderTable(); renderStatus(); }
+let syncEconInputs = () => {};
+function render() { syncEconInputs(); syncUrl(); renderChart(); renderFullChart(); renderTable(); renderStatus(); }
 function buildControls() {
   const names = [["ALL", "All sites"], ["EB", "EB (3 sites)"], ["AXPO", "AXPO (2 sites)"], ...SITES.map(s => [s, `${s} · ${EB_SITES.includes(s) ? "EB" : "AXPO"}`])];
   $("sites").innerHTML = names.map(([v, l]) => `<button data-site="${v}" class="${v === state.site ? "active" : ""}">${l}</button>`).join("");
@@ -647,10 +650,12 @@ function buildControls() {
   $("paramRow").innerHTML = `<th class="param"></th>` + COLS.map(c => PARAMS[c[0]] ? `<th class="param"><span class="plabel">${PARAMS[c[0]][0]}</span><span style="display:inline-flex;gap:4px;align-items:center">${c[0] === "econ" ? `<select class="ctrl-select" id="op" style="height:32px;padding:0 4px" title="Economic curtailment when day-ahead price is below (or equal to) the amount"><option value="le">&lt;=</option><option value="lt">&lt;</option></select>` : ""}<input class="pinput" id="${PARAMS[c[0]][1]}" type="number" step="0.1"></span></th>` : `<th class="param"></th>`).join("");
   $("loss").value = state.loss;
   $("loss").oninput = e => { const v = parseFloat(e.target.value); if (Number.isFinite(v) && v >= 0 && v < 100) { state.loss = v; render(); } };
-  $("thr").value = state.thr;
-  $("thr").oninput = e => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) { state.thr = v; render(); } };
-  $("op").value = state.op;
-  $("op").onchange = e => { state.op = e.target.value; render(); };
+  // one input / condition box above Economic curt.: it edits the group (EB or AXPO) of the selected site(s); with "All sites" both groups keep their own value
+  const econGrp = () => state.site === "ALL" ? null : grpOf(selSites(state.site)[0]);
+  syncEconInputs = () => { const g = econGrp(); $("thr").disabled = $("op").disabled = !g; $("thr").value = g ? state.thr[g] : ""; $("thr").placeholder = g ? "" : "EB / AXPO"; if (g) $("op").value = state.op[g]; };
+  $("thr").oninput = e => { const v = parseFloat(e.target.value), g = econGrp(); if (g && Number.isFinite(v)) { state.thr[g] = v; render(); } };
+  $("op").onchange = e => { const g = econGrp(); if (g) { state.op[g] = e.target.value; render(); } };
+  syncEconInputs();
   $("sp").value = state.sp;
   $("sp").oninput = e => { const v = parseFloat(e.target.value); if (Number.isFinite(v) && v >= 0 && v <= 100) { state.sp = v; render(); } };
   $("tol").value = state.tol;

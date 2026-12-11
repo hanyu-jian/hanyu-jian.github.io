@@ -50,6 +50,12 @@ from pathlib import Path
 import pandas as pd
 import requests
 
+
+def _redact(text) -> str:
+    import re
+    return re.sub(r"(?i)(securityToken=)[^&\s'\"]+", r"\1***", str(text))
+
+
 API_URL = "https://web-api.tp.entsoe.eu/api"
 LOCAL_TZ = "Europe/Brussels"      # Date 标签，与其他 fetch_entsoe 脚本的 ENTSOE_DISPLAY_TZ 相同
 COUNTRIES = {
@@ -117,7 +123,7 @@ def fetch_bytes(params, label):
             break
         except requests.RequestException as e:
             if attempt == 4:
-                sys.exit(f"[ERROR] {label}: {e}")
+                sys.exit(f"[ERROR] {label}: {_redact(e)}")
             time.sleep(2 ** attempt)
     if resp.content[:2] == b"PK":
         with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:

@@ -282,10 +282,10 @@ def _fetch_raw_bytes(params: dict, label: str,
         except requests.RequestException as e:
             if attempt < 4:
                 sleep = 2 ** attempt
-                print(f"      [RETRY] {label} in {sleep}s: {e}")
+                print(f"      [RETRY] {label} in {sleep}s: {store.redact(e)}")
                 time.sleep(sleep)
             else:
-                print(f"      [ERROR] {label}: {e}")
+                print(f"      [ERROR] {label}: {store.redact(e)}")
                 return []
 
     content_type = resp.headers.get("Content-Type", "")

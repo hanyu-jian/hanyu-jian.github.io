@@ -35,6 +35,12 @@ from pathlib import Path
 import pandas as pd
 import requests
 
+
+def _redact(text) -> str:
+    import re
+    return re.sub(r"(?i)(securityToken=)[^&\s'\"]+", r"\1***", str(text))
+
+
 # ─────────────────────────────────────────────────────────────
 # 配置（与主脚本 fetch_entsoe.py 保持一致）
 # ─────────────────────────────────────────────────────────────
@@ -124,13 +130,13 @@ def _get_all_timeseries(base_params: dict, label: str,
                     print(f"      [RETRY] {label} offset={offset} in {sleep}s")
                     time.sleep(sleep)
                 else:
-                    print(f"      [ERROR] {label} offset={offset}: {e}")
+                    print(f"      [ERROR] {label} offset={offset}: {_redact(e)}")
                     return all_ts
 
         try:
             root = ET.fromstring(resp.content)
         except ET.ParseError as e:
-            print(f"      [XML ERROR] {label} offset={offset}: {e}")
+            print(f"      [XML ERROR] {label} offset={offset}: {_redact(e)}")
             break
 
         if "Acknowledgement_MarketDocument" in root.tag:

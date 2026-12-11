@@ -237,120 +237,121 @@
 })();
 
 /**
- * URL state — mirrors every control on the page into the address bar and restores it on load.
+ * URL state — the selection on each page is mirrored into the address bar (history.replaceState: no extra
+ * history entries) and restored from it when the page opens. Same behaviour as the ops pages:
+ *   - short, readable parameter names (below, one table for all pages)
+ *   - a value equal to the page's own default is left out of the URL
+ *   - a missing / invalid parameter is ignored and the default is used
+ *   - other query parameters are left untouched
  *
- *   price-intraday.html?idaYear=2025&idaFreq=daily&idaSel=ida1
+ *   price-intraday.html?year=2025&freq=daily&thr=1
  *
- * Handles <select>, <input> (text/date/number/range), single checkboxes, checkbox groups
- * (value = checked items, omitted when all are checked), radio groups and button groups
- * (.btn-group-*, value = the active button's data-* value or label). Key = element id (radio: name).
- * Controls that are filled in later (after data loads) are restored as soon as they exist.
- * Unknown/invalid values are ignored. Other query parameters are left untouched.
+ * Table: PAGE -> { parameter: control }. A control is an element id, a radio-group name, or an id of a
+ * button group / checkbox group (value = the checked items, left out when all are checked).
+ * Controls that are filled in after data loads are restored as soon as they exist.
+ * To add a parameter, add one line here.
  */
 (function () {
   'use strict';
-  const NAV_IDS = /^nav/;
-  const dataVal = b => { for (const a of b.attributes) if (a.name.startsWith('data-')) return a.value; return b.textContent.trim(); };
-  const btnMatches = (b, v) => [...b.attributes].some(a => a.name.startsWith('data-') && a.value === v) || b.textContent.trim() === v;
+  const PAGE_PARAMS = {
+    'price-overview':   { year: 'yearSelect', freq: 'freqGroupOverview', month: 'monthSelect', countries: 'countryCheckboxes', yoy: 'yoyCountrySelect',
+                          d1a: 'diff1A', d1b: 'diff1B', d2a: 'diff2A', d2b: 'diff2B', d3a: 'diff3A', d3b: 'diff3B' },
+    'capture-price':    { mode: 'modeGroup', freq: 'freqGroup1', year: 'yearSelect', mapfreq: 'mapFreqGroup', mapyear: 'mapYear', quarter: 'mapQuarter',
+                          month: 'mapMonth', negthr: 'negThreshGroup', from: 'tableRangeStart', to: 'tableRangeEnd', thr: 'tableThreshGroup' },
+    'price-spread':     { peak: 'nPeak', valley: 'nValley', tab: 'tab-bar' },
+    'price-intraday':   { year: 'idaYear', freq: 'idaFreq', thr: 'idaSel', uyear: 'selYear', ufrom: 'startMonth', uto: 'endMonth' },
+    'load':             { country: 'maCountryRadio', weekday: 'showWeekday', weekend: 'showWeekend', hfrom: 'maStartHour', hto: 'maEndHour',
+                          month: 'monthSelect', year: 'yearSelect' },
+    'generation-overview': { from: 'monthFrom', to: 'monthTo', year: 'annualYear', countries: 'countryCheckboxes' },
+    'generation-type':  { country: 'countrySelect', type: 'typeSelect', from: 'startMonth', to: 'endMonth' },
+    'capacity':         { year: 'mapYearSel', from: 'startSel', to: 'endSel' },
+    'imbalance':        { countries: 'countryCheckboxes', freq: 'freqGroup1', weekday: 'cbWeekday', weekend: 'cbWeekend', hfrom: 'hourStart', hto: 'hourEnd',
+                          compare: 'compareCountrySelect', a85min: 'a85PriceMin', a85max: 'a85PriceMax', boxmin: 'boxplotPriceMin', boxmax: 'boxplotPriceMax' },
+    'balancing-afrr-capacity': { country: 'afrrCountry', year: 'afrrYear', dir: 'afrrDir', freq: 'afrrFreq', thr: 'afrrSel', hmdir: 'hmDir', hmprod: 'hmProd' }
+  };
+  const page = location.pathname.split('/').pop().replace(/\.html$/, '');
+  const MAP = PAGE_PARAMS[page];
+  if (!MAP) return;
 
-  function controls() {
-    const list = [], inGroup = new Set();
-    /* checkbox groups */
-    const groups = new Map();
-    document.querySelectorAll('input[type=checkbox][value]').forEach(cb => {
-      const c = cb.parentElement && cb.parentElement.closest('[id]');
-      if (c && !NAV_IDS.test(c.id)) (groups.get(c) || groups.set(c, []).get(c)).push(cb);
-    });
-    groups.forEach((cbs, c) => {
-      if (cbs.length < 2) return;
-      cbs.forEach(cb => inGroup.add(cb));
-      list.push({
-        key: c.id,
-        get: () => { const on = cbs.filter(x => x.checked); return on.length === cbs.length ? '' : on.map(x => x.value).join(','); },
-        set: v => { const want = new Set(v.split(',')); if (!cbs.some(x => want.has(x.value))) return false;
-          cbs.forEach(x => { if (x.checked !== want.has(x.value)) { x.checked = want.has(x.value); x.dispatchEvent(new Event('change', { bubbles: true })); } }); return true; }
-      });
-    });
-    /* radio groups */
-    const radios = {};
-    document.querySelectorAll('input[type=radio][name]').forEach(r => (radios[r.name] = radios[r.name] || []).push(r));
-    Object.entries(radios).forEach(([name, rs]) => {
-      rs.forEach(r => inGroup.add(r));
-      list.push({
-        key: name,
-        get: () => { const r = rs.find(x => x.checked); return r ? r.value : ''; },
-        set: v => { const r = rs.find(x => x.value === v); if (!r) return false; if (!r.checked) r.click(); return true; }
-      });
-    });
-    /* button groups */
-    document.querySelectorAll('[id][class*="btn-group"]').forEach(g => {
-      if (NAV_IDS.test(g.id)) return;
-      const bs = () => [...g.querySelectorAll('button')];
-      list.push({
-        key: g.id,
-        get: () => { const a = bs().find(b => b.classList.contains('active')); return a ? dataVal(a) : ''; },
-        set: v => { const b = bs().find(x => btnMatches(x, v)); if (!b) return false; if (!b.classList.contains('active')) b.click(); return true; }
-      });
-    });
-    /* selects and inputs */
-    document.querySelectorAll('select[id], input[id]').forEach(el => {
-      if (NAV_IDS.test(el.id) || inGroup.has(el)) return;
-      const t = (el.type || '').toLowerCase();
-      if (['button', 'submit', 'reset', 'file', 'hidden', 'password', 'radio'].includes(t)) return;
-      if (t === 'checkbox') {
-        list.push({ key: el.id, get: () => (el.checked ? '1' : '0'),
-          set: v => { const on = v === '1'; if (el.checked !== on) { el.checked = on; el.dispatchEvent(new Event('change', { bubbles: true })); } return true; } });
-        return;
+  const eq = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+  const dataVals = b => [...b.attributes].filter(a => a.name.startsWith('data-')).map(a => a.value).concat(b.textContent.trim());
+  const btnVal = b => { for (const a of b.attributes) if (a.name.startsWith('data-')) return a.value; return b.textContent.trim().toLowerCase(); };
+
+  /* find the control behind a table entry (looked up fresh each time: many are built after data loads) */
+  function find(key) {
+    const el = document.getElementById(key) || (key === 'tab-bar' ? document.querySelector('.tab-bar') : null);
+    if (el) {
+      const tag = el.tagName;
+      if (tag === 'SELECT' || tag === 'INPUT') {
+        if (el.type === 'checkbox') return { get: () => (el.checked ? '1' : '0'),
+          set: v => { const on = v === '1'; if (el.checked !== on) { el.checked = on; el.dispatchEvent(new Event('change', { bubbles: true })); } return true; } };
+        return { get: () => (el.disabled ? '' : el.value),
+          set: v => {
+            if (el.disabled || (tag === 'SELECT' && ![...el.options].some(o => o.value === v))) return false;
+            if (el.value !== v) { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
+            return true;
+          } };
       }
-      list.push({
-        key: el.id,
-        get: () => (el.disabled ? '' : el.value),
-        set: v => {
-          if (el.disabled) return false;
-          if (el.tagName === 'SELECT' && ![...el.options].some(o => o.value === v)) return false;
-          if (el.value !== v) { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
-          return true;
-        }
-      });
-    });
-    return list;
+      const cbs = [...el.querySelectorAll('input[type=checkbox][value]')];
+      if (cbs.length > 1) return {
+        get: () => { const on = cbs.filter(x => x.checked); return on.length === cbs.length ? '' : on.map(x => x.value).join(','); },
+        set: v => { const w = new Set(v.split(',')); if (!cbs.some(x => w.has(x.value))) return false;
+          cbs.forEach(x => { if (x.checked !== w.has(x.value)) { x.checked = w.has(x.value); x.dispatchEvent(new Event('change', { bubbles: true })); } }); return true; } };
+      const bs = [...el.querySelectorAll('button')];
+      if (bs.length) return {
+        get: () => { const a = bs.find(b => b.classList.contains('active')); return a ? btnVal(a) : ''; },
+        set: v => { const b = bs.find(x => dataVals(x).some(d => eq(d, v))); if (!b) return false; if (!b.classList.contains('active')) b.click(); return true; } };
+      return null;
+    }
+    const rs = [...document.querySelectorAll('input[type=radio]')].filter(r => r.name === key);   // radio group by name
+    if (rs.length) return {
+      get: () => { const r = rs.find(x => x.checked); return r ? r.value : ''; },
+      set: v => { const r = rs.find(x => x.value === v); if (!r) return false; if (!r.checked) r.click(); return true; } };
+    return null;
   }
 
-  const want = new URLSearchParams(location.search);
-  let restoring = true, seen = new Set(), timer = null;
+  const Q = new URLSearchParams(location.search);
+  const defaults = {};                 // first value each control showed on its own = the page default
+  let restoring = true, timer = null;
 
+  function snapshotDefaults() {
+    Object.entries(MAP).forEach(([p, k]) => { if (p in defaults) return; const c = find(k); const v = c && c.get(); if (v) defaults[p] = v; });
+  }
   function writeUrl() {
     if (restoring) return;
     try {
-      const p = new URLSearchParams(location.search);
-      controls().forEach(c => { seen.add(c.key); const v = c.get(); if (v !== '' && v != null) p.set(c.key, v); else p.delete(c.key); });
-      const q = p.toString();
-      history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + location.hash);
+      const q = new URLSearchParams(location.search);
+      Object.entries(MAP).forEach(([p, k]) => {
+        const c = find(k); if (!c) return;
+        const v = c.get();
+        if (v === '' || v == null || (p in defaults && eq(v, defaults[p]))) q.delete(p); else q.set(p, v);
+      });
+      const s = q.toString();
+      history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + location.hash);
     } catch (e) { /* the address bar is only a convenience */ }
   }
   const scheduleWrite = () => { clearTimeout(timer); timer = setTimeout(writeUrl, 150); };
 
   function start() {
-    ['change', 'input', 'click'].forEach(ev => document.addEventListener(ev, () => setTimeout(scheduleWrite, 30), true));
-    const requested = [...want.keys()];
-    const attempts = {};
-    let ticks = 0, quiet = 0;
-    const finish = () => { restoring = false; clearInterval(iv); writeUrl(); };
+    ['change', 'input', 'click'].forEach(ev => document.addEventListener(ev, () => { if (!restoring) setTimeout(scheduleWrite, 30); }, true));
+    const requested = Object.keys(MAP).filter(p => Q.has(p));
+    const tries = {};
+    let ticks = 0;
+    const finish = () => { snapshotDefaults(); restoring = false; clearInterval(iv); writeUrl(); };
+    // Nothing is written to the URL until the person touches the page (or 20 s pass): until then the controls
+    // are still being filled in by the page itself, and that is when each one's default is recorded.
     ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, e => { if (restoring && e.isTrusted) finish(); }, true));
     const iv = setInterval(() => {
-      ticks++;
-      const byKey = {}; controls().forEach(c => { byKey[c.key] = c; });
-      let ok = true;
-      requested.forEach(k => {
-        const c = byKey[k]; if (!c) { ok = false; return; }
-        if (c.get() === want.get(k)) return;
-        if ((attempts[k] = (attempts[k] || 0) + 1) > 8) return;      // give up on this one
-        if (!c.set(want.get(k))) ok = false;
+      snapshotDefaults();   // before anything is applied: a control fills itself with the page default first
+      requested.forEach(p => {
+        const c = find(MAP[p]); if (!c) return;
+        const want = Q.get(p);
+        if (eq(c.get(), want)) return;
+        if ((tries[p] = (tries[p] || 0) + 1) > 60) return;            // invalid value: give up, keep the default
+        c.set(want);
       });
-      quiet = ok ? quiet + 1 : 0;
-      if (quiet >= 6 || ticks > 80 || !requested.length) finish();   // stable for ~1.5 s, or 20 s max
+      if (++ticks > 80) finish();
     }, 250);
-    if (!requested.length) finish();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();

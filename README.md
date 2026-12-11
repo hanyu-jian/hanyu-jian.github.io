@@ -68,9 +68,10 @@ data/
 
 | 数据 | 节奏 |
 |---|---|
-| 不平衡价 | 每 15 分钟 |
-| 发电 + 负荷（并重建 15 分钟光伏 / 风电） | 每 30 分钟 |
-| 日前价 | 每天布鲁塞尔时间 12:00–15:00 每 10 分钟（价格一般 12:45 前后发布），其余时间每小时 |
+| 不平衡价 | 每 15 分钟，抓昨天 + 今天 |
+| 发电 + 负荷（并重建 15 分钟光伏 / 风电） | 每 30 分钟，抓昨天 + 今天 |
+| 日前价 | 每天布鲁塞尔时间 12:00–15:00 每 10 分钟（价格一般 12:45 前后发布），其余时间每小时；抓昨天到明天 |
+| 补抓（以上三项） | 每 7 天一次，抓最近 8 天，补缺口、吸收 ENTSO-E 事后修正 |
 | aFRR 容量 | 每小时 |
 | 装机容量 | 每月 1 号 05:00 UTC 之后一次 |
 | 完整同步（含很大、前端不读的 15 分钟发电文件） | 每天 03:30 UTC 之后一次 |
@@ -103,7 +104,7 @@ docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/fet
 docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/fetch/entsoe/fetch_imbalance.py --mode full
 docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/poller/entsoe_poller.py --once full_sync --no-pull
 ```
-增量模式默认只回看最近 7 天；如果服务器停了超过 7 天，先手动补一次（上面的 `--mode full`，或 `--start/--end` 指定日期）。注意 `fetch_entsoe.py` 的 `price_only`、`gen_load` 模式不带 `--start` 时默认从 2024-01-01 全量拉取，定时程序已经带了 `--start`，手动运行时要自己加。
+定时程序平时只抓昨天 + 今天，每 7 天补抓最近 8 天；如果服务器停了超过 7 天，先手动补一次（上面的 `--mode full`，或 `--start/--end` 指定日期）。注意 `fetch_entsoe.py` 的 `price_only`、`gen_load` 模式不带 `--start` 时默认从 2024-01-01 全量拉取，定时程序已经带了 `--start`，手动运行时要自己加。
 
 **搬到新服务器**：在新机器上按上面部署、填同样的 `.env`（第一次启动会从 R2 拉全部数据），确认日志正常后，**再停掉旧服务器上的容器**——同一时间只能有一个在写 R2。
 

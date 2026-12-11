@@ -6,9 +6,10 @@
 （本地 data/ 只是工作副本：第一次启动时从 R2 拉下来，丢了也能再拉回来。）
 
 各类数据的节奏（都可以用环境变量改，单位分钟）：
-    imbalance   不平衡价          每 15 分钟                      POLL_IMBALANCE_MIN
-    gen_load    发电 + 负荷       每 30 分钟（并重建 15 分钟的光伏 / 风电）   POLL_GEN_LOAD_MIN
-    price       日前价            每天中午发布窗口（布鲁塞尔时间 12:00–15:00）每 10 分钟，其余时间每小时   POLL_PRICE_WINDOW_MIN / POLL_PRICE_IDLE_MIN
+    imbalance   不平衡价          每 15 分钟，抓昨天 + 今天          POLL_IMBALANCE_MIN / POLL_RECENT_DAYS
+    gen_load    发电 + 负荷       每 30 分钟，抓昨天 + 今天（并重建 15 分钟的光伏 / 风电）   POLL_GEN_LOAD_MIN
+    price       日前价            每天中午发布窗口（布鲁塞尔时间 12:00–15:00）每 10 分钟，其余时间每小时；抓昨天到明天   POLL_PRICE_WINDOW_MIN / POLL_PRICE_IDLE_MIN
+    backfill    补抓              每 7 天一次：把最近 8 天的上面三项再抓一遍（补缺口 / 吸收事后修正）   POLL_BACKFILL_DAYS
     afrr        aFRR 容量         每小时                          POLL_AFRR_MIN
     capacity    装机容量          每月 1 号 05:00 UTC 之后一次
     full_sync   完整同步（含很大、前端不读的 15 分钟发电文件）   每天 03:30 UTC 之后一次
@@ -47,16 +48,30 @@ AFRR_COUNTRIES = ["RO", "HU", "DE", "BG", "GR"]
 BIG_EXCLUDE = [f"{SUBDIR}/generation/*/15min/*"]
 
 PY = sys.executable
-LOOKBACK_DAYS = 7              # 增量回看天数（和 fetch_entsoe 的增量模式一致）
-START_TOKEN = "{LOOKBACK_START}"   # 命令里的占位符，运行时换成"布鲁塞尔今天 - LOOKBACK_DAYS"
+# 抓取窗口（布鲁塞尔当地日期）。抓取脚本的 --end 默认是"昨天"（沿用原来每天跑一次的设定），
+# 实时更新必须显式给：不平衡价 / 发电 / 负荷抓到今天（当天已发布的部分），日前价抓到明天（每天中午发布次日价格）。
+# price_only / gen_load 不带 --start 会从 2024-01-01 全量拉，所以也必须带 --start。
+RECENT_START = "{RECENT_START}"      # 平时：今天 − POLL_RECENT_DAYS（默认 1，即昨天 + 今天）
+BACKFILL_START = "{BACKFILL_START}"  # 每周补抓：今天 − (POLL_BACKFILL_DAYS + 1)（多 1 天作重叠，不留缝）
+TODAY, TOMORROW = "{TODAY}", "{TOMORROW}"
+FE, IMB, B15 = "py/fetch/entsoe/fetch_entsoe.py", "py/fetch/entsoe/fetch_imbalance.py", "py/build/build_15min.py"
+
+
+def window_cmds(start: str) -> dict[str, list[list[str]]]:
+    return {
+        "imbalance": [[PY, IMB, "--mode", "incremental", "--start", start, "--end", TODAY]],
+        "gen_load": [[PY, FE, "--mode", "gen_load", "--start", start, "--end", TODAY], [PY, B15]],
+        "price": [[PY, FE, "--mode", "price_only", "--start", start, "--end", TOMORROW]],
+    }
+
+
+_recent, _backfill = window_cmds(RECENT_START), window_cmds(BACKFILL_START)
 JOBS: dict[str, list[list[str]]] = {
-    "imbalance": [[PY, "py/fetch/entsoe/fetch_imbalance.py", "--mode", "incremental"]],
-    # price_only / gen_load 两个模式默认从 2024-01-01 全量拉，所以必须带 --start，只回看最近几天
-    "gen_load": [[PY, "py/fetch/entsoe/fetch_entsoe.py", "--mode", "gen_load", "--start", START_TOKEN],
-                 [PY, "py/build/build_15min.py"]],
-    "price": [[PY, "py/fetch/entsoe/fetch_entsoe.py", "--mode", "price_only", "--start", START_TOKEN]],
+    **_recent,
     "afrr": [[PY, "py/fetch/entsoe/fetch_afrr_capacity.py", "--country", c] for c in AFRR_COUNTRIES],
     "capacity": [[PY, "py/fetch/entsoe/fetch_capacity.py"]],
+    # 每周一次：把最近 8 天的不平衡价 / 价格 / 发电负荷再抓一遍，补上平时窗口之外的缺口和 ENTSO-E 事后的修正
+    "backfill": _backfill["imbalance"] + _backfill["price"] + _backfill["gen_load"],
 }
 
 
@@ -74,6 +89,7 @@ def intervals() -> dict[str, int]:
         "price_window": env_int("POLL_PRICE_WINDOW_MIN", 10),
         "price_idle": env_int("POLL_PRICE_IDLE_MIN", 60),
         "afrr": env_int("POLL_AFRR_MIN", 60),
+        "backfill": env_int("POLL_BACKFILL_DAYS", 7) * 24 * 60,
     }
 
 
@@ -81,19 +97,23 @@ def due_jobs(now: datetime, last: dict[str, datetime], iv: dict[str, int] | None
     """现在该跑哪些任务（纯函数，方便测试）。now 是带时区的时间；last = {任务: 上次开始时间}，没有记录的任务算"从未跑过"，会立刻跑。"""
     iv = iv or intervals()
     out = []
+    backfill_due = last.get("backfill") is None or now - last["backfill"] >= timedelta(minutes=iv.get("backfill", 7 * 24 * 60))
 
     def older_than(job: str, minutes: int) -> bool:
         t = last.get(job)
         return t is None or now - t >= timedelta(minutes=minutes)
 
-    if older_than("imbalance", iv["imbalance"]):
-        out.append("imbalance")
-    if older_than("gen_load", iv["gen_load"]):
-        out.append("gen_load")
-    local = now.astimezone(BRUSSELS)
-    in_window = 12 <= local.hour < 15                                  # 日前价一般在 CET 12:45 前后发布
-    if older_than("price", iv["price_window"] if in_window else iv["price_idle"]):
-        out.append("price")
+    if backfill_due:                                                   # 每周补抓已经包含了这三项，这一轮就不再单独跑
+        out.append("backfill")
+    else:
+        if older_than("imbalance", iv["imbalance"]):
+            out.append("imbalance")
+        if older_than("gen_load", iv["gen_load"]):
+            out.append("gen_load")
+        local = now.astimezone(BRUSSELS)
+        in_window = 12 <= local.hour < 15                              # 日前价一般在 CET 12:45 前后发布
+        if older_than("price", iv["price_window"] if in_window else iv["price_idle"]):
+            out.append("price")
     if older_than("afrr", iv["afrr"]):
         out.append("afrr")
     utc = now.astimezone(timezone.utc)
@@ -110,14 +130,20 @@ def log(msg: str) -> None:
     print(f"{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}Z {msg}", flush=True)
 
 
-def lookback_start(now: datetime | None = None) -> str:
-    now = now or datetime.now(BRUSSELS)
-    return (now.astimezone(BRUSSELS).date() - timedelta(days=LOOKBACK_DAYS)).isoformat()
+def window_dates(now: datetime | None = None) -> dict[str, str]:
+    """命令里占位符对应的日期（布鲁塞尔当地日期）。"""
+    today = (now or datetime.now(BRUSSELS)).astimezone(BRUSSELS).date()
+    return {
+        RECENT_START: (today - timedelta(days=env_int("POLL_RECENT_DAYS", 1))).isoformat(),
+        BACKFILL_START: (today - timedelta(days=env_int("POLL_BACKFILL_DAYS", 7) + 1)).isoformat(),
+        TODAY: today.isoformat(),
+        TOMORROW: (today + timedelta(days=1)).isoformat(),
+    }
 
 
 def resolve(cmd: list[str], now: datetime | None = None) -> list[str]:
-    start = lookback_start(now)
-    return [start if a == START_TOKEN else a for a in cmd]
+    d = window_dates(now)
+    return [d.get(a, a) for a in cmd]
 
 
 def run_cmd(cmd: list[str]) -> bool:

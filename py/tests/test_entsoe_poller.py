@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "poller"))
 import entsoe_poller as P  # noqa: E402
 
-IV = {"imbalance": 15, "gen_load": 30, "price_window": 10, "price_idle": 60, "afrr": 60}
+IV = {"imbalance": 15, "gen_load": 30, "price_window": 10, "price_idle": 60, "afrr": 60, "backfill": 7 * 24 * 60}
 UTC = timezone.utc
 
 
@@ -14,7 +14,7 @@ def at(s):                       # 'YYYY-MM-DD HH:MM' 当 UTC
 
 
 def all_recent(now, **over):     # 所有周期性任务刚跑过，每月 / 每天的任务今天也已经跑过
-    last = {k: now - timedelta(minutes=1) for k in ("imbalance", "gen_load", "price", "afrr")}
+    last = {k: now - timedelta(minutes=1) for k in ("imbalance", "gen_load", "price", "afrr", "backfill")}
     last["full_sync"] = now - timedelta(minutes=1)
     last["capacity"] = now - timedelta(minutes=1)
     last.update(over)
@@ -23,7 +23,8 @@ def all_recent(now, **over):     # 所有周期性任务刚跑过，每月 / 每
 
 def test_first_start_runs_everything_periodic():
     jobs = P.due_jobs(at("2026-12-09 10:00"), {}, IV)
-    assert {"imbalance", "gen_load", "price", "afrr", "full_sync"} <= set(jobs) and "capacity" not in jobs     # 9 号不跑装机容量
+    assert {"backfill", "afrr", "full_sync"} <= set(jobs) and "capacity" not in jobs     # 9 号不跑装机容量
+    assert not {"imbalance", "gen_load", "price"} & set(jobs)       # 补抓已经包含这三项，第一轮不重复跑
 
 
 def test_intervals_per_job():
@@ -88,13 +89,41 @@ def test_failed_sync_is_reported_not_raised(monkeypatch, tmp_path):
     assert "last_ok" not in status["sync"]
 
 
-def test_price_and_gen_load_only_look_back_a_few_days():
-    """price_only / gen_load 不带 --start 会从 2024-01-01 全量拉；轮询必须只回看最近几天。"""
-    from datetime import datetime
-    now = datetime(2026, 12, 10, 15, 0, tzinfo=P.BRUSSELS)
-    assert P.lookback_start(now) == "2026-12-03"
-    for job in ("price", "gen_load"):
-        fetch = [c for c in P.JOBS[job] if "fetch_entsoe.py" in c[1]][0]
-        resolved = P.resolve(fetch, now)
-        assert "--start" in resolved and resolved[resolved.index("--start") + 1] == "2026-12-03"
-        assert P.START_TOKEN not in resolved
+def test_backfill_weekly_and_replaces_the_regular_three():
+    now = at("2026-12-16 10:00")
+    last = all_recent(now, backfill=now - timedelta(days=7), imbalance=now - timedelta(minutes=30), gen_load=now - timedelta(minutes=40), price=now - timedelta(hours=2))
+    jobs = P.due_jobs(now, last, IV)
+    assert "backfill" in jobs and not {"imbalance", "gen_load", "price"} & set(jobs)
+    last["backfill"] = now - timedelta(days=6, hours=23)             # 还差一小时到 7 天：照常跑平时的三项
+    jobs = P.due_jobs(now, last, IV)
+    assert "backfill" not in jobs and {"imbalance", "gen_load", "price"} <= set(jobs)
+
+
+def args_of(cmd, flag):
+    return cmd[cmd.index(flag) + 1]
+
+
+def test_windows_cover_today_and_tomorrow_prices_and_never_default_to_full_history():
+    """脚本默认 --end=昨天、price_only/gen_load 默认从 2024-01-01 开始：轮询必须显式给起止日期。"""
+    now = datetime(2026, 12, 11, 15, 0, tzinfo=P.BRUSSELS)
+    cmds = {j: [P.resolve(c, now) for c in P.JOBS[j]] for j in ("imbalance", "gen_load", "price", "backfill")}
+    for job in ("imbalance", "gen_load", "price"):
+        fetch = cmds[job][0]
+        assert args_of(fetch, "--start") == "2026-12-10"                # 昨天 + 今天
+        assert args_of(fetch, "--end") == ("2026-12-12" if job == "price" else "2026-12-11")   # 日前价抓到明天，其余抓到今天
+    for c in cmds["backfill"]:
+        if "build_15min.py" in c[1]:
+            continue
+        assert args_of(c, "--start") == "2026-12-03"                    # 7 天 + 1 天重叠
+        assert args_of(c, "--end") == ("2026-12-12" if "price_only" in c else "2026-12-11")
+    assert [c[1] for c in cmds["gen_load"]][-1].endswith("build_15min.py")
+    for job in P.JOBS:
+        for c in P.JOBS[job]:
+            assert not any(a.startswith("{") for a in P.resolve(c, now)), (job, c)   # 占位符都换掉了
+
+
+def test_window_days_can_be_set_from_env(monkeypatch):
+    monkeypatch.setenv("POLL_RECENT_DAYS", "2")
+    monkeypatch.setenv("POLL_BACKFILL_DAYS", "10")
+    d = P.window_dates(datetime(2026, 12, 11, 15, 0, tzinfo=P.BRUSSELS))
+    assert d[P.RECENT_START] == "2026-12-09" and d[P.BACKFILL_START] == "2026-11-30"

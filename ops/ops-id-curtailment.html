@@ -96,7 +96,7 @@ tr.total td { font-weight: 700; background: #fafbfc; }
           </div>
           <label>Year</label>
           <select class="ctrl-select" id="yearSelect"></select>
-          <button class="export-btn" id="xlsxBtn">Export XLSX</button>
+          <button class="export-btn" id="xlsxBtn" title="The workbook layout has the three EB sites">Export XLSX (EB sites)</button>
         </div>
       </div>
       <div id="chart" style="width:100%;height:480px;"></div>
@@ -122,7 +122,11 @@ tr.total td { font-weight: 700; background: #fafbfc; }
 </div>
 
 <script>
-const SITES = ["Sajokaza", "Szuhakálló 1", "Szuhakálló 2"];
+const EB_SITES = ["Sajokaza", "Szuhakálló 1", "Szuhakálló 2"], AXPO_SITES = ["Putnok", "Serenyfalva"];   // EB = balancing-company sites (also the sites of the XLSX workbook), AXPO = the two AXPO sites
+const SITES = [...EB_SITES, ...AXPO_SITES];
+const GROUP_SITES = { ALL: SITES, EB: EB_SITES, AXPO: AXPO_SITES };
+const selSites = sel => GROUP_SITES[sel] || [sel];
+const selLabel = sel => ({ ALL: "All sites", EB: "EB sites", AXPO: "AXPO sites" })[sel] || sel;
 const FIRST_YEAR = 2026, THIS_YEAR = new Date().getFullYear();
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 const $ = id => document.getElementById(id);
@@ -135,7 +139,7 @@ function syncUrl() {
     history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* the address bar is only a convenience */ }
 }
 const state = {
-  site: qget("site", v => v === "ALL" || SITES.includes(v)) || "ALL",
+  site: qget("site", v => v in GROUP_SITES || SITES.includes(v)) || "ALL",
   year: qget("year", v => /^\d{4}$/.test(v) && +v >= FIRST_YEAR && +v <= THIS_YEAR) || String(THIS_YEAR),
   freq: qget("freq", v => ["daily", "weekly", "monthly"].includes(v)) || "daily",
   loss: +(qget("loss", v => v.trim() !== "" && Number.isFinite(+v) && +v >= 0 && +v < 100) ?? 0),   // optional loss applied to the vcom theoretical production (workbook: 1.8 %)
@@ -224,7 +228,7 @@ async function load() {
 /* ── Calculation (one record per 15-min interval of a site) ── */
 function computeSite(site, year) {
   const ck = site + year + "|" + state.loss + "|" + state.thr + "|" + state.op + "|" + state.sp; if (cache[ck]) return cache[ck];
-  const d = data[site], P = params[site], recs = [];
+  const d = data[site], P = params[site], recs = [], eb = EB_SITES.includes(site);   // AXPO sites have no EB reference
   let last = ""; for (const k of d.me.keys()) if (k > last) last = k;            // the workbook only has rows up to the last meter reading
   const keys = new Set([...d.th.keys(), ...d.me.keys()]);
   for (const k of [...keys].sort()) {
@@ -243,15 +247,16 @@ function computeSite(site, year) {
     const rem = sp > state.sp ? 0 : W - af - mt - M - econ;               // an empty setpoint is not > threshold -> calculated
     // theoretical (or EB reference) - economic curtailment - aFRR - maintenance - meter, only where the inverter is (nearly) uncurtailed (setpoint > the chosen threshold, default 95 %)
     const gapOk = sp !== undefined && sp > state.sp;
-    recs.push({ k, date: k.slice(0, 10), T: W, M, ref, af, mt, econ, U, rem, gapOk, gap: gapOk ? W - af - mt - M - econ : 0, gapRef: gapOk ? ref - af - mt - M - econ : 0 });
+    recs.push({ k, eb, date: k.slice(0, 10), T: W, M, ref, af, mt, econ, U, rem, gapOk, gap: gapOk ? W - af - mt - M - econ : 0, gapRef: gapOk ? ref - af - mt - M - econ : 0 });
   }
   return (cache[ck] = { recs });
 }
-const emptyAgg = () => ({ T: 0, ref: 0, M: 0, af: 0, mt: 0, econ: 0, U: 0, pos: 0, neg: 0, gap: 0, gapRef: 0, fT: 0, fM: 0, fR: 0, n: 0 });
+const emptyAgg = () => ({ T: 0, ref: 0, M: 0, af: 0, mt: 0, econ: 0, U: 0, pos: 0, neg: 0, gap: 0, gapRef: 0, fT: 0, fM: 0, fR: 0, nEb: 0, n: 0 });
 function addRec(g, r) {
   g.T += r.T; g.ref += r.ref; g.M += r.M; g.af += r.af; g.mt += r.mt; g.econ += r.econ; g.U += r.U;
   if (r.rem > state.tol) { if (r.rem > 0) g.pos += r.rem; else g.neg += r.rem; }   // only intervals above the tolerance are flagged ("check")
-  if (r.gapOk) { g.gap += r.gap; g.gapRef += r.gapRef; g.fT += r.T; g.fM += r.M; g.fR += r.ref; }
+  if (r.gapOk) { g.gap += r.gap; g.fT += r.T; g.fM += r.M; if (r.eb) { g.gapRef += r.gapRef; g.fR += r.ref; } }
+  if (r.eb) g.nEb++;
   g.n++;
 }
 function getISOWeek(dateStr) {
@@ -264,7 +269,7 @@ function getISOWeek(dateStr) {
 const groupKey = (date, freq) => freq === "daily" ? date : freq === "weekly" ? getISOWeek(date) : date.slice(0, 7);
 // Aggregate the selected site(s): Total = sum of the per-site results (each site applies its own setpoint rule).
 function aggregate(sel, year, keyFn) {
-  const sites = sel === "ALL" ? SITES : [sel], groups = {};
+  const sites = selSites(sel), groups = {};
   sites.forEach(s => computeSite(s, year).recs.forEach(r => { const key = keyFn(r), g = groups[key] || (groups[key] = emptyAgg()); addRec(g, r); }));
   return groups;
 }
@@ -299,7 +304,7 @@ function renderChart() {
       { name: 'Net', type: 'line', data: net, symbol: x.length > 40 ? 'none' : 'circle', symbolSize: 6, lineStyle: { color: '#2c3e50', width: 1.5, type: 'solid' }, itemStyle: { color: '#2c3e50' } },
     ],
   }, true);
-  $("cardTitle").textContent = `Remaining after explained curtailment – ${state.site === "ALL" ? "All sites" : state.site}`;
+  $("cardTitle").textContent = `Remaining after explained curtailment – ${selLabel(state.site)}`;
   return rows;
 }
 
@@ -316,9 +321,10 @@ function renderFullChart() {
     xAxis: { type: 'category', data: x, ...axisStyle, axisLabel: { color: '#6c757d', fontSize: 11, hideOverlap: true } },
     yAxis: { type: 'value', name: 'MWh', nameTextStyle: { color: '#6c757d', fontSize: 11 }, ...axisStyle },
     dataZoom: x.length > 60 ? [{ type: 'inside' }, { type: 'slider', height: 22, bottom: 14 }] : [],
-    series: [ln('Meter', 'fM', '#2c7fb8'), ln('Theoretical', 'fT', '#e67e22'), ln('EB reference', 'fR', '#27ae60')],
+    series: [ln('Meter', 'fM', '#2c7fb8'), ln('Theoretical', 'fT', '#e67e22'),
+      ...(selSites(state.site).some(s => EB_SITES.includes(s)) ? [ln(selSites(state.site).every(s => EB_SITES.includes(s)) ? 'EB reference' : 'EB reference (EB sites only)', 'fR', '#27ae60')] : [])],   // AXPO sites have no EB reference
   }, true);
-  $("fullTitle").textContent = `Meter vs Theoretical vs EB reference at >${state.sp}% setpoint – ${state.site === "ALL" ? "All sites" : state.site}`;
+  $("fullTitle").textContent = `Meter vs Theoretical${selSites(state.site).some(s => EB_SITES.includes(s)) ? " vs EB reference" : ""} at >${state.sp}% setpoint – ${selLabel(state.site)}`;
 }
 
 /* ── Summary table (months of the selected year) ───────────── */
@@ -334,6 +340,7 @@ function renderTable() {
   }
   sumRows.push(["Year", tot]);
   const cell = (k, a) => {
+    if ((k === "ref" || k === "gapRef") && !a.nEb) return `<td>–</td>`;          // no EB site in this selection -> no EB reference
     const v = k === "net" ? a.pos + a.neg : k === "pct" ? (a.T ? (a.pos + a.neg) / a.T * 100 : null) : a[k];
     const cls = k === "net" || k === "pct" || k === "gap" || k === "gapRef" ? (v > 0.05 ? "pos" : v < -0.05 ? "neg" : "") : "";
     return `<td class="${cls}">${k === "pct" ? (v == null ? "–" : v.toFixed(1) + "%") : fmt(v)}</td>`;
@@ -344,7 +351,7 @@ function renderTable() {
 
 /* ── Status line ─────────────────────────────────────────── */
 function renderStatus() {
-  const sites = state.site === "ALL" ? SITES : [state.site];
+  const sites = selSites(state.site);
   const noInputs = sites.filter(s => notes[s].inputs.includes(+state.year));
   $("status").className = "status";
   $("status").innerHTML = noInputs.length ? `<span class="warn">No manual input file for ${state.year} (${noInputs.join(", ")}): EB reference, aFRR and maintenance count as 0.</span>` : "&nbsp;";
@@ -390,7 +397,7 @@ function calcRow(i, key, irr, lastKey, priceCut) {
   R.A = mo; R.B = +key.slice(8, 10); R.C = +key.slice(11, 13) + 1; R.D = X.serial0 + i / 96;
   const pr = key <= priceCut ? price.get(key) : undefined; if (pr !== undefined) R.AY = pr;
   let any = false;
-  SITES.forEach((s, si) => {
+  EB_SITES.forEach((s, si) => {
     const d = data[s], P = params[s], on = key <= lastKey[s], g = n => SC[n][si];
     const p = [0, 1, 2].map(k => on ? irr[s].get(key, k) : undefined);
     p.forEach((v, k) => { if (v !== undefined) R[SC.poa[si][k]] = v; });
@@ -429,11 +436,11 @@ function sheetRowsHead(irr, T) {
         else cell = blankCell(ref, s);
       } else if (r === 6) {
         const pi = SC.poa.flat().indexOf(c);
-        if (pi >= 0) cell = strCell(ref, s, xesc(irr[SITES[Math.floor(pi / 3)]].names[pi % 3]));
+        if (pi >= 0) cell = strCell(ref, s, xesc(irr[EB_SITES[Math.floor(pi / 3)]].names[pi % 3]));
         else if (SC.irr.includes(c)) cell = numCell(ref, s, state.loss / 100);
-        else if (SC.w.includes(c)) cell = numCell(ref, s, params[SITES[SC.w.indexOf(c)]].cap);
+        else if (SC.w.includes(c)) cell = numCell(ref, s, params[EB_SITES[SC.w.indexOf(c)]].cap);
         else if (SC.ref.includes(c)) { const m = SC.me[SC.ref.indexOf(c)]; cell = fvCell(ref, s, `${c}5-${m}5`, T.total[c] - T.total[m]); }
-        else if (SC.u.includes(c)) cell = fvCell(ref, s, `${SC.w[SC.u.indexOf(c)]}6`, params[SITES[SC.u.indexOf(c)]].cap);
+        else if (SC.u.includes(c)) cell = fvCell(ref, s, `${SC.w[SC.u.indexOf(c)]}6`, params[EB_SITES[SC.u.indexOf(c)]].cap);
         else cell = blankCell(ref, s);
       } else if (v == null) cell = blankCell(ref, s);
       else if (typeof v === "number") cell = numCell(ref, s, r === 1 ? X.year : v);
@@ -469,7 +476,7 @@ function sheetRowsTail(T) {
 function dataSpecs() {
   const specs = [], st = c => TPL.dataStyle[c], PRC = ["B", "C", "D"];
   specs.push({ c: "A", f: r => `MONTH(D${r})` }, { c: "B", f: r => `DAY(D${r})` }, { c: "C", f: r => `HOUR(D${r})+1` }, { c: "D", s: st("D") });
-  SITES.forEach((s, si) => {
+  EB_SITES.forEach((s, si) => {
     const g = n => SC[n][si];
     for (let k = 0; k < 3; k++) specs.push({ c: SC.poa[si][k], s: st(SC.poa[si][k]) });
     const a = SC.poa[si][0], z = SC.poa[si][2], pc = PRC[si];
@@ -496,11 +503,11 @@ function dataSpecs() {
 function prSheet() {
   const row = (r, cells) => `<row r="${r}">${cells}</row>`, t = (ref, v) => strCell(ref, null, xesc(v)), n = (ref, v) => numCell(ref, null, v);
   let x = row(1, t("A1", "Theoretical production parameters")) + row(2, t("A2", "15min MWh = MAX(0, avg(3 POA)) / 1000 x DC capacity (MWp) x monthly PR / 4"));
-  x += row(4, t("A4", "Site") + SITES.map((s, i) => t("BCD"[i] + "4", ["KAZ", "SZU", "SZELES"][i])).join(""));
-  x += row(5, t("A5", "DC capacity (MWp)") + SITES.map((s, i) => n("BCD"[i] + "5", params[s].dc)).join(""));
-  x += row(6, t("A6", "Site name (vcom)") + SITES.map((s, i) => t("BCD"[i] + "6", s)).join(""));
+  x += row(4, t("A4", "Site") + EB_SITES.map((s, i) => t("BCD"[i] + "4", ["KAZ", "SZU", "SZELES"][i])).join(""));
+  x += row(5, t("A5", "DC capacity (MWp)") + EB_SITES.map((s, i) => n("BCD"[i] + "5", params[s].dc)).join(""));
+  x += row(6, t("A6", "Site name (vcom)") + EB_SITES.map((s, i) => t("BCD"[i] + "6", s)).join(""));
   x += row(7, t("A7", "Month / PR"));
-  for (let m = 0; m < 12; m++) x += row(8 + m, n("A" + (8 + m), m + 1) + SITES.map((s, i) => n("BCD"[i] + (8 + m), params[s].pr[m])).join(""));
+  for (let m = 0; m < 12; m++) x += row(8 + m, n("A" + (8 + m), m + 1) + EB_SITES.map((s, i) => n("BCD"[i] + (8 + m), params[s].pr[m])).join(""));
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="1" width="20" customWidth="1"/><col min="2" max="4" width="15" customWidth="1"/></cols><sheetData>${x}</sheetData></worksheet>`;
 }
 const X = {};
@@ -510,7 +517,7 @@ async function buildWorkbook(year, irr) {
   const dayStr = []; for (let d = 0; d < days; d++) dayStr.push(new Date(Date.UTC(year, 0, 1 + d)).toISOString().slice(0, 10));
   const slot = []; for (let q = 0; q < 96; q++) slot.push(String(q >> 2).padStart(2, "0") + ":" + String((q & 3) * 15).padStart(2, "0"));
   const lastKey = {}; let priceCut = "";
-  SITES.forEach(s => { let l = ""; for (const k of data[s].me.keys()) if (k.startsWith(String(year)) && k > l) l = k; lastKey[s] = l; if (l > priceCut) priceCut = l; });
+  EB_SITES.forEach(s => { let l = ""; for (const k of data[s].me.keys()) if (k.startsWith(String(year)) && k > l) l = k; lastKey[s] = l; if (l > priceCut) priceCut = l; });
   const specs = dataSpecs(), enc = new TextEncoder();
   const chunks = []; let done; const finished = new Promise(res => { done = res; });
   const zip = new fflate.Zip((err, chunk, final) => { if (err) throw err; chunks.push(chunk); if (final) done(new Blob(chunks, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })); });
@@ -557,7 +564,7 @@ $("xlsxBtn").onclick = async () => {
   try {
     const year = +state.year, irr = {};
     btn.textContent = "Loading…";
-    await Promise.all(SITES.map(async s => {
+    await Promise.all(EB_SITES.map(async s => {
       const t = await getText(`/ops/api/irradiance?site=${encodeURIComponent(s)}&year=${year}`);
       if (!t) throw new Error(`No irradiance data for ${s} ${year}`);
       irr[s] = parsePoa(t);
@@ -574,7 +581,7 @@ $("xlsxBtn").onclick = async () => {
 /* ── Controls ────────────────────────────────────────────── */
 function render() { syncUrl(); renderChart(); renderFullChart(); renderTable(); renderStatus(); }
 function buildControls() {
-  const names = [["ALL", "All sites"], ...SITES.map(s => [s, s])];
+  const names = [["ALL", "All sites"], ["EB", "EB (3 sites)"], ["AXPO", "AXPO (2 sites)"], ...SITES.map(s => [s, `${s} · ${EB_SITES.includes(s) ? "EB" : "AXPO"}`])];
   $("sites").innerHTML = names.map(([v, l]) => `<button data-site="${v}" class="${v === state.site ? "active" : ""}">${l}</button>`).join("");
   $("sites").onclick = e => { const b = e.target.closest("button"); if (!b) return; state.site = b.dataset.site;
     [...$("sites").children].forEach(c => c.classList.toggle("active", c === b)); render(); };

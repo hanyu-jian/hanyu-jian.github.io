@@ -345,6 +345,7 @@ token 只在服务端，不会发给浏览器；数据不会进入本仓库，�
 
 **ID Curtailment 页面口径**（`ops/ops-id-curtailment.html`，`/ops/id-curtailment`，二级导航最后一项；一张 Remaining 图 + 月度汇总表）
 - 完全照 EB（平衡公司）S 包 ID curtailment 工作簿的算法，对象是 Sajokaza、Szuhakálló 1、Szuhakálló 2，逐 15 分钟计算后按日 / 周 / 月（表里按月）加总。
+- 场站分两组：**EB** = Sajokaza、Szuhakálló 1、Szuhakálló 2，**AXPO** = Putnok、Serenyfalva，算法完全一样。Site 按钮可选 All sites（5 站合计）/ EB / AXPO / 单站。AXPO 站没有 EB reference：选 AXPO 时 EB reference 和 “EB ref. − Meter” 两列显示 “–”，选 All sites 时这两列和折线图里的 EB reference 只含 EB 三站。Export XLSX 仍是 EB 三站的工作簿版式。AXPO 站的 aFRR 取自 AXPO 版 ID curtailment 工作簿（1126 版）。
 - 参数在 vcom 仓库 `data/id curtailment/parameters.csv`（目前只用到 AC 限值），Worker `/ops/api/id-params` 原样转发。
 - 每个 15 分钟：`W` = vcom 理论发电量（已含 DC→AC 限值，不再重算 POA；Summary 表里 Theoretical 列上方的 Loss (%) 可选，默认 0，填 1.8 即 `W × (1 − 1.8 %)`，对应工作簿的损耗，网址参数 `loss`）；`经济性限电 = W`（日前价 ≤ 0，价格为空也算）；
   `Inverter actions U = max(0, W − 设定值% × AC限值)`（设定值为空记 0）；

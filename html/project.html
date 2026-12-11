@@ -346,6 +346,85 @@
             .proj-card-bottom { grid-template-columns: 1fr; }
         }
     </style>
+<style id="fullscreen-override">
+/* full-bleed layout: no outer gaps, no max-width */
+html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
+.container { max-width: none !important; width: 100% !important; margin: 0 !important; border-radius: 0 !important; box-shadow: none !important; min-height: 100vh; }
+</style>
+<style id="project-redesign">
+/* ── Projects page visual refresh ── */
+body { background: #eef1f5; }
+.content-area { min-height: calc(100vh - 190px); background: #fff; }
+.map-panel { width: 52%; background: #fff; }
+.map-panel-header { padding: 18px 24px 14px; border-bottom: none; min-height: 0; flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; }
+.panel-title { display: flex; align-items: center; gap: 10px; }
+.panel-title::before { content: ''; width: 4px; height: 26px; border-radius: 2px; background: #2c3e50; }
+.panel-title h3 { font-size: 17px; font-weight: 700; color: #1f2d3d; letter-spacing: .2px; }
+.panel-title p { font-size: 12px; color: #8a97a6; margin-top: 2px; }
+.map-legend { display: flex; gap: 14px; font-size: 12px; color: #5d6b7a; flex-wrap: wrap; justify-content: flex-end; }
+.map-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.map-legend i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.15); }
+.map-wrap { height: clamp(420px, 60vh, 720px); margin: 0 24px; border-radius: 14px; background: linear-gradient(180deg, #e3f0f9 0%, #cfe3f1 100%);
+            box-shadow: inset 0 0 0 1px rgba(44,62,80,.08); }
+.cty { cursor: pointer; transition: fill .15s, filter .15s; }
+.cty:hover { fill: #4a8db3; }
+.cty.sel { fill: #2c3e50; }
+.cty.sel:hover { fill: #2c3e50; }
+
+/* summary */
+.summary-bar { display: block; border-top: none; background: #fff; padding: 20px 24px 24px; }
+.sum-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.sum-head .summary-title { margin: 0; font-size: 13px; font-weight: 600; color: #6b7a8a; text-transform: uppercase; letter-spacing: .6px; flex: none; width: auto; }
+.sum-total { font-size: 30px; font-weight: 700; color: #1f2d3d; line-height: 1; }
+.sum-total small { font-size: 14px; font-weight: 600; color: #8a97a6; margin-left: 4px; }
+.sum-stack { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: #eef1f5; }
+.sum-stack div { height: 100%; transition: flex .3s; }
+.sum-types { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 14px; }
+.sum-type { border: 1px solid #e6eaef; border-radius: 10px; padding: 10px 12px; background: #fafbfc; }
+.sum-type .t { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #6b7a8a; }
+.sum-type .t i { width: 9px; height: 9px; border-radius: 50%; }
+.sum-type .v { font-size: 17px; font-weight: 700; color: #1f2d3d; margin-top: 4px; }
+.sum-type .v small { font-size: 11px; font-weight: 600; color: #8a97a6; }
+.sum-type .p { font-size: 11px; color: #9aa6b3; }
+.sum-status { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.sum-st { display: flex; align-items: center; gap: 10px; border-radius: 10px; padding: 10px 14px; font-size: 12px; color: #4a5866; }
+.sum-st b { font-size: 15px; color: #1f2d3d; }
+.sum-st.op { background: #eaf8ef; } .sum-st.con { background: #fff4e5; }
+.sum-st i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+
+/* right panel */
+.right-panel { background: #f6f8fa; border-left: 1px solid #e6e9ed; }
+.right-panel-inner { padding: 18px 24px 24px; gap: 14px; overflow: auto; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; flex: none; }
+.chip { border: 1px solid #d9e0e7; background: #fff; border-radius: 999px; padding: 7px 14px; font-size: 13px; font-weight: 600; color: #4a5866; cursor: pointer;
+        display: inline-flex; align-items: center; gap: 8px; transition: all .15s; font-family: inherit; }
+.chip small { font-weight: 500; color: #8a97a6; font-size: 11px; }
+.chip:hover { border-color: #2c3e50; color: #2c3e50; transform: translateY(-1px); box-shadow: 0 2px 8px rgba(44,62,80,.12); }
+.chip.active { background: #2c3e50; border-color: #2c3e50; color: #fff; }
+.chip.active small { color: #b8c6d4; }
+.right-placeholder { border: 2px dashed #d5dde5; border-radius: 14px; background: #fff; color: #8a97a6; }
+.right-placeholder p { font-size: 14px; color: #8a97a6; }
+.mini-map-card { border-radius: 14px; box-shadow: 0 2px 10px rgba(44,62,80,.06); }
+.mini-map-body { height: clamp(220px, 30vh, 340px); }
+.cards-header h4 { font-size: 15px; }
+.cards-header span { font-size: 12px; }
+.project-cards-area { gap: 14px; overflow: visible; }
+.proj-card { border-radius: 14px; border: 1px solid #e3e8ee; box-shadow: 0 1px 3px rgba(44,62,80,.05); border-left: 5px solid var(--tc, #9e9e9e); }
+.proj-card:hover { box-shadow: 0 8px 22px rgba(44,62,80,.12); transform: translateY(-1px); transition: all .15s; }
+.proj-card[onclick]::after { content: 'Open operations dashboard \2192'; display: block; text-align: right; font-size: 11px; font-weight: 600; color: #3461c1; padding: 0 16px 10px; background: #f8fafb; }
+.proj-card-top { padding: 14px 18px; }
+.proj-card-name { font-size: 15px; white-space: normal; }
+.proj-card-mw { font-size: 15px; }
+.proj-card-bottom { padding: 12px 18px; gap: 10px 22px; }
+.market-label { font-size: 10.5px; }
+.market-val { font-size: 12.5px; }
+.info { background: #fff; }
+@media (max-width: 900px) {
+  .map-panel { width: 100%; } .map-panel-header { flex-direction: column; align-items: flex-start; }
+  .map-wrap { margin: 0 12px; height: 380px; } .sum-types { grid-template-columns: repeat(2, 1fr); }
+  .right-panel { border-left: none; }
+}
+</style>
 </head>
 <body>
 <div class="container">
@@ -360,11 +439,13 @@
         <!-- ── Left: Europe map ── -->
         <div class="map-panel">
             <div class="map-panel-header">
-                <h3 style="font-size:15px;font-weight:600;color:#2c3e50;">Project Countries</h3>
-                <p style="font-size:11px;color:#888;margin-top:3px;">Click a highlighted country to explore</p>
+                <div class="panel-title">
+                    <div><h3>Project Countries</h3><p>Click a highlighted country to explore</p></div>
+                </div>
+                <div class="map-legend" id="mapLegend"></div>
             </div>
             <div class="map-wrap">
-                <svg id="europeSvg" viewBox="0 0 420 320"
+                <svg id="europeSvg" viewBox="0 0 420 240"
                      preserveAspectRatio="xMidYMid meet"></svg>
             </div>
             <div class="summary-bar" id="summaryBar"></div>
@@ -373,6 +454,7 @@
         <!-- ── Right panel ── -->
         <div class="right-panel">
             <div class="right-panel-inner" id="rightInner">
+                <div class="chips" id="countryChips"></div>
                 <!-- Placeholder -->
                 <div class="right-placeholder" id="rightPlaceholder">
                     <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -637,9 +719,9 @@ function getCountryName(feature) {
     return p.NAME || p.name || p.ADMIN || p.admin || '';
 }
 
-const VIEW_W = 420, VIEW_H = 300;
-const LON_MIN = 5, LON_MAX = 50;
-const LAT_MIN = 32, LAT_MAX = 52;
+const VIEW_W = 420, VIEW_H = 240;
+const LON_MIN = 10, LON_MAX = 46;
+const LAT_MIN = 34, LAT_MAX = 51.5;
 
 function lonlatToXY(lon, lat) {
     return [
@@ -693,7 +775,7 @@ function buildEuropeMap() {
         <filter id="shad" x="-20%" y="-20%" width="140%" height="140%">
             <feDropShadow dx="0" dy="1" stdDeviation="1.2" flood-opacity="0.15"/>
         </filter></defs>
-        <rect width="${VIEW_W}" height="${VIEW_H}" fill="#d4e8f5"/>`;
+        <rect width="${VIEW_W}" height="${VIEW_H}" fill="none"/>`;
 
     S.geoFeatures.forEach(f => {
         const cn = featureCountryName(f);
@@ -708,23 +790,28 @@ function buildEuropeMap() {
         const d = featureToPathD(f, lonlatToXY);
         if (!d) return;
         const isSelected = S.selectedCountry === cn;
-        const fill   = isSelected ? '#2c3e50' : '#7aafc8';
-        const stroke = isSelected ? '#1a252f' : '#5a90b0';
-        const sw     = isSelected ? 2.2 : 1.4;
         const projects = projectData[cn] || [];
         const totalMW  = projects.reduce((s, p) => s + p.capacity, 0);
-        html += `<path d="${d}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"
-            stroke-linejoin="round" filter="url(#shad)"
-            style="cursor:pointer;transition:fill 0.15s;"
+        html += `<path d="${d}" class="cty${isSelected ? ' sel' : ''}" fill="#79afcb" stroke="${isSelected ? '#1a252f' : '#4f87a8'}"
+            stroke-width="${isSelected ? 1.6 : 1}" stroke-linejoin="round" filter="url(#shad)"
             onmouseenter="onMapHover(event,'${cn}','${totalMW}')"
             onmouseleave="onMapLeave()"
             onclick="onMapClick('${cn}')"/>`;
+    });
+    /* markers first, then labels on top, so the country names are always readable */
+    let labelHtml = '';
+    S.geoFeatures.forEach(f => {
+        const cn = featureCountryName(f);
+        if (!cn) return;
+        const isSelected = S.selectedCountry === cn;
+        const projects = projectData[cn] || [];
+        const totalMW  = projects.reduce((s, p) => s + p.capacity, 0);
         const ctr = getFeatureCentroid(f);
         if (ctr) {
-            const [cx, cy] = lonlatToXY(ctr[0], ctr[1]);
+            let [cx, cy] = lonlatToXY(ctr[0], ctr[1]);
             const tcol  = isSelected ? '#fff' : '#1a3a52';
             const tcol2 = isSelected ? '#c0d4e8' : '#2a5a7a';
-            html += `
+            labelHtml += `
                 <text x="${cx.toFixed(1)}" y="${(cy-2).toFixed(1)}"
                     text-anchor="middle" font-size="7.5" font-weight="800" fill="${tcol}"
                     style="pointer-events:none;font-family:'Segoe UI',sans-serif;">${cn}</text>
@@ -735,14 +822,14 @@ function buildEuropeMap() {
         projects.forEach(p => {
             const [mx, my] = lonlatToXY(p.coord[0], p.coord[1]);
             const mc = TYPE_COLOR[p.type] || '#999';
-            html += `<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="3.5"
-                fill="${mc}" stroke="#fff" stroke-width="1.2"
+            html += `<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="3" fill="${mc}" stroke="#fff" stroke-width="1.2"
                 style="cursor:pointer;"
                 onmouseenter="onProjHover(event,'${escAttr(p.shortName)}','${p.type}','${p.capacity}','${p.status}')"
                 onmouseleave="onProjLeave()"
                 onclick="onMapClick('${cn}')"/>`;
         });
     });
+    html += labelHtml;
     svg.innerHTML = html;
 }
 
@@ -812,6 +899,7 @@ function showRightPanel(cn) {
 
     renderLeafletMap(cn, projects);
     renderProjectCards(projects);
+    buildChips();
 }
 
 /* ─── Leaflet map ─── */
@@ -891,7 +979,7 @@ function renderProjectCards(projects) {
             : '';
 
         return `
-        <div class="proj-card"${p.opsUrl ? ` style="cursor:pointer;" onclick="location.href='${p.opsUrl}'"` : ''}>
+        <div class="proj-card" style="--tc:${color};${p.opsUrl ? 'cursor:pointer;' : ''}"${p.opsUrl ? ` onclick="location.href='${p.opsUrl}'"` : ''}>
             <!-- Top: core info -->
             <div class="proj-card-top">
                 <div class="proj-card-main">
@@ -935,6 +1023,7 @@ function renderProjectCards(projects) {
 }
 
 /* ─── Summary bar ─── */
+const fmt = v => (Math.round(v * 100) / 100).toLocaleString('en-US');
 function buildSummaryBar() {
     const totals = { Solar: 0, Wind: 0, Gas: 0, Fossil: 0 };
     let opMW = 0, conMW = 0, opCnt = 0, conCnt = 0;
@@ -944,36 +1033,35 @@ function buildSummaryBar() {
         else { conMW += p.capacity; conCnt++; }
     }));
     const allMW = Object.values(totals).reduce((s, v) => s + v, 0);
-    const typeRows = Object.entries(totals).filter(([,v]) => v > 0).map(([t, v]) => `
-        <div class="summary-item">
-            <div class="summary-dot" style="background:${TYPE_COLOR[t]};border:1px solid rgba(0,0,0,0.1);"></div>
-            <span class="summary-label">${t}</span>
-            <span class="summary-val">${v} MW</span>
+    const types = Object.entries(totals).filter(([, v]) => v > 0);
+    const stack = types.map(([t, v]) => `<div style="flex:${v};background:${TYPE_COLOR[t]};" title="${t}: ${fmt(v)} MW"></div>`).join('');
+    const typeTiles = types.map(([t, v]) => `
+        <div class="sum-type">
+            <div class="t"><i style="background:${TYPE_COLOR[t]};"></i>${t}</div>
+            <div class="v">${fmt(v)} <small>MW</small></div>
+            <div class="p">${(v / allMW * 100).toFixed(1)}% of portfolio</div>
         </div>`).join('');
     document.getElementById('summaryBar').innerHTML = `
-        <div class="summary-title">
-            European Portfolio Installed Capacity Summary 
+        <div class="sum-head">
+            <div class="summary-title">European Portfolio Installed Capacity</div>
+            <div class="sum-total">${fmt(allMW)}<small>MW</small></div>
         </div>
-        ${typeRows}
-        <div class="summary-divider"></div>
-        <div class="summary-item">
-            <span class="summary-label" style="font-weight:700;">Total</span>
-            <span class="summary-val" style="color:#e67e22;">${allMW} MW</span>
-        </div>
-        <div class="summary-status-wrap">
-            <div class="status-chip">
-                <div class="status-chip-dot" style="background:#27ae60;"></div>
-                <span style="color:#555;">Operating</span>
-                <span style="font-weight:700;color:#2c3e50;margin-left:2px;">${opMW} MW</span>
-                <span style="color:#aaa;font-size:11px;">(${opCnt} project${opCnt!==1?'s':''})</span>
-            </div>
-            <div class="status-chip">
-                <div class="status-chip-dot" style="background:#e67e22;"></div>
-                <span style="color:#555;">Under Construction</span>
-                <span style="font-weight:700;color:#2c3e50;margin-left:2px;">${conMW} MW</span>
-                <span style="color:#aaa;font-size:11px;">(${conCnt} project${conCnt!==1?'s':''})</span>
-            </div>
+        <div class="sum-stack">${stack}</div>
+        <div class="sum-types" style="grid-template-columns:repeat(${types.length},1fr);">${typeTiles}</div>
+        <div class="sum-status">
+            <div class="sum-st op"><i style="background:#27ae60;"></i><span>Operating</span><b>${fmt(opMW)} MW</b><span style="color:#8a97a6;">${opCnt} project${opCnt !== 1 ? 's' : ''}</span></div>
+            <div class="sum-st con"><i style="background:#e67e22;"></i><span>Under Construction</span><b>${fmt(conMW)} MW</b><span style="color:#8a97a6;">${conCnt} project${conCnt !== 1 ? 's' : ''}</span></div>
         </div>`;
+    document.getElementById('mapLegend').innerHTML = types.map(([t]) => `<span><i style="background:${TYPE_COLOR[t]};"></i>${t}</span>`).join('');
+}
+
+/* ─── Country quick-switch chips (right panel) ─── */
+function buildChips() {
+    const el = document.getElementById('countryChips');
+    el.innerHTML = Object.keys(projectData).map(cn => {
+        const mw = projectData[cn].reduce((s, p) => s + p.capacity, 0);
+        return `<button class="chip${S.selectedCountry === cn ? ' active' : ''}" onclick="onMapClick('${cn}')">${cn}<small>${fmt(mw)} MW</small></button>`;
+    }).join('');
 }
 
 /* ─── Init ─── */
@@ -984,6 +1072,7 @@ async function init() {
         document.getElementById('contentArea').style.display = 'flex';
         document.getElementById('footerInfo').style.display  = 'block';
         buildSummaryBar();
+        buildChips();
         requestAnimationFrame(() => buildEuropeMap());
         window.addEventListener('resize', () => buildEuropeMap());
     } catch(e) {

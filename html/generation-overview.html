@@ -6,7 +6,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <title>Generation Overview – European Electricity Dashboard</title>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
-    <script src="nav.js"></script>   
+    <script src="nav.js"></script>
+    <script src="/html/entsoe-data.js"></script>   
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f0f2f5; padding: 20px; }
@@ -136,6 +137,11 @@
             .country-select-btn, .country-dropdown, select { width: 100%; min-width: 0; }
         }
     </style>
+<style id="fullscreen-override">
+/* full-bleed layout: no outer gaps, no max-width */
+html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
+.container { max-width: none !important; width: 100% !important; margin: 0 !important; border-radius: 0 !important; box-shadow: none !important; min-height: 100vh; }
+</style>
 </head>
 <body>
 <div class="container">
@@ -286,7 +292,7 @@ function typeToColor(t) {
 // ── CSV / date parsing ────────────────────────────────────────────────────────
 function parseDate(s) {
     if (!s) return null;
-    let m = s.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})\s+(\d{1,2}):(\d{2})/);
+    let m = s.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})[\sT]+(\d{1,2}):(\d{2})/);
     if (m) return { year: +m[1], month: +m[2], day: +m[3], hour: +m[4] };
     m = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})\s+(\d{1,2}):(\d{2})/);
     if (m) return { year: +m[3], month: +m[2], day: +m[1], hour: +m[4] };
@@ -394,7 +400,7 @@ async function loadAllCountries() {
 
     await Promise.all(BASE_COUNTRIES.map(async c => {
         try {
-            const res = await fetch(`/data/entsoe/generation/${c}.csv`);
+            const res = await ENTSOE.fetchGeneration(c);
             if (!res.ok) { loadReport.fail.push(c); loadFailReason[c] = `HTTP ${res.status}`; return; }
             const text = await res.text();
             const rows = parseCSV(text);
@@ -407,11 +413,11 @@ async function loadAllCountries() {
         }
     }));
 
-    const loadRes = await fetch('/data/entsoe/load.csv');
+    const loadRes = await ENTSOE.fetchWide('load', 'hourly');
     if (!loadRes.ok) throw new Error(`load.csv HTTP ${loadRes.status}`);
     loadData = parseLoadCSV(await loadRes.text());
 
-    const priceRes = await fetch('/data/entsoe/price.csv');
+    const priceRes = await ENTSOE.fetchWide('price', 'hourly');
     if (!priceRes.ok) throw new Error(`price.csv HTTP ${priceRes.status}`);
     priceData = parsePriceCSV(await priceRes.text());
 }

@@ -65,6 +65,11 @@ tr.total td { font-weight: 700; background: #fafbfc; }
   .sub-nav-link { padding: 14px 14px; font-size: 13px; }
 }
 </style>
+<style id="fullscreen-override">
+/* full-bleed layout: no outer gaps, no max-width */
+html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
+.container { max-width: none !important; width: 100% !important; margin: 0 !important; border-radius: 0 !important; box-shadow: none !important; min-height: 100vh; }
+</style>
 </head>
 <body>
 <div class="container">
@@ -122,6 +127,10 @@ tr.total td { font-weight: 700; background: #fafbfc; }
         <b>Heat map:</b> one row per lead time (plus the DA forecast on top), one column per interval of the selected period (nights without forecast are left out). The colour is the
         <b>error = forecast &minus; theoretical production</b> in kWh per interval: red = forecast too high, blue = too low, white = close. The row of the selected lead time has a light-purple frame.
         Hover a cell for the forecast, the theoretical value and the error; scroll or drag the slider under the line chart to zoom (both charts zoom together). Each cell uses its own lead time only, there is no fallback to another lead time.<br>
+        <b>Available power</b> (green dotted line) is Envision&rsquo;s <code>SITE.AvailablePW</code>, the power the plant could deliver without grid curtailment (15-min average &times; 0.25 h, kWh per interval; hourly = four 15-min values, all four must exist).
+        It is shown for reference only: it is not used in the statistics, heat map or summary table, and it is empty before the rolling collection started (about September 2026).<br>
+        <b>Actual power</b> (purple line) is Envision&rsquo;s <code>SITE.GenActivePW</code>, the plant&rsquo;s measured active power (15-min average &times; 0.25 h, kWh per interval; hourly = four 15-min values, all four must exist).
+        It is on the plant side of the grid meter (a little higher than the meter reading) and is reduced by grid curtailment. Reference only, like Available power; empty before the rolling collection started.<br>
         <b>Production forecast (DA)</b> (grey dashed line) is the supplier&rsquo;s day-ahead POA forecast converted to energy with our own formula (DC capacity &times; monthly PR, capped at the AC limit), the same formula as the theoretical production and the ultra-short-term forecast.<br>
         <b>Ultra-short-term (UST) forecast</b> is the supplier&rsquo;s rolling POA forecast (a new issue every 15 minutes, 0&ndash;4 h ahead), converted with the same formula. It is a shadow forecast, not a declaration basis.
         The line is made of three sources with the same format: the supplier&rsquo;s backtest (hindcast, 2026-01-01 to 2026-10-25), their after-the-fact replay (from 2026-10-25) and the live shadow run (from 2026-10-29).
@@ -286,7 +295,7 @@ async function load() {
 function combine(st, sites) {
   const have = sites.filter(s => st[s]);
   if (!have.length || have.length < sites.length) return null;
-  const nk = 2 + HORIZONS.length, m = new Map();
+  const nk = 4 + HORIZONS.length, m = new Map();   // 0 theoretical, 1 DA, 2..17 UST leads, 18 SITE.AvailablePW, 19 SITE.GenActivePW
   have.forEach(s => st[s].rows.forEach(r => {
     let o = m.get(r[0]); if (!o) { o = { sum: new Array(nk).fill(0), cnt: new Array(nk).fill(0) }; m.set(r[0], o); }
     for (let k = 0; k < nk; k++) { const v = r[1 + k]; if (v != null) { o.sum[k] += v; o.cnt[k]++; } }
@@ -294,14 +303,14 @@ function combine(st, sites) {
   const need = have.length, t = [...m.keys()].sort();
   const col = k => t.map(x => { const o = m.get(x); return o.cnt[k] === need ? o.sum[k] : null; });
   const lead = {}; HORIZONS.forEach((h, j) => { lead[h] = col(2 + j); });
-  return { t, act: col(0), da: col(1), lead };
+  return { t, act: col(0), da: col(1), av: col(2 + HORIZONS.length), ac: col(3 + HORIZONS.length), lead };
 }
 // Keep only intervals with something to show (drops nights and days without data).
 function daytime(d) {
   const keep = d.t.map((_, i) => (d.act[i] || 0) > 0 || (d.da[i] || 0) > 0 || HORIZONS.some(h => (d.lead[h][i] || 0) > 0));
   const pick = a => a.filter((_, i) => keep[i]);
   const lead = {}; HORIZONS.forEach(h => { lead[h] = pick(d.lead[h]); });
-  return { t: pick(d.t), act: pick(d.act), da: pick(d.da), lead };
+  return { t: pick(d.t), act: pick(d.act), da: pick(d.da), av: pick(d.av), ac: pick(d.ac), lead };
 }
 const viewSites = () => selected === "ALL" ? SITES : [selected];
 
@@ -339,6 +348,8 @@ function paint() {
     xAxis: { type: "category", data: x }, yAxis: { type: "value", name: "kWh", nameLocation: "end", min: 0 },
     series: [ line("Theoretical production", d.act, "#2c7fb8", { areaStyle: { color: "rgba(44,127,184,.12)" } }),
       line("Production forecast (DA)", d.da, "#95a5a6", { lineStyle: { width: 1.4, color: "#95a5a6", type: "dashed" } }),
+      line("Available power (SITE.AvailablePW)", d.av, "#27ae60", { lineStyle: { width: 1.6, color: "#27ae60", type: "dotted" } }),
+      line("Actual power", d.ac, "#8e44ad", { lineStyle: { width: 1.8, color: "#8e44ad" } }),
       line(`UST forecast (${h} min ahead)`, d.lead[h], "#e67e22", { lineStyle: { width: 2.2, color: "#e67e22" } }) ] }, true);
 
   // Heat map rows, bottom to top: 15 ... 240 min, then DA on top.

@@ -1,0 +1,52 @@
+name: Sync data to R2
+
+# 把 data/<子目录>/（entsoe 或 fx）完整同步到 R2 桶（eu-market-data）。可重复运行：内容没变的文件会跳过。
+# 第一次建议先勾 dry_run 看一眼会传什么，没问题再取消勾选正式运行。
+# 需要网站仓库的 Actions 密钥：R2_ACCOUNT_ID、R2_ACCESS_KEY_ID、R2_SECRET_ACCESS_KEY（都已有，那个 R2 API 令牌要对 eu-market-data 桶有读写权限）、
+# 以及新增的 R2_MARKET_BUCKET（桶名）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      subdir:
+        description: "同步 data/ 下的哪个目录（entsoe = ENTSO-E 数据，fx = 汇率 MNB）"
+        type: choice
+        options: [entsoe, fx]
+        default: entsoe
+      dry_run:
+        description: "只列出会上传什么，不写 R2"
+        type: boolean
+        default: true
+      delete:
+        description: "同时删除桶里本地已经没有的对象"
+        type: boolean
+        default: false
+
+concurrency:
+  group: sync-entsoe-to-r2
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install boto3
+
+      - name: Sync data/${{ inputs.subdir }} to R2
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_MARKET_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_MARKET_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_MARKET_BUCKET: ${{ secrets.R2_MARKET_BUCKET }}
+        run: |
+          args=()
+          if [ "${{ inputs.dry_run }}" = "true" ]; then args+=(--dry-run); fi
+          if [ "${{ inputs.delete }}" = "true" ]; then args+=(--delete); fi
+          python py/tools/sync_to_r2.py --subdir "${{ inputs.subdir }}" "${args[@]}"

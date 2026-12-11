@@ -60,6 +60,11 @@ tr.total td { font-weight: 700; background: #fafbfc; }
   .sub-nav-link { padding: 14px 14px; font-size: 13px; }
 }
 </style>
+<style id="fullscreen-override">
+/* full-bleed layout: no outer gaps, no max-width */
+html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
+.container { max-width: none !important; width: 100% !important; margin: 0 !important; border-radius: 0 !important; box-shadow: none !important; min-height: 100vh; }
+</style>
 </head>
 <body>
 <div class="container">
@@ -161,16 +166,16 @@ async function getText(url) {
   return r.text();
 }
 function priceKey(s) {       // "2026/1/1 0:00" -> "2026-01-01 00:00"
-  const m = s.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2}) (\d{1,2}):(\d{2})/);
+  // 数据文件里的时间是带偏移量的当地时间 "2026-10-25T02:00+02:00"（偏移量之前就是当地墙钟），旧格式 "2026/10/25 2:00" 也认
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/) || s.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2}) (\d{1,2}):(\d{2})/);
   return m ? `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")} ${m[4].padStart(2, "0")}:${m[5]}` : null;
 }
 function parsePrice(text) {
-  const lines = text.split(/\r?\n/), col = lines[0].split(",").map(h => h.trim()).indexOf("HU");
-  if (col < 0) throw new Error("HU column not found in price data");
+  // 每个年文件是 "Date,Price (EUR/MWh)"（HU）；表头行解析不出时间，自然跳过。回拨日重复的那一小时（同一个当地时间两行）取后一遍，和以前一致。
   const m = new Map();
-  for (let i = 1; i < lines.length; i++) {
-    if (!lines[i]) continue;
-    const f = lines[i].split(","), k = priceKey(f[0]), v = parseFloat(f[col]);
+  for (const line of text.split(/\r?\n/)) {
+    if (!line) continue;
+    const f = line.split(","), k = priceKey(f[0]), v = parseFloat(f[1]);
     if (k && Number.isFinite(v)) m.set(k, v);
   }
   return m;

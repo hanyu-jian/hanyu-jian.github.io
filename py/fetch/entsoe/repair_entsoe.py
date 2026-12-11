@@ -4,12 +4,13 @@ from datetime import datetime, timedelta
 
 import pandas as pd
 
+import entsoe_store as store
+
 from fetch_entsoe import (
     COUNTRY_CONFIG,
     DATA_DIR,
     ENTSOE_DISPLAY_TZ,
     FULL_START_DATE,
-    RAW_DIR,
     _fmt_dt_hourly,
     build_generation_result,
     fetch_generation,
@@ -59,16 +60,13 @@ def main() -> int:
     load_domain = cfg.get("load_eic", bzn_eic)
     gen_domain = cfg.get("gen_eic", bzn_eic)
 
-    cutoff_naive = (
-        pd.Timestamp(end_date).tz_localize(ENTSOE_DISPLAY_TZ) + timedelta(days=1)
-    ).tz_localize(None)
+    cutoff_naive = (pd.Timestamp(end_date) + timedelta(days=1)).tz_localize(ENTSOE_DISPLAY_TZ).tz_convert("UTC").tz_localize(None)
 
     print(f"Repair {cc} load+generation: {start_date} -> {end_date}")
     print(f"  load_domain = {load_domain}")
     print(f"  gen_domain  = {gen_domain}")
 
     DATA_DIR.mkdir(exist_ok=True)
-    RAW_DIR.mkdir(exist_ok=True)
 
     print(f"\n-> A65 load  eic={load_domain}")
     s_hourly, s_raw = fetch_load(load_domain, start_date, end_date)
@@ -77,9 +75,9 @@ def main() -> int:
         if s_raw is not None:
             s_raw = s_raw[s_raw.index < cutoff_naive]
 
-        merge_and_save_wide({cc: s_hourly}, DATA_DIR / "load.csv", "load")
+        merge_and_save_wide({cc: s_hourly}, "load", "load")
         if s_raw is not None:
-            merge_and_save_raw_wide({cc: s_raw}, RAW_DIR / "A65.csv", "A65 load")
+            merge_and_save_raw_wide({cc: s_raw}, "load", "load")
 
         raw_count = s_raw.notna().sum() if s_raw is not None else 0
         print(f"  OK {s_hourly.notna().sum()} hourly values | {raw_count} raw points")
@@ -98,14 +96,14 @@ def main() -> int:
             for dt, val in gen_df[cat].items():
                 gen_rows.append(
                     {
-                        "date": _fmt_dt_hourly(dt),
+                        "Date": _fmt_dt_hourly(dt),
                         "country": cc,
                         "category": cat,
                         "value": val,
                     }
                 )
 
-    merge_and_save_generation(gen_rows, DATA_DIR / "generation")
+    merge_and_save_generation(gen_rows)
 
     if raw_dict:
         raw_gen = {
@@ -114,31 +112,16 @@ def main() -> int:
                 for key, value in raw_dict.items()
             }
         }
-        merge_and_save_raw_generation(raw_gen, RAW_DIR / "generation")
+        merge_and_save_raw_generation(raw_gen)
 
-    for field, fname in [("solar", "solar.csv"), ("wind", "wind.csv")]:
+    for field in ("solar", "wind"):
         series = result.get(field)
         if series is not None:
             series = series[series.index < cutoff_naive]
-            merge_and_save_wide({cc: series}, DATA_DIR / fname, field)
+            merge_and_save_wide({cc: series}, field, field)
             print(f"  OK {field} updated")
 
-    solar_s = result.get("solar")
-    wind_s = result.get("wind")
-    if s_hourly is not None and (solar_s is not None or wind_s is not None):
-        renewables = pd.Series(0.0, index=s_hourly.index)
-        for renewable in [solar_s, wind_s]:
-            if renewable is not None:
-                renewables = renewables.add(
-                    renewable.reindex(s_hourly.index, fill_value=0), fill_value=0
-                )
-
-        residual = s_hourly - renewables
-        merge_and_save_wide(
-            {cc: residual}, DATA_DIR / "residual_load.csv", "residual_load"
-        )
-        print("  OK residual_load updated")
-
+    store.write_manifest(DATA_DIR)
     print("\nDone")
     return 0
 

@@ -152,6 +152,8 @@ async function loadFile(env, path, repo = env.GITHUB_REPO || "hanyu-jian/vcom", 
 //   theoretical-production/<场站>/hourly/<年>.csv   小时（4 个 15min 相加，缺一不可；区间起点标签），由采集程序算好
 const IRRADIANCE_PREFIX = "irradiance";
 const THEORY_PREFIX = "theoretical-production";
+const ACTUAL_PREFIX = "GenActivePW";               // 远景 SITE.GenActivePW（实际功率），15min 文件区间起点标签，列：Date, Active power [MW]
+const AVAIL_PREFIX = "availablePW";               // 远景 SITE.AvailablePW（可发功率），15min 文件区间起点标签，列：Date, Available power [MW]
 const r2Slug = (site) => site.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");   // Szuhakálló 1 -> szuhakallo-1，和采集程序一致
 
 async function loadR2(env, key) {
@@ -165,6 +167,25 @@ async function loadR2(env, key) {
 // 理论发电量：resolution = 15min 或 hourly，都是 R2 里现成的文件（小时文件由采集程序算好，Worker 不做聚合）
 async function loadTheory(env, y, resolution, site) {
   return loadR2(env, `${THEORY_PREFIX}/${r2Slug(site)}/${resolution}/${y}.csv`);
+}
+
+// 可发功率 SITE.AvailablePW / 实际功率 SITE.GenActivePW（MW，15 分钟平均，两者的 R2 文件格式相同，第 2 列是功率）-> Map<区间起点, kWh per interval>；hourly 由 4 个 15min 相加（缺一不可）。读不到或还没有这个文件就返回空 Map，不影响其它数据。
+async function loadAvailable(env, y0, y1, site, startKey, endKey, resolution, prefix = AVAIL_PREFIX) {
+  const mw = new Map();
+  for (let y = y0; y <= y1; y++) {
+    try {
+      const text = await loadR2(env, `${prefix}/${r2Slug(site)}/15min/${y}.csv`);
+      if (text) sliceRows(text, startKey, endKey, [1], mw, 0, 1);
+    } catch (e) { /* 可发功率只是参考线，读失败就不画 */ }
+  }
+  const q = new Map();
+  for (const [t, r] of mw) if (r[0] !== null && !Number.isNaN(r[0])) q.set(t, r[0] * 250);      // MW 平均 × 0.25 h × 1000 = kWh
+  if (resolution === "15min") return q;
+  const hours = new Map();
+  for (const [t, v] of q) { const k = t.slice(0, 13) + ":00:00"; const o = hours.get(k) || { sum: 0, n: 0 }; o.sum += v; o.n++; hours.set(k, o); }
+  const out = new Map();
+  for (const [k, o] of hours) if (o.n === 4) out.set(k, o.sum);
+  return out;
 }
 
 // ── /production：理论发电量 + 预测发电量 ─────────────────────────────────────
@@ -422,7 +443,7 @@ async function handleUst(url, env) {
 
 
 // ── /ust-range：一段日期的理论发电量 + DA + 16 档提前量的 UST 预测（给「滑块 + 热力图」用）──────────────
-// 返回 columns = ["Date","theoretical_kwh","da_kwh","h15",...,"h240"]，kWh per interval，布达佩斯当地时间、区间起点。
+// 返回 columns = ["Date","theoretical_kwh","da_kwh","h15",...,"h240","available_kwh","actual_kwh"]（最后两列：远景 SITE.AvailablePW 可发功率 / SITE.GenActivePW 实际功率，R2 availablePW/ 和 GenActivePW/，没有则 null），kWh per interval，布达佩斯当地时间、区间起点。
 // 每个 (时段, 提前量) 单元格独立取值，来源顺序按日期分段（<= 2026-11-29 为 replay > hindcast > live，之后 live > replay > hindcast），缺了才用后面的来源；不做「退到更大提前量」的回退，
 // 因为热力图每一行就是一个确定的提前量。页面拖滑块时只在浏览器里换列，不再请求。
 // hourly：理论发电量 / DA 取 hourly 文件；16 档由 15min 相加（4 个齐全才算），起点标签。
@@ -498,8 +519,12 @@ async function handleUstRange(url, env) {
     }
   }
   if (merged.size === 0) return json({ error: "No data for this site / period" }, 404);
-  const r1 = (v) => (v === null ? null : Math.round(v * 10) / 10);
-  const rows = [...merged.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([t, v]) => [t, ...v.map(r1)]);
+  const [avail, actual] = await Promise.all([
+    loadAvailable(env, y0, y1, site, startKey, endKey, resolution),
+    loadAvailable(env, y0, y1, site, startKey, endKey, resolution, ACTUAL_PREFIX),
+  ]);
+  const r1 = (v) => (v === null || v === undefined ? null : Math.round(v * 10) / 10);
+  const rows = [...merged.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([t, v]) => [t, ...v.map(r1), r1(avail.get(t)), r1(actual.get(t))]);   // 最后两列 = 可发功率、实际功率；只补在已有行上，不新增行
   return json({
     site,
     start,
@@ -507,7 +532,7 @@ async function handleUstRange(url, env) {
     resolution,
     unit: "kWh per interval",
     timezone: "Europe/Budapest (local time, interval start)",
-    columns: ["Date", "theoretical_kwh", "da_kwh", ...UST_HORIZONS.map((h) => `h${h}`)],
+    columns: ["Date", "theoretical_kwh", "da_kwh", ...UST_HORIZONS.map((h) => `h${h}`), "available_kwh", "actual_kwh"],
     rows,
   });
 }
@@ -730,6 +755,23 @@ async function handleVcomYearCsv(kind, url, env) {
 // ── 运营数据（/ops/…）：独立的 token 和 Cookie，Cookie 只在 /ops 路径下发送 ──────────────
 const OPS_LOGIN = { action: "/ops/login", title: "Operations Access", sub: "Enter your operations access token" };
 
+const PRICE_FIRST_YEAR = 2024;      // R2 里 entsoe/price/HU/15min 最早的年份
+async function handleOpsPrice(env) {
+  if (!env.MARKET) return json({ error: "R2 binding MARKET is not configured" }, 500);
+  const last = new Date().getUTCFullYear() + 1;   // 当地新年那几个小时 UTC 还在旧年，多探一年，没有的跳过
+  const years = [];
+  for (let y = PRICE_FIRST_YEAR; y <= last; y++) years.push(y);
+  const parts = await Promise.all(years.map(async (y) => {
+    const o = await env.MARKET.get(`entsoe/price/HU/15min/HU_${y}.csv`);
+    return o ? o.arrayBuffer() : null;
+  }));
+  const ok = parts.filter(Boolean);
+  if (!ok.length) return json({ error: "Price data unavailable" }, 502);
+  return new Response(new Blob(ok), {
+    headers: { "content-type": "text/csv; charset=utf-8", "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex" },
+  });
+}
+
 async function handleOps(request, env, url, path) {
   if (!env.OPS_TOKENS) return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
 
@@ -865,14 +907,12 @@ async function handleOps(request, env, url, path) {
     }
   }
 
-  // 日前价（15 分钟，各国一张宽表）：运营 Cookie 只在 /ops 下发送，页面拿不到 /data/ 下的文件，所以在这里转发
+  // 日前价（HU，15 分钟）：运营 Cookie 只在 /ops 下发送，页面拿不到 /r2/ 下的文件，所以在这里转发。
+  // 数据按年存放在 R2（entsoe/price/HU/15min/HU_<年>.csv，列：Date, Price (EUR/MWh)），这里只是把各年文件按先后顺序原样拼起来，不解析，几乎不占 CPU；
+  // 每个文件自带一行表头，页面解析时会跳过非数据行。
   if (path === "/ops/api/price") {
     if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
-    const res = await env.ASSETS.fetch(new Request(new URL("/data/entsoe/15min/price.csv", url)));
-    if (!res.ok) return json({ error: "Price data unavailable" }, 502);
-    return new Response(res.body, {
-      headers: { "content-type": "text/csv; charset=utf-8", "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex" },
-    });
+    return handleOpsPrice(env);
   }
 
   // 云量预报（Open-Meteo，小时值，Budapest 本地时间）：model=<模型 id>、src=day1（提前 24 小时的预报，DA 用）或 hist（Historical Forecast，IDC 用）；
@@ -959,6 +999,28 @@ async function accessUser(request, env) {
   }
 }
 
+// /r2/entsoe/<路径>、/r2/fx/<路径>：只读地把 R2 桶 eu-market-data 里的 ENTSO-E 数据和汇率（MNB）原样转发（对象键 = 请求路径去掉 /r2/）。页面读这些数据只走这条路径。
+// 只转发字节（不解析），省 Worker CPU；支持 If-None-Match（ETag）→ 304。
+const R2_DATA_KEY = /^(?:entsoe|fx)\/[A-Za-z0-9_./-]+\.(csv|json)$/;
+async function handleR2Data(request, env, url) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
+  }
+  if (!env.MARKET) return json({ error: "R2 binding MARKET is not configured" }, 500);
+  let key = url.pathname.slice("/r2/".length);
+  try { key = decodeURIComponent(key); } catch { return new Response("Bad Request", { status: 400 }); }
+  if (!R2_DATA_KEY.test(key) || key.includes("..") || key.includes("//")) return new Response("Not Found", { status: 404 });
+  const obj = await env.MARKET.get(key, { onlyIf: request.headers });
+  if (!obj) return new Response("Not Found", { status: 404 });
+  const headers = new Headers();
+  obj.writeHttpMetadata(headers);
+  headers.set("ETag", obj.httpEtag);
+  headers.set("Cache-Control", "private, no-cache");
+  headers.set("X-Robots-Tag", "noindex");
+  if (!("body" in obj)) return new Response(null, { status: 304, headers });      // If-None-Match 命中
+  return new Response(request.method === "HEAD" ? null : obj.body, { status: 200, headers });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -977,6 +1039,8 @@ export default {
     if (norm === "/ops" || norm.startsWith("/ops/")) {
       return handleOps(request, env, url, norm === "/ops" ? "/ops/" : norm);
     }
+
+    if (url.pathname.startsWith("/r2/entsoe/") || url.pathname.startsWith("/r2/fx/")) return handleR2Data(request, env, url);
 
     // 页面文件放在 html/ 里，但对外网址保持 /price-overview、/load.html 这样（不带 /html/）：
     // 在服务器内部把请求映射到 html/ 下的文件，浏览器地址栏不变。

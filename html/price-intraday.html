@@ -7,6 +7,7 @@
     <title>Intraday – European Electricity Dashboard</title>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
     <script src="nav.js"></script>
+    <script src="/html/entsoe-data.js"></script>
     
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -116,6 +117,11 @@
         @media (max-width: 900px) { .kpi-grid { grid-template-columns: 1fr; } }
         @media (max-width: 800px) { .content-area { padding: 14px; } .header { padding: 16px 16px 0 16px; } .sub-nav { padding: 0 10px; overflow-x: auto; } .controls { padding: 14px; } .three-year-hm { flex-direction: column; } }
     </style>
+<style id="fullscreen-override">
+/* full-bleed layout: no outer gaps, no max-width */
+html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
+.container { max-width: none !important; width: 100% !important; margin: 0 !important; border-radius: 0 !important; box-shadow: none !important; min-height: 100vh; }
+</style>
 </head>
 <body>
 <div class="container">
@@ -328,7 +334,7 @@ async function loadData() {
         if (!parts.length) throw new Error('no ID3 files');
         const text = parts.map((t, i) => i === 0 ? t : t.slice(t.indexOf('\n') + 1)).join('');
         // Day-ahead price comes from the ENTSO-E 15-min price table (HU column)
-        const daRes = await fetch('/data/entsoe/15min/price.csv');
+        const daRes = await ENTSOE.fetchWide('price', '15min');
         if (!daRes.ok) throw new Error(`HTTP ${daRes.status} (15min/price.csv)`);
         await processData(text, await daRes.text());
     } catch(e) {

@@ -3,17 +3,16 @@
 ENTSOE API 数据更新脚本 — Imbalance Price（A85）
 - 文档类型：A85（Imbalance prices）
 - 只抓取 <imbalance_Price.amount>（category=A04，即 Generation 侧失衡价）
-- 原始 15min 数据 → raw_data/{YEAR}/A85.csv（按年拆分，格式与 A44/A65 完全一致）
-- 小时均值   → data/entsoe/imbalance_price.csv（格式与 price.csv 完全一致）
+- 原始 15min 数据 → data/entsoe/imbalance_price/<国家>/15min/<国家>_<年>.csv（布局见 entsoe_store.py）
+- 小时均值       → data/entsoe/imbalance_price/<国家>/hourly/<国家>_<年>.csv（UTC 小时的均值）
 - 响应可能是 ZIP 包，自动解压；只处理文件名含 "IMBALANCE_PRICES" 的条目
 - 支持模式：
     --mode incremental  最近 7 天（默认）
     --mode full         FULL_START_DATE → yesterday
 - 支持 --country / --start / --end 参数（与主脚本一致）
-- 冬夏令时：raw_data/{YEAR}/A85.csv 的时间是当地墙钟 "YYYY/M/D H:MM"。夏令时开始那天跳过 02:00~02:45；
-  秋季回拨那天 02:00~02:45 出现两遍（Date 重复，先出现的是 UTC+2 那一遍），两遍都保留。
-  小时表 data/entsoe/imbalance_price.csv 仍是每个当地小时一行：回拨日 02:00 那一行取两遍共 8 个点的平均。
-  只带一遍的旧文件当作第二遍（旧版本去重时留的是第二遍），重新抓取该日期范围后会补全第一遍。
+- 时间：CET/CEST 当地时间，带偏移量 "2026-10-25T02:00+02:00"（见 entsoe_store.py）；冬夏令时不做任何特殊处理，
+  回拨日重复的两个小时都保留（偏移量不同），跳时缺的小时没有数据、不补。内部在接口原始的 UTC 时间上计算，写文件时才换成当地时间。
+  --start / --end 是当地日期。
 """
 
 import argparse
@@ -26,9 +25,10 @@ import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import requests
+
+import entsoe_store as store
 
 # ─────────────────────────────────────────────────────────────
 # 配置（与主脚本保持一致）
@@ -36,7 +36,6 @@ import requests
 
 ENTSOE_TOKEN      = os.environ["ENTSOE_TOKEN"]
 API_URL           = "https://web-api.tp.entsoe.eu/api"
-ENTSOE_DISPLAY_TZ = "Europe/Brussels"
 
 # controlArea_Domain EIC（Scheduling Area / Control Area）
 # 与 COUNTRY_CONFIG 中的 bzn_eic 相同；部分国家的 CA EIC 不同，按实际填写
@@ -64,8 +63,8 @@ CHUNK_DAYS            = 365          # A85 每请求最多 1 年
 PAGE_SIZE             = 100
 DEFAULT_TIMEOUT       = 90
 DATA_DIR              = Path("data/entsoe")
-RAW_DIR               = Path("raw_data")
 ENTSOE_FMT            = "%Y%m%d%H%M"
+ENTSOE_DISPLAY_TZ     = "Europe/Brussels"
 HOURLY_ROUND_DECIMALS = 6
 
 # ─────────────────────────────────────────────────────────────
@@ -85,10 +84,8 @@ def date_chunks(start: str, end_inclusive: str,
 
 
 def _date_to_entsoe_utc_dt(date_str: str) -> str:
-    """CET/CEST 00:00 → UTC 字符串（ENTSOE API 格式）"""
-    local_midnight = pd.Timestamp(date_str).tz_localize(ENTSOE_DISPLAY_TZ)
-    utc_dt = local_midnight.tz_convert("UTC")
-    return utc_dt.strftime(ENTSOE_FMT)
+    """当地日期的 00:00 → 接口要求的 UTC 时间字符串（只是请求窗口的边界）"""
+    return pd.Timestamp(date_str).tz_localize(ENTSOE_DISPLAY_TZ).tz_convert("UTC").strftime(ENTSOE_FMT)
 
 
 DELTA_MAP = {
@@ -117,20 +114,11 @@ def _coerce_df_numeric(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def _fmt_dt_hourly(dt: pd.Timestamp) -> str:
-    return f"{dt.year}/{dt.month}/{dt.day} {dt.hour}:00"
-
-
-def _fmt_dt_15min(dt: pd.Timestamp) -> str:
-    return f"{dt.year}/{dt.month}/{dt.day} {dt.hour}:{dt.minute:02d}"
-
-
 def fmt_index(index: pd.DatetimeIndex) -> list[str]:
-    return [_fmt_dt_hourly(dt) for dt in index]
+    return store.fmt_local(index)
 
 
-def fmt_index_15min(index: pd.DatetimeIndex) -> list[str]:
-    return [_fmt_dt_15min(dt) for dt in index]
+fmt_index_15min = fmt_index
 
 
 def _sort_index_by_time(df: pd.DataFrame) -> pd.DataFrame:
@@ -182,7 +170,7 @@ def _parse_imbalance_period(period_el: ET.Element) -> pd.Series:
         <imbalance_Price.amount>  ← 我们要的值
         <imbalance_Price.category> A04=Generation / A05=Load
     只取 A04（Generation）；若某点无 category 标签则也纳入。
-    返回：UTC → CET/CEST 本地时间的 pd.Series（带时区；回拨日 02:00~02:45 的两遍靠时区偏移区分）
+    返回：以 UTC 时间（naive，值就是 UTC）为 index 的 pd.Series
     """
     start_el = period_el.find(".//{*}start")
     res_el   = period_el.find(".//{*}resolution")
@@ -241,8 +229,7 @@ def _parse_imbalance_period(period_el: ET.Element) -> pd.Series:
         return pd.Series(dtype=float)
 
     s = pd.Series(records)
-    # UTC → CET/CEST，保留时区：回拨日重复的那一小时（两遍）不会被当成重复删掉
-    s.index = pd.DatetimeIndex(s.index).tz_localize("UTC").tz_convert(ENTSOE_DISPLAY_TZ)
+    s.index = pd.DatetimeIndex(s.index)          # 接口给的就是 UTC，原样保存（不转时区）
     return s
 
 
@@ -295,10 +282,10 @@ def _fetch_raw_bytes(params: dict, label: str,
         except requests.RequestException as e:
             if attempt < 4:
                 sleep = 2 ** attempt
-                print(f"      [RETRY] {label} in {sleep}s: {e}")
+                print(f"      [RETRY] {label} in {sleep}s: {store.redact(e)}")
                 time.sleep(sleep)
             else:
-                print(f"      [ERROR] {label}: {e}")
+                print(f"      [ERROR] {label}: {store.redact(e)}")
                 return []
 
     content_type = resp.headers.get("Content-Type", "")
@@ -360,12 +347,8 @@ def fetch_imbalance_price(
         return None, None
 
     raw_combined = pd.concat(raw_parts).sort_index()
-    raw_combined = raw_combined[~raw_combined.index.duplicated(keep="last")]   # 同一时刻（带时区）去重
-    # 小时均值按当地墙钟的小时算：回拨日 02:00 那一小时取两遍共 8 个点的平均，夏令时开始那天的 02:00 留空
-    local = raw_combined.copy()
-    local.index = local.index.tz_localize(None)
-    h = local.groupby(local.index.floor("h")).mean()
-    hourly = h.reindex(pd.date_range(h.index.min(), h.index.max(), freq="h"))
+    raw_combined = raw_combined[~raw_combined.index.duplicated(keep="last")]   # 同一时刻去重
+    hourly = raw_combined.resample("h").mean()                                   # UTC 小时均值
     return hourly, raw_combined
 
 
@@ -373,146 +356,32 @@ def fetch_imbalance_price(
 # 保存 / 合并（与主脚本一致）
 # ─────────────────────────────────────────────────────────────
 
-def merge_and_save_wide(new_cols: dict[str, pd.Series], path: Path, label: str):
+def merge_and_save_wide(new_cols: dict[str, pd.Series], kind: str, label: str):
+    """小时不平衡价并入 data/entsoe/<kind>/<国家>/hourly/<国家>_<年>.csv（布局见 entsoe_store.py）。"""
     if not new_cols:
         print(f"  [SKIP] {label}: 无新数据")
         return
-
-    new_df = pd.DataFrame(new_cols)
-    new_df = _coerce_df_numeric(new_df)
-    new_df = new_df.round(HOURLY_ROUND_DECIMALS)
-
-    if path.exists():
-        old_df = pd.read_csv(path, index_col=0)
-        old_df = _coerce_df_numeric(old_df)
-        new_df.index = fmt_index(new_df.index)
-        all_cols = old_df.columns.union(new_df.columns)
-        old_df   = old_df.reindex(columns=all_cols)
-        new_df   = new_df.reindex(columns=all_cols)
-        old_df.update(new_df)
-        merged = old_df.combine_first(new_df)
-        merged = _coerce_df_numeric(merged)
-        merged = merged.round(HOURLY_ROUND_DECIMALS)
-        merged.index.name = "Date"
-        merged = _sort_index_by_time(merged)
-        merged.index = fmt_index(merged.index)
-        merged.index.name = "Date"
-        merged.to_csv(path)
-        print(f"  ✓ {path.name}: 合并后 {len(merged)} 行 × {len(merged.columns)} 列")
-    else:
-        new_df.index = fmt_index(new_df.index)
-        new_df.index.name = "Date"
-        new_df = _sort_index_by_time(new_df)
-        new_df = _coerce_df_numeric(new_df)
-        new_df = new_df.round(HOURLY_ROUND_DECIMALS)
-        new_df.index = fmt_index(new_df.index)
-        new_df.index.name = "Date"
-        new_df.to_csv(path)
-        print(f"  ✓ {path.name}: 新建 {len(new_df)} 行 × {len(new_df.columns)} 列")
+    new_df = _coerce_df_numeric(pd.DataFrame(new_cols)).round(HOURLY_ROUND_DECIMALS)
+    new_df.index = fmt_index(new_df.index)
+    files = store.merge_wide(kind, "hourly", new_df, DATA_DIR, HOURLY_ROUND_DECIMALS)
+    print(f"  ✓ {kind}/hourly: 写入 {len(files)} 个国家-年文件（{len(new_df)} 行 × {len(new_df.columns)} 国）")
 
 
-def _year_path(base_path: Path, year: int) -> Path:
-    """把逻辑路径 raw_data/A85.csv 映射到按年拆分后的实际路径 raw_data/{year}/A85.csv。"""
-    return base_path.parent / str(int(year)) / base_path.name
-
-
-def _is_ambiguous(labels: pd.DatetimeIndex) -> np.ndarray:
-    """当地墙钟时间点是否落在回拨日重复的那一小时（02:00~02:45 出现两遍）。"""
-    return labels.tz_localize(ENTSOE_DISPLAY_TZ, ambiguous="NaT", nonexistent="NaT").isna()
-
-
-def _keys_from_aware(index: pd.DatetimeIndex) -> pd.MultiIndex:
-    """带时区的时间轴 → (当地墙钟, 第几遍)。回拨日 02:00~02:45：UTC+2 是第 0 遍，UTC+1 是第 1 遍。"""
-    labels = index.tz_localize(None)
-    offset = labels - index.tz_convert("UTC").tz_localize(None)
-    second = _is_ambiguous(labels) & (offset == pd.Timedelta(hours=1))
-    return pd.MultiIndex.from_arrays([labels, second.astype(int)], names=["label", "pass"])
-
-
-def _keys_from_labels(labels: pd.DatetimeIndex) -> pd.MultiIndex:
-    """已有 CSV 的当地时间标签 → (当地墙钟, 第几遍)。重复的标签按先后顺序当第 0、1 遍；
-    回拨日只出现一次的是旧文件按 keep="last" 留下的第二遍（第 1 遍）。"""
-    s = pd.Series(0, index=labels)
-    n = s.groupby(level=0).transform("size").to_numpy()
-    occ = s.groupby(level=0).cumcount().to_numpy()
-    occ = np.where((n == 1) & _is_ambiguous(labels), 1, occ)
-    return pd.MultiIndex.from_arrays([labels, occ], names=["label", "pass"])
-
-
-def _chronological(df: pd.DataFrame) -> pd.DataFrame:
-    """按真实时间先后排序：回拨日 02:00~02:45 的第一遍整块在前，第二遍整块在后。"""
-    labels = pd.DatetimeIndex(df.index.get_level_values(0))
-    first_pass = df.index.get_level_values(1) == 0
-    utc = labels.tz_localize(ENTSOE_DISPLAY_TZ, ambiguous=first_pass, nonexistent="NaT").tz_convert("UTC")
-    return df.iloc[np.argsort(utc.asi8, kind="stable")]
-
-
-def _label_strings(index: pd.MultiIndex) -> list[str]:
-    return fmt_index_15min(pd.DatetimeIndex(index.get_level_values(0)))
-
-
-def merge_and_save_raw_wide(new_raw_cols: dict[str, pd.Series],
-                            path: Path, label: str):
-    """
-    按年拆分写入宽表原始数据（raw_data/{YEAR}/{path.name}），
-    避免单个原始 CSV 随时间无限增长撞到 GitHub 单文件体积限制。
-
-    时间列是当地墙钟 "YYYY/M/D H:MM"。回拨日 02:00~02:45 出现两遍（Date 重复，先出现的是 UTC+2 那一遍），
-    夏令时开始那天跳过 02:00~02:45。合并时按 (当地时间, 第几遍) 对齐，不会把两遍混在一起。
-    """
+def merge_and_save_raw_wide(new_raw_cols: dict[str, pd.Series], kind: str, label: str):
+    """15 分钟原始数据（UTC）并入 data/entsoe/<kind>/<国家>/15min/<国家>_<年>.csv。"""
     if not new_raw_cols:
         print(f"  [SKIP RAW] {label}: 无新数据")
         return
-
-    normalized: dict[str, pd.Series] = {}
-    for col, s in new_raw_cols.items():
-        if s is None or s.empty:
-            continue
-        normalized[col] = normalize_raw_series_to_15min(s)
-
+    normalized = {c: normalize_raw_series_to_15min(s) for c, s in new_raw_cols.items() if s is not None and not s.empty}
     if not normalized:
         print(f"  [SKIP RAW] {label}: 标准化后无数据")
         return
-
-    all_idx = pd.concat(
-        [s.rename("v") for s in normalized.values()]
-    ).index.unique().sort_values()
-
-    new_df = pd.DataFrame({col: s.reindex(all_idx) for col, s in normalized.items()})
-    new_df = _coerce_df_numeric(new_df)
-    new_df = new_df.round(HOURLY_ROUND_DECIMALS)
-    new_df.index = pd.DatetimeIndex(all_idx)
-
-    for year, year_df in new_df.groupby(new_df.index.year):
-        year_path = _year_path(path, year)
-        year_path.parent.mkdir(parents=True, exist_ok=True)
-
-        year_df = year_df.copy()
-        year_df.index = _keys_from_aware(pd.DatetimeIndex(year_df.index))
-
-        if year_path.exists():
-            old_df = pd.read_csv(year_path, index_col=0)
-            old_df = _coerce_df_numeric(old_df)
-            labels = pd.to_datetime(old_df.index, errors="coerce")
-            old_df = old_df[labels.notna()]
-            old_df.index = _keys_from_labels(pd.DatetimeIndex(labels[labels.notna()]))
-            all_cols = old_df.columns.union(year_df.columns)
-            old_df   = old_df.reindex(columns=all_cols)
-            year_df  = year_df.reindex(columns=all_cols)
-            old_df.update(year_df)
-            merged = old_df.combine_first(year_df)
-            merged = _coerce_df_numeric(merged)
-            merged = _chronological(merged.round(HOURLY_ROUND_DECIMALS))
-            merged.index = _label_strings(merged.index)
-            merged.index.name = "Date"
-            merged.to_csv(year_path)
-            print(f"  ✓ RAW {year_path}: 合并后 {len(merged)} 行 × {len(merged.columns)} 列")
-        else:
-            year_df = _chronological(_coerce_df_numeric(year_df).round(HOURLY_ROUND_DECIMALS))
-            year_df.index = _label_strings(year_df.index)
-            year_df.index.name = "Date"
-            year_df.to_csv(year_path)
-            print(f"  ✓ RAW {year_path}: 新建 {len(year_df)} 行 × {len(year_df.columns)} 列")
+    all_idx = pd.concat([s.rename("v") for s in normalized.values()]).index.unique().sort_values()
+    new_df = pd.DataFrame({c: s.reindex(all_idx) for c, s in normalized.items()})
+    new_df = _coerce_df_numeric(new_df).round(HOURLY_ROUND_DECIMALS)
+    new_df.index = fmt_index_15min(pd.DatetimeIndex(all_idx))
+    files = store.merge_wide(kind, "15min", new_df, DATA_DIR, HOURLY_ROUND_DECIMALS)
+    print(f"  ✓ {kind}/15min: 写入 {len(files)} 个国家-年文件")
 
 
 # ─────────────────────────────────────────────────────────────
@@ -543,9 +412,8 @@ def main():
         ).strftime("%Y-%m-%d")
         mode_label = f"增量模式（最近 {LOOKBACK_DAYS} 天）"
 
-    # 截止时间：end_date 次日的当地 00:00（小时表用墙钟，原始 15 分钟数据带时区）
-    cutoff_naive = pd.Timestamp(end_date) + pd.Timedelta(days=1)
-    cutoff_aware = cutoff_naive.tz_localize(ENTSOE_DISPLAY_TZ)
+    # 截止时间：end_date（当地日）次日 00:00 当地时间对应的 UTC 时刻，不含（内部时间轴都是 UTC）
+    cutoff_naive = (pd.Timestamp(end_date) + pd.Timedelta(days=1)).tz_localize(ENTSOE_DISPLAY_TZ).tz_convert("UTC").tz_localize(None)
 
     # 国家过滤
     if args.country:
@@ -564,7 +432,6 @@ def main():
     print(f"国家: {[c.upper() for c in countries_to_run]}\n")
 
     DATA_DIR.mkdir(exist_ok=True)
-    RAW_DIR.mkdir(exist_ok=True)
 
     hourly_cols: dict[str, pd.Series] = {}
     raw_cols:    dict[str, pd.Series] = {}
@@ -579,7 +446,7 @@ def main():
 
         if s_hourly is not None:
             s_hourly = s_hourly[s_hourly.index < cutoff_naive]
-            s_raw    = s_raw[s_raw.index < cutoff_aware]
+            s_raw    = s_raw[s_raw.index < cutoff_naive]
             hourly_cols[col] = s_hourly
             raw_cols[col]    = s_raw
             print(f"     ✓ {s_hourly.notna().sum()} 有效值(1h) | "
@@ -589,8 +456,9 @@ def main():
         print()
 
     print("保存/合并文件...")
-    merge_and_save_wide(hourly_cols, DATA_DIR / "imbalance_price.csv", "imbalance_price")
-    merge_and_save_raw_wide(raw_cols, RAW_DIR / "A85.csv", "A85 imbalance price")
+    merge_and_save_wide(hourly_cols, "imbalance_price", "imbalance_price")
+    merge_and_save_raw_wide(raw_cols, "imbalance_price", "imbalance price")
+    store.write_manifest(DATA_DIR)
 
     print()
     print("=" * 62)

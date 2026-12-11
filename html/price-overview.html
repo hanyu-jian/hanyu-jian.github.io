@@ -11,6 +11,7 @@
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js">
     </script>
     <script src="nav.js"></script>
+    <script src="/html/entsoe-data.js"></script>
     <style>
         * {
             margin: 0;
@@ -585,6 +586,11 @@
             }
         }
     </style>
+<style id="fullscreen-override">
+/* full-bleed layout: no outer gaps, no max-width */
+html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
+.container { max-width: none !important; width: 100% !important; margin: 0 !important; border-radius: 0 !important; box-shadow: none !important; min-height: 100vh; }
+</style>
 </head>
 <body>
     <div class="container">
@@ -868,7 +874,7 @@
 
         async function fetchData() {
             try {
-                const res = await fetch('/data/entsoe/price.csv');
+                const res = await ENTSOE.fetchWide('price', 'hourly');
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const text = await res.text();
                 const rows = parseCSV(text);

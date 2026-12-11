@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="nav.js"></script>
+    <script src="/html/entsoe-data.js"></script>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -322,6 +323,11 @@
             .chart-grid { padding: 16px; }
         }
     </style>
+<style id="fullscreen-override">
+/* full-bleed layout: no outer gaps, no max-width */
+html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
+.container { max-width: none !important; width: 100% !important; margin: 0 !important; border-radius: 0 !important; box-shadow: none !important; min-height: 100vh; }
+</style>
 </head>
 <body>
 <div class="container">
@@ -654,9 +660,9 @@ let geoData = null;
 
 async function loadAllData() {
     const [priceText, solarText, windText, geoResp] = await Promise.all([
-        fetch('/data/entsoe/15min/price.csv').then(r => r.text()),
-        fetch('/data/entsoe/15min/solar.csv').then(r => r.text()),
-        fetch('/data/entsoe/15min/wind.csv' ).then(r => r.text()),
+        ENTSOE.fetchWide('price', '15min').then(r => r.text()),
+        ENTSOE.fetchWide('solar', '15min').then(r => r.text()),
+        ENTSOE.fetchWide('wind', '15min').then(r => r.text()),
         fetch('https://raw.githubusercontent.com/leakyMirror/map-of-europe/master/GeoJSON/europe.geojson').then(r => r.json())
     ]);
     buildStore(parseCSV(priceText), rawPrice, NaN);

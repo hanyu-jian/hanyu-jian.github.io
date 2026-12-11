@@ -15,7 +15,7 @@ ENTSOE API 数据更新脚本 — aFRR 容量（Contracted reserves，A81 / B95�
 - 方向：flowDirection.direction A01 = up，A02 = down，分别写
     data/entsoe/afrr/<国家>/<up|down>/<hourly|15min>/<国家>_<年>.csv（按 CET/CEST 的年份分文件）
 - 列名和匈牙利 原 EnAppSys 匈牙利 aFRR CSV（已删除）里的 DAILY 两列一致：
-    Date（CET/CEST 墙钟，时间段起点，格式 "YYYY/M/D H:MM"，和 data/entsoe/imbalance_price.csv 等其他 ENTSOE 小时表一致）、
+    Date（CET/CEST 墙钟，时间段起点，格式 "YYYY/M/D H:MM"，和 data/entsoe/imbalance_price/ 等其他 ENTSOE 小时表一致）、
     WEIGHTED AVERAGE PRICE <UP|DOWN> (DAILY) (EUR/MW/h)、VOLUME <UP|DOWN> (DAILY) (MW)
 - 价格：XML 里币种是 RON 的（罗马尼亚）按 MNB 汇率（data/fx/MNB.csv，HUF/EUR 和 HUF/RON）折成 EUR：
     EUR = RON × MNB_RON / MNB_EUR；用交付日当天或之前最近一个有牌价的日期（周末 / 节假日沿用前一个工作日）。
@@ -49,6 +49,12 @@ from pathlib import Path
 
 import pandas as pd
 import requests
+
+
+def _redact(text) -> str:
+    import re
+    return re.sub(r"(?i)(securityToken=)[^&\s'\"]+", r"\1***", str(text))
+
 
 API_URL = "https://web-api.tp.entsoe.eu/api"
 LOCAL_TZ = "Europe/Brussels"      # Date 标签，与其他 fetch_entsoe 脚本的 ENTSOE_DISPLAY_TZ 相同
@@ -117,7 +123,7 @@ def fetch_bytes(params, label):
             break
         except requests.RequestException as e:
             if attempt == 4:
-                sys.exit(f"[ERROR] {label}: {e}")
+                sys.exit(f"[ERROR] {label}: {_redact(e)}")
             time.sleep(2 ** attempt)
     if resp.content[:2] == b"PK":
         with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:

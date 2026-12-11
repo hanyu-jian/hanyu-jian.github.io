@@ -670,6 +670,23 @@ def merge_and_save_raw_generation(raw_gen_by_country: dict[str, dict[str, pd.Ser
             print(f"  ✓ generation/{cc}/15min: 写入 {len(files)} 个年文件，{len(rows)} 行")
 
 
+def flush(price=None, load=None, solar=None, wind=None, gen_rows=None,
+          raw_price=None, raw_load=None, raw_gen=None):
+    """把已经抓到的数据并入文件，然后清空这些缓存。
+    每抓完一个国家就调用一次：某个国家抓取出错或整个任务超时，已经抓完的国家也已经保存。"""
+    if price:     merge_and_save_wide(price, "price", "price")
+    if load:      merge_and_save_wide(load,  "load",  "load")
+    if solar:     merge_and_save_wide(solar, "solar", "solar")
+    if wind:      merge_and_save_wide(wind,  "wind",  "wind")
+    if gen_rows:  merge_and_save_generation(gen_rows)
+    if raw_price: merge_and_save_raw_wide(raw_price, "price", "day-ahead price")
+    if raw_load:  merge_and_save_raw_wide(raw_load, "load", "load")
+    if raw_gen:   merge_and_save_raw_generation(raw_gen)
+    for c in (price, load, solar, wind, gen_rows, raw_price, raw_load, raw_gen):
+        if c is not None:
+            c.clear()
+
+
 def main():
     parser = argparse.ArgumentParser(description="ENTSOE 数据更新")
     parser.add_argument(
@@ -737,11 +754,9 @@ def main():
                       f"{raw_price_cols[col].notna().sum()} 原始点")
             else:
                 print(f"     [WARN] 无价格数据")
+            flush(price=price_cols, raw_price=raw_price_cols)       # 抓完一个国家就保存
             print()
 
-        print("保存/合并文件...")
-        merge_and_save_wide(price_cols, "price", "price")
-        merge_and_save_raw_wide(raw_price_cols, "price", "day-ahead price")
         store.write_manifest(DATA_DIR)
         return
 
@@ -808,17 +823,10 @@ def main():
                             "value":    val,
                         })
                 print(f"     ✓ generation {len(gen_df.columns)} 类型, {len(gen_df)} 行")
+            flush(load=load_cols, solar=solar_cols, wind=wind_cols, gen_rows=gen_rows,
+                  raw_load=raw_load_cols, raw_gen=raw_gen_by_country)   # 抓完一个国家就保存
             print()
 
-        print("保存/合并文件 [data/entsoe/]...")
-        merge_and_save_wide(load_cols,   "load",  "load")
-        merge_and_save_wide(solar_cols,  "solar", "solar")
-        merge_and_save_wide(wind_cols,   "wind",  "wind")
-        merge_and_save_generation(gen_rows)
-        print()
-        print("保存/合并 15 分钟数据...")
-        merge_and_save_raw_wide(raw_load_cols, "load", "load")
-        merge_and_save_raw_generation(raw_gen_by_country)
         store.write_manifest(DATA_DIR)
         return
 
@@ -900,21 +908,9 @@ def main():
                     })
             print(f"     ✓ generation {len(gen_df.columns)} 类型, {len(gen_df)} 行")
 
+        flush(price=price_cols, load=load_cols, solar=solar_cols, wind=wind_cols, gen_rows=gen_rows,
+              raw_price=raw_price_cols, raw_load=raw_load_cols, raw_gen=raw_gen_by_country)   # 抓完一个国家就保存
         print()
-
-    print("保存/合并文件 [data/entsoe/]...")
-    merge_and_save_wide(price_cols,  "price", "price")
-    merge_and_save_wide(load_cols,   "load",  "load")
-    merge_and_save_wide(solar_cols,  "solar", "solar")
-    merge_and_save_wide(wind_cols,   "wind",  "wind")
-    merge_and_save_generation(gen_rows)
-    print()
-
-    print("保存/合并 15 分钟数据...")
-    merge_and_save_raw_wide(raw_price_cols, "price", "day-ahead price")
-    merge_and_save_raw_wide(raw_load_cols, "load", "load")
-    merge_and_save_raw_generation(raw_gen_by_country)
-    print()
 
     print("=" * 62)
     store.write_manifest(DATA_DIR)

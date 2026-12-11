@@ -663,7 +663,7 @@ async function fetchAllData() {
     const [mnbRates, imbalRes, spotRes, solarRes, windRes, loadRes, a85Rows] = await Promise.all([
         loadMNBRates(),
         ENTSOE.fetchWide('imbalance_price', 'hourly'),
-        ENTSOE.fetchWide('price', 'hourly'),
+        ENTSOE.fetchWide('price', 'hourly', undefined, { upTo: 'yesterday' }),   // 和不平衡价 / 发电 / 负荷一起算：价格也截到昨天
         ENTSOE.fetchWide('solar', 'hourly'),
         ENTSOE.fetchWide('wind', 'hourly'),
         ENTSOE.fetchWide('load', 'hourly'),

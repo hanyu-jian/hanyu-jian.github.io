@@ -201,11 +201,13 @@ function priceKey(s) {
 }
 function parsePrice(text) {
   // 每个年文件是 "Date,Price (EUR/MWh)"（HU）；表头行解析不出时间，自然跳过。回拨日重复的那一小时（同一个当地时间两行）取后一遍，和以前一致。
+  // 服务器会把日前价抓到明天；这一页每个价格点都计入基准价、缺发电按 0，所以价格也只用到昨天，和发电的范围一致
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Brussels", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   const m = new Map();
   for (const line of text.split(/\r?\n/)) {
     if (!line) continue;
     const f = line.split(","), k = priceKey(f[0]), v = parseFloat(f[1]);
-    if (k && Number.isFinite(v)) m.set(k, v);
+    if (k && k.slice(0, 10) < today && Number.isFinite(v)) m.set(k, v);
   }
   return { keys: [...m.keys()], pr: [...m.values()] };
 }

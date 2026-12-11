@@ -417,7 +417,7 @@ async function loadAllCountries() {
     if (!loadRes.ok) throw new Error(`load.csv HTTP ${loadRes.status}`);
     loadData = parseLoadCSV(await loadRes.text());
 
-    const priceRes = await ENTSOE.fetchWide('price', 'hourly');
+    const priceRes = await ENTSOE.fetchWide('price', 'hourly', undefined, { upTo: 'yesterday' });   // 和发电 / 负荷一起算：价格也截到昨天
     if (!priceRes.ok) throw new Error(`price.csv HTTP ${priceRes.status}`);
     priceData = parsePriceCSV(await priceRes.text());
 }

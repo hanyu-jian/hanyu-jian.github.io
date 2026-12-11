@@ -88,13 +88,17 @@ def test_failed_sync_is_reported_not_raised(monkeypatch, tmp_path):
     assert "last_ok" not in status["sync"]
 
 
-def test_price_and_gen_load_only_look_back_a_few_days():
-    """price_only / gen_load 不带 --start 会从 2024-01-01 全量拉；轮询必须只回看最近几天。"""
-    from datetime import datetime
-    now = datetime(2026, 12, 10, 15, 0, tzinfo=P.BRUSSELS)
-    assert P.lookback_start(now) == "2026-12-03"
-    for job in ("price", "gen_load"):
-        fetch = [c for c in P.JOBS[job] if "fetch_entsoe.py" in c[1]][0]
-        resolved = P.resolve(fetch, now)
-        assert "--start" in resolved and resolved[resolved.index("--start") + 1] == "2026-12-03"
-        assert P.START_TOKEN not in resolved
+def args_of(cmd, flag):
+    return cmd[cmd.index(flag) + 1]
+
+
+def test_windows_cover_today_and_tomorrow_prices_and_never_default_to_full_history():
+    """脚本默认 --end=昨天、price_only/gen_load 默认从 2024-01-01 开始：轮询必须显式给起止日期。"""
+    now = datetime(2026, 12, 11, 15, 0, tzinfo=P.BRUSSELS)
+    for job in ("imbalance", "gen_load", "price"):
+        fetch = P.resolve(P.JOBS[job][0], now)
+        assert args_of(fetch, "--start") == "2026-12-04"                # 回看 7 天
+        assert args_of(fetch, "--end") == ("2026-12-12" if job == "price" else "2026-12-11")   # 日前价抓到明天，其余抓到今天
+    for job in P.JOBS:
+        for c in P.JOBS[job]:
+            assert not any(a.startswith("{") for a in P.resolve(c, now)), (job, c)   # 占位符都换掉了

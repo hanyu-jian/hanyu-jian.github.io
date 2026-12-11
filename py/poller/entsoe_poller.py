@@ -47,14 +47,17 @@ AFRR_COUNTRIES = ["RO", "HU", "DE", "BG", "GR"]
 BIG_EXCLUDE = [f"{SUBDIR}/generation/*/15min/*"]
 
 PY = sys.executable
-LOOKBACK_DAYS = 7              # 增量回看天数（和 fetch_entsoe 的增量模式一致）
-START_TOKEN = "{LOOKBACK_START}"   # 命令里的占位符，运行时换成"布鲁塞尔今天 - LOOKBACK_DAYS"
+LOOKBACK_DAYS = 7              # 每次回看天数（和 fetch_entsoe 的增量模式一致）
+# 命令里的占位符，运行时换成布鲁塞尔当地日期。
+# 抓取脚本的 --end 默认是"昨天"（沿用原来每天跑一次的设定），实时更新必须显式给：
+# 不平衡价 / 发电 / 负荷抓到今天（当天已发布的部分），日前价抓到明天（每天中午发布次日价格）。
+# price_only / gen_load 不带 --start 会从 2024-01-01 全量拉，所以也必须带 --start。
+START_TOKEN, TODAY, TOMORROW = "{START}", "{TODAY}", "{TOMORROW}"
 JOBS: dict[str, list[list[str]]] = {
-    "imbalance": [[PY, "py/fetch/entsoe/fetch_imbalance.py", "--mode", "incremental"]],
-    # price_only / gen_load 两个模式默认从 2024-01-01 全量拉，所以必须带 --start，只回看最近几天
-    "gen_load": [[PY, "py/fetch/entsoe/fetch_entsoe.py", "--mode", "gen_load", "--start", START_TOKEN],
+    "imbalance": [[PY, "py/fetch/entsoe/fetch_imbalance.py", "--mode", "incremental", "--start", START_TOKEN, "--end", TODAY]],
+    "gen_load": [[PY, "py/fetch/entsoe/fetch_entsoe.py", "--mode", "gen_load", "--start", START_TOKEN, "--end", TODAY],
                  [PY, "py/build/build_15min.py"]],
-    "price": [[PY, "py/fetch/entsoe/fetch_entsoe.py", "--mode", "price_only", "--start", START_TOKEN]],
+    "price": [[PY, "py/fetch/entsoe/fetch_entsoe.py", "--mode", "price_only", "--start", START_TOKEN, "--end", TOMORROW]],
     "afrr": [[PY, "py/fetch/entsoe/fetch_afrr_capacity.py", "--country", c] for c in AFRR_COUNTRIES],
     "capacity": [[PY, "py/fetch/entsoe/fetch_capacity.py"]],
 }
@@ -116,8 +119,9 @@ def lookback_start(now: datetime | None = None) -> str:
 
 
 def resolve(cmd: list[str], now: datetime | None = None) -> list[str]:
-    start = lookback_start(now)
-    return [start if a == START_TOKEN else a for a in cmd]
+    today = (now or datetime.now(BRUSSELS)).astimezone(BRUSSELS).date()
+    d = {START_TOKEN: lookback_start(now), TODAY: today.isoformat(), TOMORROW: (today + timedelta(days=1)).isoformat()}
+    return [d.get(a, a) for a in cmd]
 
 
 def run_cmd(cmd: list[str]) -> bool:

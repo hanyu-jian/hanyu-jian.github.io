@@ -112,6 +112,7 @@ docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/pol
 覆盖国家（13 个）：AT BG DE ES FR GR HR HU IT PL RO RS SK。时间轴为 CET/CEST（Europe/Brussels）当地时间，与 ENTSO-E 网站一致，各国同一条时间轴，可直接横向对比。
 文件里的 `Date` 带偏移量，如 `2026-10-25T02:00+02:00`（夏令时 +02:00，冬令时 +01:00）。**冬夏令时不做任何特殊处理，数据是什么就存什么**：回拨日 02:00–02:59 出现两遍（偏移量不同），两遍都保留；跳时那天缺的那一小时没有数据，不补；小时均值按真实的整小时算。页面读到的仍是原来的 `YYYY/M/D H:MM` 标签（`html/entsoe-data.js` 只改写字符串，不做时区计算；回拨日会有两个相同标签的行），没有数据的小时页面直接跳过。
 （历史上旧文件在回拨日丢过第一遍那一小时，迁移时没有改动任何数值；要补回，到有 `ENTSOE_TOKEN` 的机器上跑 `fetch_entsoe.py --mode full`、`fetch_imbalance.py --mode full` 重抓即可，新数据会按偏移量并进去。）
+**展示上限**：服务器每 15~30 分钟把当天已发布的部分抓进来（日前价还会抓到明天），但当天的发电 / 负荷 / 不平衡价还不完整，拿来和价格一起算（capture price 等）会算错，所以由加载层 `html/entsoe-data.js` 控制：**价格默认全部展示**（抓到什么展示什么，含明天的日前价），**其余种类（负荷、光伏、风电、不平衡价、分技术发电）默认只展示到昨天**（布鲁塞尔当地日期）；价格和发电 / 负荷放在一起计算的页面（capture-price、generation-overview、imbalance，以及运营页 ops-capture-price）把价格也截到昨天（`ENTSOE.fetchWide('price', res, undefined, { upTo: 'yesterday' })`），这样几条序列结束在同一天。
 前端读取：页面不直接拼文件路径，统一用 `html/entsoe-data.js` 的 `ENTSOE.fetchWide(kind, res)` / `fetchGeneration(cc)` / `fetchCapacity()`，它优先读 `wide/` 下按年拼好的宽表（没有再按 `manifest.json` 拼各国文件），并把时间改写回原来的 `YYYY/M/D H:MM` 标签，所以页面的解析和图表代码没有变。分技术发电（`fetchGeneration`）不改写时间，原样拼接各年文件，页面的 `parseDate` 直接认带偏移量的格式。
 
 ## 通用约定

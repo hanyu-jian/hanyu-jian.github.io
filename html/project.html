@@ -370,10 +370,6 @@ body { background: #eef1f5; }
 .cty:hover { fill: #4a8db3; }
 .cty.sel { fill: #2c3e50; }
 .cty.sel:hover { fill: #2c3e50; }
-.map-lbl { pointer-events: none; font-family: 'Segoe UI', sans-serif; paint-order: stroke; stroke: rgba(255,255,255,.85); stroke-width: 2.4px; stroke-linejoin: round; }
-.map-lbl.sel { stroke: rgba(44,62,80,.9); }
-.map-lbl-mw { font-family: 'IBM Plex Mono', monospace; }
-.leader { stroke: #5b7a90; stroke-width: .6; fill: none; pointer-events: none; }
 
 /* summary */
 .summary-bar { display: block; border-top: none; background: #fff; padding: 20px 24px 24px; }
@@ -772,15 +768,6 @@ function featureCountryName(feature) {
     return null;
 }
 
-/* Labels sit inside each country. Small nudges [dx, dy] (SVG units from the centroid) and font size keep them clear of the markers */
-const LABEL_TWEAK = {
-    Hungary:    { d: [-4, 5],  fs: 6.5 },
-    Romania:    { d: [14, 7],  fs: 7 },
-    Serbia:     { d: [-1, 9],  fs: 5.5 },
-    Montenegro: { d: [ 5, 14], fs: 4 },
-    Malta:      { d: [ 0, 9],  fs: 6 }
-};
-
 /* ─── Build Europe SVG ─── */
 function buildEuropeMap() {
     const svg = document.getElementById('europeSvg');
@@ -811,7 +798,8 @@ function buildEuropeMap() {
             onmouseleave="onMapLeave()"
             onclick="onMapClick('${cn}')"/>`;
     });
-    /* labels + markers are drawn after all countries so nothing is hidden behind a neighbour */
+    /* markers first, then labels on top, so the country names are always readable */
+    let labelHtml = '';
     S.geoFeatures.forEach(f => {
         const cn = featureCountryName(f);
         if (!cn) return;
@@ -821,14 +809,15 @@ function buildEuropeMap() {
         const ctr = getFeatureCentroid(f);
         if (ctr) {
             let [cx, cy] = lonlatToXY(ctr[0], ctr[1]);
-            const tw = LABEL_TWEAK[cn] || {}, fs = tw.fs || 7;
-            if (tw.d) { cx += tw.d[0]; cy += tw.d[1]; }
-            const cls = isSelected ? ' sel' : '';
-            html += `
-                <text class="map-lbl${cls}" x="${cx.toFixed(1)}" y="${(cy-1).toFixed(1)}" text-anchor="middle"
-                    font-size="${fs}" font-weight="800" fill="${isSelected ? '#fff' : '#18384f'}">${cn}</text>
-                <text class="map-lbl map-lbl-mw${cls}" x="${cx.toFixed(1)}" y="${(cy+fs).toFixed(1)}" text-anchor="middle"
-                    font-size="${(fs*0.85).toFixed(1)}" fill="${isSelected ? '#dbe7f2' : '#2a5a7a'}">${totalMW} MW</text>`;
+            const tcol  = isSelected ? '#fff' : '#1a3a52';
+            const tcol2 = isSelected ? '#c0d4e8' : '#2a5a7a';
+            labelHtml += `
+                <text x="${cx.toFixed(1)}" y="${(cy-2).toFixed(1)}"
+                    text-anchor="middle" font-size="7.5" font-weight="800" fill="${tcol}"
+                    style="pointer-events:none;font-family:'Segoe UI',sans-serif;">${cn}</text>
+                <text x="${cx.toFixed(1)}" y="${(cy+7).toFixed(1)}"
+                    text-anchor="middle" font-size="6.5" fill="${tcol2}"
+                    style="pointer-events:none;font-family:'IBM Plex Mono',monospace;">${totalMW} MW</text>`;
         }
         projects.forEach(p => {
             const [mx, my] = lonlatToXY(p.coord[0], p.coord[1]);
@@ -840,6 +829,7 @@ function buildEuropeMap() {
                 onclick="onMapClick('${cn}')"/>`;
         });
     });
+    html += labelHtml;
     svg.innerHTML = html;
 }
 

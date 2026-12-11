@@ -264,3 +264,9 @@ def write_manifest(root: Path = ROOT) -> Path:
     p = Path(root) / MANIFEST
     p.write_text(json.dumps(build_manifest(root), separators=(",", ":"), sort_keys=True) + "\n", encoding="utf-8")
     return p
+
+
+def redact(text) -> str:
+    """日志里不能出现 API 密钥：requests 的异常信息带完整网址（含 securityToken=…），打印前先遮掉。"""
+    import re
+    return re.sub(r"(?i)(securityToken=)[^&\s'\"]+", r"\1***", str(text))

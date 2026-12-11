@@ -160,13 +160,13 @@ def _get_all_timeseries(base_params: dict, label: str,
                     print(f"      [RETRY] {label} offset={offset} in {sleep}s")
                     time.sleep(sleep)
                 else:
-                    print(f"      [ERROR] {label} offset={offset}: {e}")
+                    print(f"      [ERROR] {label} offset={offset}: {store.redact(e)}")
                     return all_ts
 
         try:
             root = ET.fromstring(resp.content)
         except ET.ParseError as e:
-            print(f"      [XML ERROR] {label} offset={offset}: {e}")
+            print(f"      [XML ERROR] {label} offset={offset}: {store.redact(e)}")
             break
 
         if "Acknowledgement_MarketDocument" in root.tag:

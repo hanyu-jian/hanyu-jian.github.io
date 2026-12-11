@@ -72,3 +72,9 @@ def test_build_wide_matches_year_wide_and_is_idempotent(tmp_path):
     assert S.wide_path("price", "hourly", 2025, tmp_path).read_text(encoding="utf-8").splitlines() == ["Date,AT,HU", "2025-01-01T00:00+01:00,9.0,"]
     assert S.build_wide(tmp_path) == 0           # 没变化不重写
     assert S.build_manifest(tmp_path)["wide"]["price"]["hourly"] == [2025, 2026]
+
+
+def test_redact_hides_security_token():
+    msg = "599 Server Error for url: https://web-api.tp.entsoe.eu/api?documentType=A65&securityToken=abc-123-secret&periodStart=1"
+    out = S.redact(Exception(msg))
+    assert "abc-123-secret" not in out and "securityToken=***&periodStart=1" in out

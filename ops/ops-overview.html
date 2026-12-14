@@ -39,6 +39,9 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
 #chart { height: 360px; } #heat { height: 380px; }
 #bChart { height: 340px; } #bBars { height: 340px; }
 .row2 { display: grid; grid-template-columns: 1.9fr 1fr; gap: 16px; }
+.live { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; color: #2c3e50; font-variant-numeric: tabular-nums; }
+.live .dot { width: 9px; height: 9px; border-radius: 50%; background: #27ae60; animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 0%,100% { opacity: 1; box-shadow: 0 0 0 0 rgba(39,174,96,.5); } 50% { opacity: .55; box-shadow: 0 0 0 6px rgba(39,174,96,0); } }
 .slider-controls { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-end; margin-bottom: 8px; }
 .slider-controls input[type=date] { font-family: inherit; height: 36px; padding: 0 12px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; color: #2c3e50; }
 .slider-group { flex: 1; min-width: 320px; max-width: 760px; }
@@ -98,7 +101,7 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
   <div class="chart-grid">
     <div class="chart-card">
       <div class="chart-card-header" style="margin-bottom:0;align-items:center;">
-        <div><h3>Site</h3></div>
+        <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;"><h3>Site</h3><span class="live" title="Budapest local time"><i class="dot"></i><span id="clock"></span></span></div>
         <div class="btn-group-inline" id="sites"></div>
       </div>
     </div>
@@ -106,7 +109,7 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
     <div class="chart-card">
       <div class="chart-card-header">
         <div>
-          <h3 id="chartTitle">Theoretical production vs ultra-short-term forecast</h3>
+          <h3 id="chartTitle">Available power vs forecasts</h3>
           <div class="subtitle">kWh per interval · Budapest local time, interval start · selected period</div>
         </div>
       </div>
@@ -120,23 +123,6 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
       <div class="slider-stats" id="stats"></div>
       <div id="chart"></div>
       <div id="heat"></div>
-      <p class="note">
-        <b>Slider:</b> drag it from 240 min (far left) to 15 min (far right); the orange UST line moves towards the theoretical production and the summary table below follows. It only switches the lead time, nothing is reloaded.
-        <b>Lead time</b> = how many minutes before the interval starts the forecast was issued. Each issue is available about 26 minutes after its issue time and intraday gates close roughly
-        15 minutes before delivery, so <b>45 min</b> is the shortest lead time that can still be used for trading (default 60 min); 15 and 30 min are only meaningful for after-the-fact evaluation.<br>
-        <b>Heat map:</b> one row per lead time (plus the DA forecast on top), one column per interval of the selected period (nights without forecast are left out). The colour is the
-        <b>error = forecast &minus; theoretical production</b> in kWh per interval: red = forecast too high, blue = too low, white = close. The row of the selected lead time has a light-purple frame.
-        Hover a cell for the forecast, the theoretical value and the error; scroll or drag the slider under the line chart to zoom (both charts zoom together). Each cell uses its own lead time only, there is no fallback to another lead time.<br>
-        <b>Available power</b> (green dotted line) is Envision&rsquo;s <code>SITE.AvailablePW</code>, the power the plant could deliver without grid curtailment (15-min average &times; 0.25 h, kWh per interval; hourly = four 15-min values, all four must exist).
-        It is shown for reference only: it is not used in the statistics, heat map or summary table, and it is empty before the rolling collection started (about September 2026).<br>
-        <b>Actual power</b> (purple line) is Envision&rsquo;s <code>SITE.GenActivePW</code>, the plant&rsquo;s measured active power (15-min average &times; 0.25 h, kWh per interval; hourly = four 15-min values, all four must exist).
-        It is on the plant side of the grid meter (a little higher than the meter reading) and is reduced by grid curtailment. Reference only, like Available power; empty before the rolling collection started.<br>
-        <b>Production forecast (DA)</b> (grey dashed line) is the supplier&rsquo;s day-ahead POA forecast converted to energy with our own formula (DC capacity &times; monthly PR, capped at the AC limit), the same formula as the theoretical production and the ultra-short-term forecast.<br>
-        <b>Ultra-short-term (UST) forecast</b> is the supplier&rsquo;s rolling POA forecast (a new issue every 15 minutes, 0&ndash;4 h ahead), converted with the same formula. It is a shadow forecast, not a declaration basis.
-        The line is made of three sources with the same format: the supplier&rsquo;s backtest (hindcast, 2026-01-01 to 2026-10-25), their after-the-fact replay (from 2026-10-25) and the live shadow run (from 2026-10-29).
-        Where several exist for a cell the live value wins, otherwise replay, otherwise hindcast. Backtest and replay assume the newest measurement at issue time and look better than what live achieves while its measurement input is stale.
-        In the All sites view an interval counts only if all five sites have a value. In hourly view four 15-min values are summed (all four must exist).
-      </p>
     </div>
 
     <div class="chart-card">
@@ -144,12 +130,6 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
         <div><h3>Summary by site</h3><div class="subtitle">Selected period · UST at the lead time chosen above</div></div>
       </div>
       <div class="scroll"><table id="sumTable"></table></div>
-      <p class="note">
-        <b>Theoretical production</b> is calculated from VCOM POA irradiance (includes the AC limit, excludes grid curtailment); it is not the meter reading.
-        Statistics only use intervals where theoretical production, DA and the UST forecast are all available, so both forecasts are compared on the same intervals.<br>
-        <b>Dev. %</b> = (&Sigma;forecast &minus; &Sigma;theoretical) / &Sigma;theoretical &mdash; net bias; over- and under-forecasts cancel out (negative = forecast too low overall).<br>
-        <b>Abs. error %</b> = &Sigma;|forecast &minus; theoretical| / &Sigma;theoretical &mdash; every interval&rsquo;s error counts in full, so errors do not cancel out.
-      </p>
     </div>
 
     <div class="chart-card">
@@ -173,13 +153,6 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
       </div>
       <div class="slider-stats" id="bStats"></div>
       <div class="row2"><div id="bChart"></div><div id="bBars"></div></div>
-      <p class="note">
-        <b>Issue time</b> is the moment a forecast was issued; that single issue forecasts the next 16 intervals (15 to 240 min ahead, shown as the orange segment with a dotted line at the issue time).
-        Drag the slider to move the issue time through the day: the points right after the issue time sit on the theoretical production, the later ones drift away.
-        <b>Bars</b>: absolute error of that issue at each lead time; <b>dashed line</b>: average absolute error at that lead time over all issue times of the day.
-        First hour = leads 15&ndash;60 min, last hour = leads 195&ndash;240 min; abs. error % = &Sigma;|forecast &minus; theoretical| / &Sigma;theoretical over those intervals, and DA is compared on the same 4 hours.
-        The default day is yesterday because the theoretical production of today is only complete in the evening. Backtest and replay days look better than live while the live measurement input is stale.
-      </p>
     </div>
   </div>
 </div>
@@ -189,7 +162,7 @@ const SITES = ["Putnok", "Serenyfalva", "Sajokaza", "Szuhakálló 1", "Szuhakál
 // Lead time in minutes: how long before the interval start the forecast was issued.
 const HORIZONS = [15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225, 240];
 const STEPS = HORIZONS.slice().reverse();      // slider index 0 = 240 min ... 15 = 15 min
-const DEFAULT_H = 60;
+const DEFAULT_H = 90;
 const MAX_DAYS = 62;
 const DEFAULT_SPAN = 30;                       // picking a start date sets the end date to start + 29 days
 const $ = id => document.getElementById(id);
@@ -203,7 +176,7 @@ function syncUrl(o) {
     const q = p.toString(); history.replaceState(null, "", location.pathname + (q ? "?" + q : "") + location.hash); } catch (e) { /* the address bar is only a convenience */ }
 }
 const syncOv = () => syncUrl({ site: selected, start: $("start").value, end: $("end").value, res: $("res").value, lead: lead(), bdate: $("bDate").value });
-let selected = "ALL", store = {}, chart, heat, loadSeq = 0, loadTimer = null;
+let selected = "Putnok", store = {}, chart, heat, loadSeq = 0, loadTimer = null;
 let bStore = {}, bChart, bBars, bSeq = 0, bTimer = null, bMsg = "", bIssue = null, bCand = [];   // second card: one issue time
 const lead = () => STEPS[+$("slider").value];
 
@@ -271,31 +244,31 @@ async function fetchRange(s, start, end, res) {
   return j;
 }
 
-async function load() {
+async function load(silent = false) {
   const seq = ++loadSeq;                           // a newer load supersedes this one; stale responses are dropped
   if (!$("start").value || !$("end").value) return setStatus("Pick a start and an end date.", true);
   if ($("end").value < $("start").value) return setStatus("End date is before the start date.", true);
   capRange();
-  setStatus("Loading…");
+  if (!silent) setStatus("Loading…");
   try {
     const out = await Promise.all(SITES.map(async s => [s, await fetchRange(s, $("start").value, $("end").value, $("res").value)]));
     if (seq !== loadSeq) return;
     store = Object.fromEntries(out.filter(([, j]) => j));
     const n = Object.keys(store).length;
-    setStatus(n ? `Loaded ${n} of ${SITES.length} sites, ${store[Object.keys(store)[0]].rows.length} rows each` : "No data for this period.");
+    setStatus(n ? "" : "No data for this period.");
     paint();
   } catch (e) {
-    if (seq === loadSeq) setStatus("Failed to load: " + e.message, true);
+    if (seq === loadSeq && !silent) setStatus("Failed to load: " + e.message, true);
   }
 }
 
 // ───────────── data helpers ─────────────
 // st: {site: payload}; returns the sum over `sites` per timestamp (an interval counts only if every site has the value):
-// { t, act, da, lead: {h: []} }; rows of one site are returned as they are.
+// { t, av, da, ac, lead: {h: []} }; rows of one site are returned as they are.
 function combine(st, sites) {
   const have = sites.filter(s => st[s]);
   if (!have.length || have.length < sites.length) return null;
-  const nk = 4 + HORIZONS.length, m = new Map();   // 0 theoretical, 1 DA, 2..17 UST leads, 18 SITE.AvailablePW, 19 SITE.GenActivePW
+  const nk = 4 + HORIZONS.length, m = new Map();   // 0 (unused), 1 DA, 2..17 UST leads, 18 SITE.AvailablePW, 19 SITE.GenActivePW
   have.forEach(s => st[s].rows.forEach(r => {
     let o = m.get(r[0]); if (!o) { o = { sum: new Array(nk).fill(0), cnt: new Array(nk).fill(0) }; m.set(r[0], o); }
     for (let k = 0; k < nk; k++) { const v = r[1 + k]; if (v != null) { o.sum[k] += v; o.cnt[k]++; } }
@@ -303,18 +276,18 @@ function combine(st, sites) {
   const need = have.length, t = [...m.keys()].sort();
   const col = k => t.map(x => { const o = m.get(x); return o.cnt[k] === need ? o.sum[k] : null; });
   const lead = {}; HORIZONS.forEach((h, j) => { lead[h] = col(2 + j); });
-  return { t, act: col(0), da: col(1), av: col(2 + HORIZONS.length), ac: col(3 + HORIZONS.length), lead };
+  return { t, da: col(1), av: col(2 + HORIZONS.length), ac: col(3 + HORIZONS.length), lead };
 }
 // Keep only intervals with something to show (drops nights and days without data).
 function daytime(d) {
-  const keep = d.t.map((_, i) => (d.act[i] || 0) > 0 || (d.da[i] || 0) > 0 || HORIZONS.some(h => (d.lead[h][i] || 0) > 0));
+  const keep = d.t.map((_, i) => (d.av[i] || 0) > 0 || (d.da[i] || 0) > 0 || HORIZONS.some(h => (d.lead[h][i] || 0) > 0));
   const pick = a => a.filter((_, i) => keep[i]);
   const lead = {}; HORIZONS.forEach(h => { lead[h] = pick(d.lead[h]); });
-  return { t: pick(d.t), act: pick(d.act), da: pick(d.da), av: pick(d.av), ac: pick(d.ac), lead };
+  return { t: pick(d.t), da: pick(d.da), av: pick(d.av), ac: pick(d.ac), lead };
 }
 const viewSites = () => selected === "ALL" ? SITES : [selected];
 
-// DA and UST are compared on the same intervals: only those where theoretical production, DA and UST all exist.
+// DA and UST are compared on the same intervals: only those where available power, DA and UST all exist.
 function stats(t, act, da, fc) {
   let a = 0, d = 0, f = 0, aeD = 0, aeF = 0, n = 0;
   t.forEach((_, i) => { if (act[i] != null && da[i] != null && fc[i] != null) {
@@ -331,14 +304,14 @@ function paint() {
   const h = lead();
   $("lead").textContent = `${h} min ahead`;
   if (!Object.keys(store).length) { chart.clear(); heat.clear(); $("stats").textContent = ""; $("sumTable").innerHTML = ""; return; }
-  $("chartTitle").textContent = `${selected === "ALL" ? "All sites" : selected} · theoretical production vs forecasts`;
+  $("chartTitle").textContent = `${selected === "ALL" ? "All sites" : selected} · available power vs forecasts`;
   const full = combine(store, viewSites());
   if (!full) { chart.clear(); heat.clear(); $("stats").textContent = "No data for this selection."; summary(); return; }
   const d = daytime(full);
   const multi = d.t.length && d.t[0].slice(0, 10) !== d.t[d.t.length - 1].slice(0, 10);
   const x = d.t.map(v => multi ? v.slice(5, 16) : v.slice(11, 16));
-  const st = stats(d.t, d.act, d.da, d.lead[h]);
-  $("stats").innerHTML = st.n === 0 ? "No interval where theoretical, DA and the selected UST lead all exist in this period."
+  const st = stats(d.t, d.av, d.da, d.lead[h]);
+  $("stats").innerHTML = st.n === 0 ? "No interval where available power, DA and the selected UST lead all exist in this period."
     : `<b>${h} min ahead</b>: UST dev. ${pc(st.devF)}, abs. error ${nf(st.maeF, 1)}% &nbsp;|&nbsp; DA: dev. ${pc(st.devD)}, abs. error ${nf(st.maeD, 1)}% &nbsp;·&nbsp; ${st.n} intervals`;
 
   const line = (nm, data, color, extra = {}) => ({ name: nm, type: "line", data, showSymbol: false, lineStyle: { width: 1.6, color }, itemStyle: { color }, ...extra });
@@ -346,9 +319,8 @@ function paint() {
     grid: { left: 70, right: 24, top: 40, bottom: 64 },
     dataZoom: [{ type: "inside" }, { type: "slider", height: 18, bottom: 6 }],
     xAxis: { type: "category", data: x }, yAxis: { type: "value", name: "kWh", nameLocation: "end", min: 0 },
-    series: [ line("Theoretical production", d.act, "#2c7fb8", { areaStyle: { color: "rgba(44,127,184,.12)" } }),
+    series: [ line("Available power", d.av, "#2c7fb8", { areaStyle: { color: "rgba(44,127,184,.12)" } }),
       line("Production forecast (DA)", d.da, "#95a5a6", { lineStyle: { width: 1.4, color: "#95a5a6", type: "dashed" } }),
-      line("Available power (SITE.AvailablePW)", d.av, "#27ae60", { lineStyle: { width: 1.6, color: "#27ae60", type: "dotted" } }),
       line("Actual power", d.ac, "#8e44ad", { lineStyle: { width: 1.8, color: "#8e44ad" } }),
       line(`UST forecast (${h} min ahead)`, d.lead[h], "#e67e22", { lineStyle: { width: 2.2, color: "#e67e22" } }) ] }, true);
 
@@ -357,7 +329,7 @@ function paint() {
   const rowVals = [...HORIZONS.map(v => d.lead[v]), d.da];
   const cells = []; let maxAbs = 0;
   rowVals.forEach((vals, yi) => vals.forEach((f, xi) => {
-    const a = d.act[xi];
+    const a = d.av[xi];
     if (f == null || a == null) return;
     const e = f - a; maxAbs = Math.max(maxAbs, Math.abs(e));
     cells.push([xi, yi, Math.round(e * 10) / 10, Math.round(f * 10) / 10, Math.round(a * 10) / 10]);
@@ -365,7 +337,7 @@ function paint() {
   const M = maxAbs > 0 ? Math.ceil(maxAbs / 10) * 10 : 1;
   const yi = HORIZONS.indexOf(h);
   heat.setOption({ animation: false,
-    tooltip: { position: "top", formatter: p => p.data ? `${x[p.data[0]]} · ${rowsLbl[p.data[1]]}<br>forecast ${nf(p.data[3], 1)} kWh<br>theoretical ${nf(p.data[4], 1)} kWh<br><b>error ${p.data[2] >= 0 ? "+" : ""}${nf(p.data[2], 1)} kWh</b>` : "" },
+    tooltip: { position: "top", formatter: p => p.data ? `${x[p.data[0]]} · ${rowsLbl[p.data[1]]}<br>forecast ${nf(p.data[3], 1)} kWh<br>available power ${nf(p.data[4], 1)} kWh<br><b>error ${p.data[2] >= 0 ? "+" : ""}${nf(p.data[2], 1)} kWh</b>` : "" },
     grid: { left: 70, right: 24, top: 56, bottom: 28 },
     dataZoom: [{ type: "inside" }],
     xAxis: { type: "category", data: x, splitArea: { show: true } },
@@ -383,13 +355,13 @@ function paint() {
 
 function summary() {
   const h = lead();
-  const at = (st, s) => { const d = st[s] && combine(st, [s]); return d ? stats(d.t, d.act, d.da, d.lead[h]) : null; };
+  const at = (st, s) => { const d = st[s] && combine(st, [s]); return d ? stats(d.t, d.av, d.da, d.lead[h]) : null; };
   const rows = SITES.map(s => ({ name: s, st: at(store, s) }));
   const tot = combine(store, SITES);
-  rows.push({ name: "Total", cls: "total", st: tot ? stats(tot.t, tot.act, tot.da, tot.lead[h]) : null });
+  rows.push({ name: "Total", cls: "total", st: tot ? stats(tot.t, tot.av, tot.da, tot.lead[h]) : null });
   const pcell = v => v == null ? `<td>–</td>` : `<td class="${v >= 0 ? "pos" : "neg"}">${nf(v, 1)}%</td>`;
   const ab = v => `<td>${v == null ? "–" : nf(v, 1) + "%"}</td>`;
-  $("sumTable").innerHTML = `<tr><th>Site</th><th>Theoretical MWh</th><th>Forecast DA MWh</th><th>DA dev. %</th><th>DA abs. error %</th>
+  $("sumTable").innerHTML = `<tr><th>Site</th><th>Available power MWh</th><th>Forecast DA MWh</th><th>DA dev. %</th><th>DA abs. error %</th>
       <th>UST forecast MWh (${h} min ahead)</th><th>UST dev. %</th><th>UST abs. error %</th><th>Intervals</th></tr>` +
     rows.map(r => r.st ? `<tr class="${r.cls || ""}"><td>${r.name}</td><td>${nf(r.st.a, 1)}</td><td>${nf(r.st.d, 1)}</td>${pcell(r.st.devD)}${ab(r.st.maeD)}
       <td>${nf(r.st.f, 1)}</td>${pcell(r.st.devF)}${ab(r.st.maeF)}<td>${r.st.n}</td></tr>`
@@ -406,10 +378,10 @@ function initB() {
   scheduleB(0);
 }
 function scheduleB(delay = 250) { syncOv(); clearTimeout(bTimer); bTimer = setTimeout(loadB, delay); }
-async function loadB() {
+async function loadB(silent = false) {
   const seq = ++bSeq, day = $("bDate").value;
   if (!day) return;
-  bMsg = "Loading…"; bIssue = null; paintB();
+  if (!silent) { bMsg = "Loading…"; bIssue = null; paintB(); }
   try {
     const out = await Promise.all(SITES.map(async s => [s, await fetchRange(s, day, day, "15min")]));
     if (seq !== bSeq) return;
@@ -417,6 +389,7 @@ async function loadB() {
     bMsg = Object.keys(bStore).length ? "" : "No data for this day.";
   } catch (e) {
     if (seq !== bSeq) return;
+    if (silent) return;
     bStore = {}; bMsg = "Failed to load: " + e.message;
   }
   paintB();
@@ -451,27 +424,27 @@ function paintB() {
   // The axis is always the whole day, 00:00 - 23:45 in 15-minute steps (the same for every issue time).
   const dayStr = full.t[0].slice(0, 10), lo = `${dayStr} 00:00:00`, hi = `${dayStr} 23:45:00`;
   const grid = []; for (let g = lo; g <= hi; g = addMin(g, 15)) grid.push(g);
-  const gAct = grid.map(g => { const i = idx.get(g); return i == null ? null : full.act[i]; }), gDa = grid.map(g => { const i = idx.get(g); return i == null ? null : full.da[i]; });
+  const gAct = grid.map(g => { const i = idx.get(g); return i == null ? null : full.av[i]; }), gDa = grid.map(g => { const i = idx.get(g); return i == null ? null : full.da[i]; });
   const x = grid.map(hhmm), seg = new Array(grid.length).fill(null), errs = [], pts = [];
   HORIZONS.forEach(h => {
-    const slot = addMin(T, h), i = idx.get(slot), f = i == null ? null : full.lead[h][i], a = i == null ? null : full.act[i];
+    const slot = addMin(T, h), i = idx.get(slot), f = i == null ? null : full.lead[h][i], a = i == null ? null : full.av[i];
     const k = grid.indexOf(slot);
     if (f != null && k >= 0) seg[k] = f;
     errs.push(f != null && a != null ? Math.abs(f - a) : null);
     pts.push({ f, a, da: i == null ? null : full.da[i] });
   });
-  const avg = HORIZONS.map(h => { let s = 0, n = 0; full.t.forEach((_, i) => { const f = full.lead[h][i], a = full.act[i]; if (f != null && a != null) { s += Math.abs(f - a); n++; } }); return n ? s / n : null; });
+  const avg = HORIZONS.map(h => { let s = 0, n = 0; full.t.forEach((_, i) => { const f = full.lead[h][i], a = full.av[i]; if (f != null && a != null) { s += Math.abs(f - a); n++; } }); return n ? s / n : null; });
   const win = (lo, hi) => { let e = 0, a = 0; pts.slice(lo, hi).forEach(p => { if (p.f != null && p.a != null) { e += Math.abs(p.f - p.a); a += p.a; } }); return a ? e / a * 100 : null; };
   let eDA = 0, aDA = 0; pts.forEach(p => { if (p.da != null && p.a != null && p.f != null) { eDA += Math.abs(p.da - p.a); aDA += p.a; } });
   const first = win(0, 4), last = win(12, 16);
-  $("bStats").innerHTML = pts.every(p => p.a == null) ? "No theoretical production for this day yet (today's is only complete in the evening) — forecasts only."
+  $("bStats").innerHTML = pts.every(p => p.a == null) ? "No available power for this day yet — forecasts only."
     : `<b>Issued ${hhmm(T)}</b>: first hour abs. error <b>${first == null ? "–" : nf(first, 1) + "%"}</b> &nbsp;|&nbsp; last hour abs. error <b>${last == null ? "–" : nf(last, 1) + "%"}</b> &nbsp;|&nbsp; DA over the same 4 h: abs. error ${aDA ? nf(eDA / aDA * 100, 1) + "%" : "–"}`;
 
   const lineS = (nm, data, color, extra = {}) => ({ name: nm, type: "line", data, showSymbol: false, lineStyle: { width: 1.6, color }, itemStyle: { color }, ...extra });
   const t0 = grid.indexOf(T), a0 = grid.indexOf(addMin(T, 15)), a1 = addMin(T, 240) > hi ? grid.length - 1 : grid.indexOf(addMin(T, 240));
   bChart.setOption({ animation: false, tooltip: { trigger: "axis" }, legend: { top: 0 },
     grid: { left: 60, right: 20, top: 38, bottom: 28 }, xAxis: { type: "category", data: x }, yAxis: { type: "value", name: "kWh", min: 0 },
-    series: [ lineS("Theoretical production", gAct, "#2c7fb8", { areaStyle: { color: "rgba(44,127,184,.12)" } }),
+    series: [ lineS("Available power", gAct, "#2c7fb8", { areaStyle: { color: "rgba(44,127,184,.12)" } }),
       lineS("Production forecast (DA)", gDa, "#95a5a6", { lineStyle: { width: 1.4, color: "#95a5a6", type: "dashed" } }),
       lineS(`UST forecast issued ${hhmm(T)}`, seg, "#e67e22", { showSymbol: true, symbolSize: 5, lineStyle: { width: 2.6, color: "#e67e22" }, connectNulls: true,
         markLine: { symbol: "none", silent: true, label: { formatter: `issued ${hhmm(T)}`, color: "#e67e22" }, lineStyle: { color: "#e67e22", type: "dotted" }, data: t0 >= 0 ? [{ xAxis: t0 }] : [] },
@@ -483,6 +456,19 @@ function paintB() {
     series: [ { name: `Issued ${hhmm(T)}`, type: "bar", data: errs.map(v => v == null ? null : Math.round(v * 10) / 10), itemStyle: { color: "#e67e22" } },
       { name: "Average over the day", type: "line", data: avg.map(v => v == null ? null : Math.round(v * 10) / 10), showSymbol: false, lineStyle: { width: 2, color: "#6c7a89", type: "dashed" } } ] }, true);
 }
+// Live: a ticking Budapest clock, and data reloaded in the background every minute (no manual refresh needed).
+const REFRESH_MS = 60000;
+function tick() {
+  $("clock").textContent = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Budapest", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(new Date()) + " Budapest";
+}
+tick(); setInterval(tick, 1000);
+function refreshLive() {
+  if (document.hidden) return;
+  load(true);
+  if ($("bDate").value === budapestToday()) loadB(true);
+}
+setInterval(refreshLive, REFRESH_MS);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshLive(); });
 init();
 </script>
 </body>

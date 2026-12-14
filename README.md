@@ -104,6 +104,24 @@ docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/fet
 docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/fetch/entsoe/fetch_imbalance.py --mode full
 docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/poller/entsoe_poller.py --once full_sync --no-pull
 ```
+
+#### EnAppSys / MAVIR / 整合价格表也由服务器抓取程序负责
+
+除了 ENTSO-E，抓取程序现在还负责（不再用 GitHub Actions 的 `update_enappsys.yml`、`update_mavir_imbalance.yml`、`build_combined.yml`）：
+
+- `enappsys`：HUPX IDA1/2/3 和 ID3 价格，每 6 小时一次，写 `data/enappsys/`，同步到 R2 `eu-market-data` 的 `enappsys/`。要 `deploy/.env` 里的 `ENAPPSYS_USER` / `ENAPPSYS_PASS`。
+- `mavir`：MAVIR 不平衡（系统方向），每 6 小时一次，写 `data/mavir/`，同步到 `mavir/`。MAVIR 自己晚几天才有数据，脚本只补缺的日子。
+- `combined`：HU 15 分钟整合表（日前价 / ID3 / 不平衡价 / 系统方向）。**不单独定时**：`imbalance`（每 15 分钟）、`enappsys`、`mavir` 任何一个成功后紧接着重建，写 `data/combined/HU_<年>.csv`（同步到 R2 `eu-market-data` 的 `combined/`，给同事读），再把 `/ops/imbalance` 页面用的价格表传到 `poa-forecast` 桶的 `market/prices_HU_<年>.csv`（`deploy/.env` 里要有 `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_BUCKET`；没配就只跳过这一步，整合表照常生成）。
+
+**一次性迁移**（第一次启动前做，否则服务器上只有最近几天的数据，会覆盖掉历史）：
+
+1. 把仓库里的历史数据放进服务器的数据目录：`cp -r data/enappsys data/mavir /srv/entsoe-data/`（`data/fx` 本来就在 R2 里，启动时会拉）。
+2. 先把它们同步到 R2：`docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/tools/sync_to_r2.py --subdir enappsys` 和 `--subdir mavir`（同步用 `R2_MARKET_*`，和 ENTSO-E 一样）。
+3. `deploy/.env` 补上上面几个变量，`docker compose -f deploy/docker-compose.yml up -d --build`（`Dockerfile` 加了 enappsys 和 openpyxl，必须重新 build）。
+4. 先手动跑一遍确认：`docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/poller/entsoe_poller.py --once enappsys mavir` ；它成功后会自动重建 `combined` 并上传页面价格表。然后打开 `/ops/imbalance` 看最新几天有没有价格。
+5. 没问题后，在 Actions 里停用 `Daily EnAppSys (Montel) Update`、`Daily MAVIR Imbalance Price Update`、`Build HU Combined Data`，之后再删仓库里的 `data/enappsys`、`data/mavir`。
+
+**给同事读整合表**：用 R2 的只读 API 令牌（对象读取权限，只授权给 `eu-market-data` 一个桶），读 `combined/HU_<年>.csv`。不要把 `poa-forecast` 桶的令牌给同事（那个桶里还有超短期等内部数据）。
 增量模式默认只回看最近 7 天；如果服务器停了超过 7 天，先手动补一次（上面的 `--mode full`，或 `--start/--end` 指定日期）。注意 `fetch_entsoe.py` 的 `price_only`、`gen_load` 模式不带 `--start` 时默认从 2024-01-01 全量拉取，定时程序已经带了 `--start`，手动运行时要自己加。
 
 **搬到新服务器**：在新机器上按上面部署、填同样的 `.env`（第一次启动会从 R2 拉全部数据），确认日志正常后，**再停掉旧服务器上的容器**——同一时间只能有一个在写 R2。

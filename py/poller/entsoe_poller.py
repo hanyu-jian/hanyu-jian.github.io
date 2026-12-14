@@ -11,9 +11,10 @@
     price       日前价            每天中午发布窗口（布鲁塞尔时间 12:00–15:00）每 10 分钟，其余时间每小时   POLL_PRICE_WINDOW_MIN / POLL_PRICE_IDLE_MIN
     afrr        aFRR 容量         每小时                          POLL_AFRR_MIN
     capacity    装机容量          每月 1 号 05:00 UTC 之后一次
+    weather     云量预报（Open-Meteo，不需要 token）   每 6 小时    POLL_WEATHER_MIN（写 data/weather/，同步到 R2 的 weather/）
     full_sync   完整同步（含很大、前端不读的 15 分钟发电文件）   每天 03:30 UTC 之后一次
 
-环境变量：ENTSOE_TOKEN；R2_ACCOUNT_ID、R2_MARKET_ACCESS_KEY_ID、R2_MARKET_SECRET_ACCESS_KEY、R2_MARKET_BUCKET（同 sync_to_r2.py）。
+环境变量：ENTSOE_TOKEN（云量不用它，但程序启动时仍要求设置）；可选 OPEN_METEO_API_KEY（有付费 key 才设）；R2_ACCOUNT_ID、R2_MARKET_ACCESS_KEY_ID、R2_MARKET_SECRET_ACCESS_KEY、R2_MARKET_BUCKET（同 sync_to_r2.py）。
 用法：
     python py/poller/entsoe_poller.py                          # 常驻循环
     python py/poller/entsoe_poller.py --once imbalance price   # 只跑指定的几项（抓取 + 同步），跑完退出，用来手动补数据 / 测试
@@ -40,6 +41,8 @@ sys.path.insert(0, str(ROOT / "py" / "fetch" / "entsoe"))
 BRUSSELS = ZoneInfo("Europe/Brussels")
 DATA = Path("data")
 SUBDIR = "entsoe"
+SYNC_SUBDIRS = (SUBDIR, "weather")      # 会同步到 R2 的目录（fx 汇率由别处维护，这里只读）
+PULL_SUBDIRS = (SUBDIR, "fx", "weather")
 STATUS = DATA / "poller_status.json"
 JOB_TIMEOUT = 40 * 60          # 单个抓取任务最长 40 分钟
 AFRR_COUNTRIES = ["RO", "HU", "DE", "BG", "GR"]
@@ -60,6 +63,7 @@ JOBS: dict[str, list[list[str]]] = {
     "price": [[PY, "py/fetch/entsoe/fetch_entsoe.py", "--mode", "price_only", "--start", START_TOKEN, "--end", TOMORROW]],
     "afrr": [[PY, "py/fetch/entsoe/fetch_afrr_capacity.py", "--country", c] for c in AFRR_COUNTRIES],
     "capacity": [[PY, "py/fetch/entsoe/fetch_capacity.py"]],
+    "weather": [[PY, "py/fetch/weather/fetch_cloud.py"]],
 }
 
 
@@ -77,6 +81,7 @@ def intervals() -> dict[str, int]:
         "price_window": env_int("POLL_PRICE_WINDOW_MIN", 10),
         "price_idle": env_int("POLL_PRICE_IDLE_MIN", 60),
         "afrr": env_int("POLL_AFRR_MIN", 60),
+        "weather": env_int("POLL_WEATHER_MIN", 360),
     }
 
 
@@ -99,6 +104,8 @@ def due_jobs(now: datetime, last: dict[str, datetime], iv: dict[str, int] | None
         out.append("price")
     if older_than("afrr", iv["afrr"]):
         out.append("afrr")
+    if older_than("weather", iv.get("weather", 360)):
+        out.append("weather")
     utc = now.astimezone(timezone.utc)
     # 每月一次（1 号 05:00 UTC 以后，本月还没跑过）
     if utc.day == 1 and utc.hour >= 5 and (last.get("capacity") is None or last["capacity"].astimezone(timezone.utc).strftime("%Y-%m") != utc.strftime("%Y-%m")):
@@ -160,17 +167,20 @@ def update_status(status: dict, job: str, ok: bool) -> None:
 
 
 def sync_to_r2(s3, bucket: str, since: float | None, full: bool) -> bool:
-    """把变化的文件同步到 R2。full=True：完整同步（含 15 分钟发电，核对全部文件）；否则只看这个周期里改过的文件，且不含大的 15 分钟发电文件。"""
+    """把变化的文件同步到 R2（entsoe/ 和 weather/ 两个目录）。full=True：完整同步（含 15 分钟发电，核对全部文件）；否则只看这个周期里改过的文件，且不含大的 15 分钟发电文件。"""
     import sync_to_r2 as T
-    try:
-        code = T.sync(s3, bucket, DATA, SUBDIR, exclude=None if full else BIG_EXCLUDE, min_mtime=None if full else since)
-        return code == 0
-    except SystemExit as e:
-        log(f"同步失败：{e}")
-        return False
-    except Exception as e:                                             # noqa: BLE001  网络抖动等：下个周期会重试（同步是幂等的）
-        log(f"同步失败：{e!r}")
-        return False
+    ok = True
+    for sub in SYNC_SUBDIRS:
+        try:
+            exclude = None if full or sub != SUBDIR else BIG_EXCLUDE
+            ok &= T.sync(s3, bucket, DATA, sub, exclude=exclude, min_mtime=None if full else since) == 0
+        except SystemExit as e:
+            log(f"同步 {sub} 失败：{e}")
+            ok = False
+        except Exception as e:                                         # noqa: BLE001  网络抖动等：下个周期会重试（同步是幂等的）
+            log(f"同步 {sub} 失败：{e!r}")
+            ok = False
+    return ok
 
 
 def cycle(jobs: list[str], s3, bucket: str, status: dict) -> None:
@@ -207,7 +217,7 @@ def main() -> int:
 
     if not a.no_pull:
         log("从 R2 拉取数据（本地已有且相同的文件会跳过）...")
-        for sub in (SUBDIR, "fx"):                                      # fx = 汇率（MNB.csv，罗马尼亚 aFRR 折算用）
+        for sub in PULL_SUBDIRS:                                        # fx = 汇率（MNB.csv，罗马尼亚 aFRR 折算用）；weather = 云量（接着已有的历史往后追加）
             T.pull(s3, bucket, DATA, sub)
 
     status: dict = json.loads(STATUS.read_text(encoding="utf-8")) if STATUS.exists() else {}

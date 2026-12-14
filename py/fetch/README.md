@@ -7,6 +7,7 @@
 py/fetch/
   entsoe/     ENTSO-E 抓取脚本（本文主要内容；由服务器定时抓取程序调用）
   enappsys/   EnAppSys 日内拍卖（IDA / ID3）—— 还没迁移到服务器抓取程序
+  weather/    Open-Meteo 云量预报（`fetch_cloud.py`，由 `weather` 任务调用，每 6 小时；不需要 token）
   mavir/      MAVIR 不平衡 —— 还没迁移到服务器抓取程序
 ```
 
@@ -30,6 +31,7 @@ ENTSO-E API ──抓取最近几天──▶ 服务器本地 data/entsoe/ ─�
 | `price` | 日前价 | 布鲁塞尔时间 **12:00–15:00 每 10 分钟**，其余时间**每小时** | 最近 7 天 → **明天** | `entsoe/fetch_entsoe.py --mode price_only` |
 | `afrr` | aFRR 容量（up / down 的容量与价格） | 每 **小时** | 今天 −3 天 ～ 明天 | `entsoe/fetch_afrr_capacity.py --country RO/HU/DE/BG/GR` |
 | `capacity` | 装机容量 | 每月 **1 号** 05:00 UTC 之后一次 | 当前年 | `entsoe/fetch_capacity.py` |
+| `weather` | 云量预报（3 个模型 × day1 / hist，再生成 avg）；写 `data/weather/`，同步到 R2 的 `weather/` | 每 **6 小时** | 最近 4 天（已有数据更旧时从末尾补起）→ 今天 | `weather/fetch_cloud.py` |
 | `full_sync` | 完整同步：把本地全部文件和 R2 核对，缺的补传（含很大的 15 分钟发电文件） | 每天 **03:30 UTC** 之后一次 | —— | `py/tools/sync_to_r2.py` |
 
 说明：
@@ -95,6 +97,9 @@ ENTSO-E 单个请求实测要十几秒。如果一个请求接一个请求地发
 | `POLL_PRICE_WINDOW_MIN` | 10 | 日前价在 12:00–15:00（布鲁塞尔）窗口内的间隔 |
 | `POLL_PRICE_IDLE_MIN` | 60 | 日前价在窗口外的间隔 |
 | `POLL_AFRR_MIN` | 60 | aFRR 的间隔 |
+| `POLL_WEATHER_MIN` | 360 | 云量预报的间隔 |
+| `OPEN_METEO_API_KEY` | 空 | 有 Open-Meteo 付费 key 才填，自动改用付费主机；留空走免费接口 |
+| `OM_MODEL_ICON_EU` | `dwd_icon_eu` | icon_eu 在 Open-Meteo 的模型名（旧版 2026-11-30 停用，换新名时改这里） |
 | `ENTSOE_COUNTRY_WORKERS` | 2 | 同时抓几个国家 |
 | `ENTSOE_GEN_WORKERS` | 5 | 一个国家内同时抓几种发电类型 |
 

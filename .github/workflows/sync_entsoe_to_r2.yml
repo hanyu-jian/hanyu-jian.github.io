@@ -1,6 +1,6 @@
 name: Sync data to R2
 
-# 把 data/<子目录>/（entsoe 或 fx）完整同步到 R2 桶（eu-market-data）。可重复运行：内容没变的文件会跳过。
+# 把 data/<子目录>/（entsoe、fx 或 weather）完整同步到 R2 桶（eu-market-data）。可重复运行：内容没变的文件会跳过。
 # 第一次建议先勾 dry_run 看一眼会传什么，没问题再取消勾选正式运行。
 # 需要网站仓库的 Actions 密钥：R2_ACCOUNT_ID、R2_ACCESS_KEY_ID、R2_SECRET_ACCESS_KEY（都已有，那个 R2 API 令牌要对 eu-market-data 桶有读写权限）、
 # 以及新增的 R2_MARKET_BUCKET（桶名）。
@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       subdir:
-        description: "同步 data/ 下的哪个目录（entsoe = ENTSO-E 数据，fx = 汇率 MNB）"
+        description: "同步 data/ 下的哪个目录（entsoe = ENTSO-E 数据，fx = 汇率 MNB，weather = 云量预报，一次性迁移用）"
         type: choice
-        options: [entsoe, fx]
+        options: [entsoe, fx, weather]
         default: entsoe
       dry_run:
         description: "只列出会上传什么，不写 R2"

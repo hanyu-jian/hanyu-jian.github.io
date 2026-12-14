@@ -127,6 +127,24 @@ def update_index(model, label, index_path=None):
     return entry
 
 
+def merge_write(dst, new):
+    """把 {本地小时: {列: 值}} 合并进输出文件（同一小时以新的为准，其余保留），-> (总小时数, 列数)。"""
+    merged = read_existing(dst)
+    for k, d in new.items():
+        merged.setdefault(k, {}).update(d)
+    names = [f"{layer}_{area}" for layer in LAYERS for area in AREAS.values() if any(f"{layer}_{area}" in d for d in merged.values())]
+    dst = Path(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(dst.name + ".part")
+    with open(tmp, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f, lineterminator="\n")
+        w.writerow(["time", *names])
+        for k in sorted(merged):
+            w.writerow([k, *(fmt(merged[k].get(n)) for n in names)])
+    tmp.replace(dst)                                              # 写完整个文件再换上，不会留下半个文件
+    return len(merged), len(names)
+
+
 def main():
     args = sys.argv[1:]
     label = None
@@ -139,18 +157,9 @@ def main():
         raise SystemExit(__doc__)
     model, source, src = args[0], args[1], args[2]
     dst = Path(args[3]) if len(args) > 3 else OUT_DIR / f"cloud_{model}_{source}.csv"
-    merged = read_existing(dst)
     new = read_open_meteo(src, column or KNOWN_COLUMNS.get(model))
-    for k, d in new.items():
-        merged.setdefault(k, {}).update(d)
-    names = [f"{layer}_{area}" for layer in LAYERS for area in AREAS.values() if any(f"{layer}_{area}" in d for d in merged.values())]
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    with open(dst, "w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f, lineterminator="\n")
-        w.writerow(["time", *names])
-        for k in sorted(merged):
-            w.writerow([k, *(fmt(merged[k].get(n)) for n in names)])
-    print(f"{len(new)} hours read, {len(merged)} hours, {len(names)} columns in {dst}")
+    n_hours, n_cols = merge_write(dst, new)
+    print(f"{len(new)} hours read, {n_hours} hours, {n_cols} columns in {dst}")
     if dst.parent == OUT_DIR:
         update_index(model, label or KNOWN_MODELS.get(model, model))
 

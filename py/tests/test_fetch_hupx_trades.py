@@ -1,0 +1,139 @@
+import sys
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+import requests
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "fetch" / "enappsys"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "poller"))
+import fetch_hupx_trades as F  # noqa: E402
+
+UTC = timezone.utc
+HEAD = "Time (CET),HR PRICE,HR VOLUME,QH PRICE,QH VOLUME\n,EUR/MWh,MW,EUR/MWh,MW\n"
+
+
+def table(rows):
+    """rows: [(当地时间文本, QH 价格, QH 累计量)]；另外混入小时产品的行，必须被忽略。"""
+    out = HEAD + "[03/12/2026 15:47:35],690.05,0.30,,\n"
+    for ts, p, cum in rows:
+        out += f"[{ts}],,,{p:.2f},{cum:.2f}\n"
+    return out + "[04/12/2026 15:42:56],545.00,1887.70,,\n"
+
+
+def local(y, m, d, hh, mm):
+    return F.local_to_utc(datetime(y, m, d, hh, mm))
+
+
+def test_trade_volume_is_the_difference_of_the_cumulative_volume():
+    tr = F.parse_qh_trades(table([("03/12/2026 15:21:20", 665.96, 0.10), ("03/12/2026 15:21:20", 665.96, 0.20), ("03/12/2026 15:30:53", 688.66, 0.70)]))
+    assert [round(t[2], 2) for t in tr] == [0.1, 0.1, 0.5] and [t[1] for t in tr] == [665.96, 665.96, 688.66]   # HR 行被忽略
+
+
+def test_vwap_window_is_90_to_60_minutes_before_delivery_start_left_closed_right_open():
+    d = local(2026, 12, 4, 16, 0)                                    # 产品 16:00（period 65）-> 窗口 14:30 <= t < 15:00
+    rows = [("04/12/2026 14:29:59", 100.0, 1.0),                      # 窗口前：不算
+            ("04/12/2026 14:30:00", 200.0, 3.0),                      # 起点：算，量 2
+            ("04/12/2026 14:59:59", 300.0, 4.0),                      # 窗口内，量 1
+            ("04/12/2026 15:00:00", 900.0, 9.0)]                      # 终点：不算
+    r = F.summarize(d, F.parse_qh_trades(table(rows)), datetime(2026, 12, 4, 13, 45, tzinfo=UTC))
+    assert r["Settlement period"] == 65 and r["Delivery start"] == "2026-12-04T16:00:00+01:00"
+    assert r["Window start"] == "2026-12-04T14:30:00+01:00" and r["Window end"] == "2026-12-04T15:00:00+01:00"
+    assert float(r["VWAP [EUR/MWh]"]) == pytest.approx((200 * 2 + 300 * 1) / 3) and r["Window trades"] == 2 and float(r["Window volume [MW]"]) == 3.0
+    assert r["Product trades"] == 4 and r["Final"] == "false"        # 现在 13:45 UTC = 14:45 当地，窗口还没结束
+    assert F.summarize(d, F.parse_qh_trades(table(rows)), datetime(2026, 12, 4, 14, 3, tzinfo=UTC))["Final"] == "true"   # 15:03 当地：窗口结束 + 2 分钟宽限之后的这一轮定稿
+
+
+def test_cumulative_volume_is_not_used_as_weight():
+    d = local(2026, 12, 4, 16, 0)
+    rows = [("04/12/2026 14:00:00", 100.0, 1000.0), ("04/12/2026 14:40:00", 200.0, 1001.0), ("04/12/2026 14:50:00", 300.0, 1002.0)]
+    r = F.summarize(d, F.parse_qh_trades(table(rows)), datetime(2026, 12, 4, 15, 0, tzinfo=UTC))
+    assert float(r["VWAP [EUR/MWh]"]) == pytest.approx(250.0)        # 两笔各 1 MW；拿累计量当权重会得到约 250.03 之外的数
+
+
+def test_no_trade_in_the_window_gives_an_empty_vwap():
+    d = local(2026, 12, 4, 16, 0)
+    r = F.summarize(d, F.parse_qh_trades(table([("04/12/2026 15:30:00", 100.0, 1.0)])), datetime(2026, 12, 4, 15, 0, tzinfo=UTC))
+    assert r["VWAP [EUR/MWh]"] == "" and r["Window trades"] == 0 and r["Window volume [MW]"] == "0.0"
+
+
+def test_open_products_are_the_ones_whose_window_is_running_plus_two_minutes_of_grace():
+    now = local(2026, 12, 4, 14, 45)
+    got = [p.astimezone(F.TZ).strftime("%H:%M") for p in F.open_products(now)]
+    assert got == ["15:45", "16:00", "16:15"]                         # 15:45 窗口 14:15~14:45 刚结束（还在宽限内）、16:00 进行中、16:15 刚开始
+    got = [p.astimezone(F.TZ).strftime("%H:%M") for p in F.open_products(now + timedelta(minutes=3))]
+    assert got == ["16:00", "16:15"]                         # 15:45 已过宽限：不再请求
+
+
+def test_dst_days_have_92_and_100_products_and_periods_follow_real_time():
+    assert len(F.products_of_day(date(2026, 3, 29))) == 92 and len(F.products_of_day(date(2026, 10, 25))) == 100 and len(F.products_of_day(date(2026, 12, 4))) == 96
+    assert F.settlement_period(local(2026, 12, 4, 0, 0)) == 1 and F.settlement_period(local(2026, 12, 4, 23, 45)) == 96
+    assert F.settlement_period(local(2026, 3, 29, 3, 0)) == 9         # 春季 02:00~02:45 不存在
+
+
+def test_fall_back_day_trades_are_ordered_by_row_sequence():
+    rows = [("25/10/2026 02:50:00", 100.0, 1.0), ("25/10/2026 02:10:00", 200.0, 2.0)]    # 第二行时间回跳：第二遍（UTC+1）
+    tr = F.parse_qh_trades(table(rows))
+    assert tr[0][0] == datetime(2026, 10, 25, 0, 50, tzinfo=UTC) and tr[1][0] == datetime(2026, 10, 25, 1, 10, tzinfo=UTC)
+    assert F.is_ambiguous(datetime(2026, 10, 25, 2, 30)) and not F.is_ambiguous(datetime(2026, 12, 4, 2, 30))
+
+
+class Resp:
+    def __init__(self, status=200, text=""):
+        self.status_code, self.content = status, text.encode()
+
+
+class Session:
+    def __init__(self, resp=None, exc=None):
+        self.resp, self.exc, self.calls = resp, exc, []
+
+    def get(self, url, params=None, timeout=None):
+        self.calls.append((url, params))
+        if self.exc:
+            raise self.exc
+        return self.resp
+
+
+def test_request_uses_the_product_start_in_local_time_and_qh_resolution():
+    s = Session(Resp(200, HEAD))
+    F.fetch_csv(local(2026, 12, 4, 16, 0), "u", "s", s)
+    url, p = s.calls[0]
+    assert url == "https://app.enappsys.com/apxdownload" and p["code"] == "hu/elec/hupx/tradeevo/download"
+    assert p["start"] == p["end"] == "202612041600" and p["res"] == "qh" and p["timezone"] == "CET" and p["maxpoints"] == "all"
+
+
+def test_errors_never_contain_the_download_url_or_the_password():
+    secret = "S3CR3T-pass"
+    leaky = requests.ConnectionError(f"HTTPSConnectionPool: url: /apxdownload?code=x&pass={secret}&user=me")
+    with pytest.raises(F.FetchError) as e:
+        F.fetch_csv(local(2026, 12, 4, 16, 0), "me", secret, Session(exc=leaky))
+    assert secret not in str(e.value) and "apxdownload" not in str(e.value) and "ConnectionError" in str(e.value)
+    for resp in (Resp(401), Resp(500), Resp(200, "<html>login</html>")):
+        with pytest.raises(F.FetchError) as e:
+            F.fetch_csv(local(2026, 12, 4, 16, 0), "me", secret, Session(resp))
+        assert secret not in str(e.value)
+
+
+def test_update_writes_one_file_per_delivery_day_and_final_products_are_not_requested_again(tmp_path):
+    d = local(2026, 12, 4, 16, 0)
+    text = table([("04/12/2026 14:40:00", 200.0, 2.0), ("04/12/2026 14:50:00", 300.0, 3.0)])
+    s = Session(Resp(200, text))
+    logs = []
+    assert F.update_products([d], datetime(2026, 12, 4, 13, 50, tzinfo=UTC), "u", "p", tmp_path, s, log=logs.append) == 1     # 14:50 当地：窗口进行中
+    f = tmp_path / "2026" / "2026-12-04.csv"
+    rows = F.read_day(f)
+    assert list(rows) == ["2026-12-04T16:00:00+01:00"] and rows["2026-12-04T16:00:00+01:00"]["Final"] == "false"
+    assert F.update_products([d], datetime(2026, 12, 4, 13, 50, tzinfo=UTC), "u", "p", tmp_path, s, log=logs.append) == 0    # 没有变化：不写文件
+    assert F.update_products([d], datetime(2026, 12, 4, 14, 5, tzinfo=UTC), "u", "p", tmp_path, s, log=logs.append) == 1     # 15:05 当地：定稿
+    assert F.read_day(f)["2026-12-04T16:00:00+01:00"]["Final"] == "true" and len(s.calls) == 3
+    assert F.update_products([d], datetime(2026, 12, 4, 15, 0, tzinfo=UTC), "u", "p", tmp_path, s, log=logs.append) == 0
+    assert len(s.calls) == 3                                           # 定稿后不再请求
+    other = local(2026, 12, 4, 16, 15)
+    F.update_products([other], datetime(2026, 12, 4, 14, 5, tzinfo=UTC), "u", "p", tmp_path, s, log=logs.append)
+    assert len(F.read_day(f)) == 2                                     # 同一天的文件里按产品追加
+
+
+def test_fall_back_hour_products_are_skipped_with_a_message(tmp_path):
+    s, logs = Session(Resp(200, HEAD)), []
+    assert F.update_products([local(2026, 10, 25, 2, 15)], datetime(2026, 10, 25, 0, 40, tzinfo=UTC), "u", "p", tmp_path, s, log=logs.append) == 0
+    assert s.calls == [] and "秋季回拨" in logs[0]

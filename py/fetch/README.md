@@ -19,6 +19,7 @@ R2 的对象键 = 服务器 `data/` 下的相对路径（例如 `entsoe/price/HU
 | 装机容量 | ENTSO-E A68 | `entsoe/capacity/capacity.csv` | 当前年 | 每月 1 号 05:00 UTC 后一次 | `entsoe/fetch_capacity.py` |
 | 云量预报 | Open-Meteo：Previous Runs API（day1）+ Historical Forecast API（hist），模型 ifs025 / arpege_europe / icon_eu | `weather/cloud_<模型>_<day1\|hist>.csv`、`weather/models.json`；`avg` 是三个模型的平均，由脚本生成 | 最近 4 天 → 今天（已有数据更旧时从末尾补起） | 每 6 小时 | `weather/fetch_cloud.py`，再 `build/average_cloud_models.py` |
 | HUPX IDA1/2/3、ID3 | EnAppSys（Montel），需要 `ENAPPSYS_USER` / `ENAPPSYS_PASS` | `enappsys/{IDA,ID3}/HU_<年>.csv` | 最近 3 天 → 明天 | 每 6 小时 | `enappsys/fetch_enappsys_ida.py`、`fetch_enappsys_id3.py` |
+| HUPX 日内连续（QH）成交窗口 VWAP | EnAppSys 成交下载接口（`hu/elec/hupx/tradeevo/download`，每个产品一次请求），需要 `ENAPPSYS_USER` / `ENAPPSYS_PASS` | `hupx_id/vwap/<年>/<交割日>.csv`（每个交割日一个文件，每个产品一行：交割前 90~60 分钟的成交量加权均价、窗口成交量和笔数、整个产品的成交量和笔数、是否定稿） | 窗口正在进行的产品（约 2~3 个），窗口结束后再抓一轮定稿 | 每分钟（独立容器 `hupx-poller`，见 `deploy/docker-compose.yml`） | `enappsys/fetch_hupx_trades.py`、`../poller/hupx_poller.py` |
 | MAVIR 不平衡价（系统方向） | MAVIR | `mavir/imbalance/HU_<年>.csv` | 最近 30 天内尚未入库的数据日（MAVIR 晚几天才发布） | 每 6 小时 | `mavir/fetch_mavir_imbalance.py` |
 | HU 15 分钟整合表 | 上面的日前价 / ID3 / 不平衡价 / 系统方向 | `combined/HU_<年>.csv`（给同事读）、`market/prices_HU_<年>.csv`（页面价格表） | 全部年份重建 | `imbalance`、`enappsys`、`mavir` 任一成功后紧接着 | `build/build_hu_combined.py`，再 `build/upload_prices_to_r2.py` |
 | 全量核对 | —— | 服务器本地全部文件 ↔ R2 | 全部文件（含 `generation/*/15min`） | 每天 03:30 UTC 后一次 | `tools/sync_to_r2.py` |

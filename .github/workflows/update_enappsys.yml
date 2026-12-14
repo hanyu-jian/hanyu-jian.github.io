@@ -21,7 +21,7 @@ on:
         type: boolean
         default: false
 
-# 与 Daily Energy Data Update 共用同一个提交队列，避免两边同时 push 冲突
+# 与 MAVIR 的每日更新共用同一个提交队列（data-commit），避免两边同时 push 冲突
 concurrency:
   group: data-commit
   cancel-in-progress: false

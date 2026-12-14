@@ -31,4 +31,4 @@ def test_poller_watches_the_open_products(monkeypatch):
     seen = []
     monkeypatch.setattr(H.F, "update_products", lambda products, *a, **k: (seen.append([p.astimezone(H.F.TZ).strftime("%H:%M") for p in products]), 0)[1])
     H.one_round(object(), "b", "u", "p", datetime(2026, 12, 4, 13, 45, tzinfo=timezone.utc), sync=lambda *a, **k: None)
-    assert seen == [["15:45", "16:00", "16:15"]]
+    assert seen == [["14:45", "15:00", "15:15", "15:30", "15:45", "16:00", "16:15"]]

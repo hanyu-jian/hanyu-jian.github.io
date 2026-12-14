@@ -97,6 +97,18 @@ docker compose -p market-poller -f deploy/docker-compose.yml logs -f
 - `mavir`：MAVIR 不平衡（系统方向），每 6 小时一次，写 `data/mavir/`，同步到 `mavir/`。MAVIR 自己晚几天才有数据，脚本只补缺的日子。
 - `combined`：HU 15 分钟整合表（日前价 / ID3 / 不平衡价 / 系统方向）。**不单独定时**：`imbalance`（每 15 分钟）、`enappsys`、`mavir` 任何一个成功后紧接着重建，写 `data/combined/HU_<年>.csv`（同步到 R2 `eu-market-data` 的 `combined/`，给同事读），并把 `/ops/imbalance` 页面用的精简价格表（三列价格 + 系统方向）写到 `data/market/prices_HU_<年>.csv`，同步到同一个桶的 `market/`。**全部走 `R2_MARKET_*` 同一套凭据，不需要第二个桶的密钥**；Worker 读价格表时先读 `eu-market-data` 的 `market/`，没有再退回 `poa-forecast` 的 `market/`（旧的 `build_combined.yml` 写的）、再退回 `hu-market-data` 仓库。
 
+#### HUPX 日内连续（QH）成交：交割前 90~60 分钟的成交量加权均价
+
+独立的常驻容器 `hupx-poller`（`py/poller/hupx_poller.py`，和 ENTSO-E 抓取程序分开，免得被它里面几分钟的发电 / 不平衡价任务拖慢）。
+每分钟用 EnAppSys 的成交下载接口（`apxdownload`，`code=hu/elec/hupx/tradeevo/download`，`start=end=<交割开始 YYYYMMDDHHMM 当地时间>`）更新**窗口正在进行**的产品（任何时刻约 2~3 个），窗口结束后再抓一轮定稿，之后不再请求。
+
+- 规则：产品开始时间 D（当地时间，如 16:00 = settlement period 65）→ 窗口 `[D−90 分钟, D−60 分钟)`，左闭右开；VWAP = Σ(价格 × 每笔量) / Σ(每笔量)。**QH VOLUME 是累计量**，每笔量 = 相邻两行之差；窗口内没有成交则 VWAP 留空。只用 QH PRICE / QH VOLUME，HR（小时产品）列丢掉。
+- 输出：`data/hupx_id/vwap/<交割日年>/<交割日>.csv`，同步到 R2 `eu-market-data` 的 `hupx_id/`；每个产品一行，列见脚本文件头；`Final = true` 表示这个产品已定稿。
+- 夏令时：春季 92 个产品、秋季 100 个；秋季回拨那天 02:00~02:59 重复的一小时，接口按当地时间查询分不出是哪一遍，这 8 个产品跳过（日志里有说明）。
+- 凭证用 `.env` 里已有的 `ENAPPSYS_USER` / `ENAPPSYS_PASS`；下载地址里带密码，所以日志和报错里**不输出地址**，只记异常类型。
+- 启动：`docker compose -p market-poller up -d --build`（会同时起 `hupx-poller`）；补历史：`docker compose -p market-poller run --rm hupx-poller python py/fetch/enappsys/fetch_hupx_trades.py --start 2026-12-01 --end 2026-12-03`（每个产品一次请求，默认每次间隔 0.3 秒；先小范围试）。
+- 容量：只存聚合结果，每个交割日 96 行（几 KB），一年几 MB；原始成交不落盘。
+
 **给同事读整合表**：用 R2 的只读 API 令牌（对象读取权限，只授权给 `eu-market-data` 一个桶），读 `combined/HU_<年>.csv`。不要把 `poa-forecast` 桶的令牌给同事（那个桶里还有超短期等内部数据）。
 
 **搬到新服务器**：在新机器上按上面部署、填同样的 `.env`（第一次启动会从 R2 拉全部数据），确认日志正常后，**再停掉旧服务器上的容器**——同一时间只能有一个在写 R2。

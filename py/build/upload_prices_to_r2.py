@@ -10,7 +10,7 @@
     System direction (MWh)               系统方向（MAVIR；2025 年以前、或 MAVIR 还没有数据的时段为空）
 比整合表（十几列、几 MB）小得多，Worker 解析更省 CPU。上传是覆盖写，幂等。
 
-环境变量：R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET；R2_PRICE_PREFIX（可选，默认 market）。
+环境变量：R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET（两个桶共用一套令牌时，R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY 可以不填，自动用 R2_MARKET_ACCESS_KEY_ID / R2_MARKET_SECRET_ACCESS_KEY）；R2_PRICE_PREFIX（可选，默认 market）。
 用法：
     python py/build/upload_prices_to_r2.py --src build/combined
     python py/build/upload_prices_to_r2.py --src build/combined --dry-run     # 只列出会传什么
@@ -38,18 +38,27 @@ def slim(csv_path):
     return buf.getvalue()
 
 
+def env_first(*names):
+    """第一个有值的环境变量（去掉空白），都没有就返回空串。"""
+    for n in names:
+        v = os.environ.get(n, "").strip()
+        if v:
+            return v
+    return ""
+
+
 def make_s3():
     import boto3
     from botocore.config import Config
-    need = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET")
-    missing = [k for k in need if not os.environ.get(k, "").strip()]
+    key, secret = env_first("R2_ACCESS_KEY_ID", "R2_MARKET_ACCESS_KEY_ID"), env_first("R2_SECRET_ACCESS_KEY", "R2_MARKET_SECRET_ACCESS_KEY")
+    missing = [k for k, v in (("R2_ACCOUNT_ID", env_first("R2_ACCOUNT_ID")), ("R2_ACCESS_KEY_ID", key), ("R2_SECRET_ACCESS_KEY", secret), ("R2_BUCKET", env_first("R2_BUCKET"))) if not v]
     if missing:
-        raise SystemExit("请设置环境变量 " + ", ".join(missing) + "（在网站仓库 Settings → Secrets and variables → Actions 里添加）")
+        raise SystemExit("请设置环境变量 " + ", ".join(missing) + "（在网站仓库 Settings → Secrets and variables → Actions 里添加；服务器上 R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY 不填时用 R2_MARKET_* 同一套）")
     return boto3.client(
         "s3", region_name="auto",
         endpoint_url=f"https://{os.environ['R2_ACCOUNT_ID'].strip()}.r2.cloudflarestorage.com",
-        aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"].strip(),
-        aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"].strip(),
+        aws_access_key_id=key,
+        aws_secret_access_key=secret,
         config=Config(retries={"max_attempts": 3, "mode": "standard"}, signature_version="s3v4"),
     )
 

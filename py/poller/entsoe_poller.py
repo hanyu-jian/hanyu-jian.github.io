@@ -16,7 +16,7 @@
     mavir       MAVIR 不平衡（系统方向）                 每 6 小时    POLL_MAVIR_MIN（写 data/mavir/，同步到 R2 的 mavir/；MAVIR 本身晚几天才有数据）
     combined    HU 15 分钟整合表（日前价 / ID3 / 不平衡价 / 系统方向）  不单独定时：imbalance、enappsys、mavir 任一成功后紧接着重建
                 写 data/combined/HU_<年>.csv（同步到 R2 eu-market-data 的 combined/，给同事读），并把 /ops/imbalance 页面用的三列 + 系统方向
-                传到 poa-forecast 桶的 market/prices_HU_<年>.csv（要 R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY / R2_BUCKET，没配就只跳过这一步）
+                传到 poa-forecast 桶的 market/prices_HU_<年>.csv（要 R2_BUCKET=poa-forecast；两个桶共用一套令牌时 R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY 可以不填，自动用 R2_MARKET_*；没配就只跳过这一步）
     full_sync   完整同步（含很大、前端不读的 15 分钟发电文件）   每天 03:30 UTC 之后一次
 
 环境变量：ENTSOE_TOKEN（云量不用它，但程序启动时仍要求设置）；可选 OPEN_METEO_API_KEY（有付费 key 才设）；R2_ACCOUNT_ID、R2_MARKET_ACCESS_KEY_ID、R2_MARKET_SECRET_ACCESS_KEY、R2_MARKET_BUCKET（同 sync_to_r2.py）。
@@ -76,6 +76,12 @@ JOBS: dict[str, list[list[str]]] = {
 }
 COMBINED_AFTER = ("imbalance", "enappsys", "mavir")   # 这些任务任何一个成功，就紧接着重建整合表（页面价格表）
 PRICE_UPLOAD_ENV = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET")
+PRICE_UPLOAD_FALLBACK = {"R2_ACCESS_KEY_ID": "R2_MARKET_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY": "R2_MARKET_SECRET_ACCESS_KEY"}   # 两个桶共用一套令牌时可以不填
+
+
+def price_upload_missing() -> list[str]:
+    return [k for k in PRICE_UPLOAD_ENV
+            if not (os.environ.get(k, "").strip() or os.environ.get(PRICE_UPLOAD_FALLBACK.get(k, ""), "").strip())]
 
 
 def env_int(name: str, default: int) -> int:
@@ -171,8 +177,8 @@ def run_job(job: str) -> bool:
     if job in ("enappsys",) and not (os.environ.get("ENAPPSYS_USER") and (os.environ.get("ENAPPSYS_PASS") or os.environ.get("ENAPPSYS_SECRET"))):
         log("没有设置 ENAPPSYS_USER / ENAPPSYS_PASS，跳过 EnAppSys")
         return False
-    if job == "combined" and any(not os.environ.get(k, "").strip() for k in PRICE_UPLOAD_ENV):
-        log("没有设置 " + " / ".join(PRICE_UPLOAD_ENV) + "：只重建整合表，不上传页面用的价格表（/ops/imbalance 读不到新数据）")
+    if job == "combined" and price_upload_missing():
+        log("没有设置 " + " / ".join(price_upload_missing()) + "：只重建整合表，不上传页面用的价格表（/ops/imbalance 读不到新数据）")
         cmds = [c for c in cmds if "upload_prices_to_r2.py" not in c[1]]
     return all([run_cmd(c) for c in cmds])
 

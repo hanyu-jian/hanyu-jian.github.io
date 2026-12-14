@@ -148,7 +148,7 @@ def test_new_jobs_scripts_and_dirs():
 def test_combined_skips_upload_without_price_bucket_and_enappsys_needs_credentials(monkeypatch):
     cmds = []
     monkeypatch.setattr(P, "run_cmd", lambda c: (cmds.append(c[1]), True)[1])
-    for k in P.PRICE_UPLOAD_ENV:
+    for k in (*P.PRICE_UPLOAD_ENV, *P.PRICE_UPLOAD_FALLBACK.values()):
         monkeypatch.delenv(k, raising=False)
     assert P.run_job("combined") and cmds == ["py/build/build_hu_combined.py"]
     cmds.clear()
@@ -159,3 +159,12 @@ def test_combined_skips_upload_without_price_bucket_and_enappsys_needs_credentia
         monkeypatch.delenv(k, raising=False)
     cmds.clear()
     assert P.run_job("enappsys") is False and cmds == []
+
+
+def test_price_upload_reuses_market_credentials_when_only_bucket_is_set(monkeypatch):
+    for k in (*P.PRICE_UPLOAD_ENV, *P.PRICE_UPLOAD_FALLBACK.values()):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("R2_ACCOUNT_ID", "a"); monkeypatch.setenv("R2_MARKET_ACCESS_KEY_ID", "k"); monkeypatch.setenv("R2_MARKET_SECRET_ACCESS_KEY", "s")
+    assert P.price_upload_missing() == ["R2_BUCKET"]                 # 只缺桶名
+    monkeypatch.setenv("R2_BUCKET", "poa-forecast")
+    assert P.price_upload_missing() == []

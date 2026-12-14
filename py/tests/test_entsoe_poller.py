@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "poller"))
 import entsoe_poller as P  # noqa: E402
 
-IV = {"imbalance": 15, "gen_load": 30, "price_window": 10, "price_idle": 60, "afrr": 60}
+IV = {"imbalance": 15, "gen_load": 30, "price_window": 10, "price_idle": 60, "afrr": 60, "weather": 360}
 UTC = timezone.utc
 
 
@@ -14,7 +14,7 @@ def at(s):                       # 'YYYY-MM-DD HH:MM' 当 UTC
 
 
 def all_recent(now, **over):     # 所有周期性任务刚跑过，每月 / 每天的任务今天也已经跑过
-    last = {k: now - timedelta(minutes=1) for k in ("imbalance", "gen_load", "price", "afrr")}
+    last = {k: now - timedelta(minutes=1) for k in ("imbalance", "gen_load", "price", "afrr", "weather")}
     last["full_sync"] = now - timedelta(minutes=1)
     last["capacity"] = now - timedelta(minutes=1)
     last.update(over)
@@ -23,7 +23,7 @@ def all_recent(now, **over):     # 所有周期性任务刚跑过，每月 / 每
 
 def test_first_start_runs_everything_periodic():
     jobs = P.due_jobs(at("2026-12-09 10:00"), {}, IV)
-    assert {"imbalance", "gen_load", "price", "afrr", "full_sync"} <= set(jobs) and "capacity" not in jobs     # 9 号不跑装机容量
+    assert {"imbalance", "gen_load", "price", "afrr", "weather", "full_sync"} <= set(jobs) and "capacity" not in jobs     # 9 号不跑装机容量
 
 
 def test_intervals_per_job():
@@ -66,11 +66,12 @@ def test_cycle_runs_jobs_then_syncs_only_changed_files(monkeypatch, tmp_path):
     P.cycle(["imbalance", "afrr"], object(), "b", status)
     assert [c for c in calls if c[0] == "job"] == [("job", "imbalance"), ("job", "afrr")]
     assert ("sync", P.BIG_EXCLUDE, True) in calls                  # 平时：排除大文件、只看刚改过的
+    assert ("sync", None, True) in calls                           # weather/ 目录也同步（没有大文件要排除）
     assert status["imbalance"].get("last_ok") and "last_ok" not in status["afrr"] and status["afrr"]["last_run"]
     assert status["sync"]["last_ok"]
     calls.clear()
     P.cycle(["full_sync"], object(), "b", status)
-    assert calls == [("sync", None, False)]                         # 完整同步：不排除、核对全部文件；没有抓取任务就不更新清单
+    assert calls == [("sync", None, False)] * 2                     # entsoe/ 和 weather/ 各一次；完整同步：不排除、核对全部文件；没有抓取任务就不更新清单
     assert status["full_sync"]["last_ok"]
 
 
@@ -102,3 +103,14 @@ def test_windows_cover_today_and_tomorrow_prices_and_never_default_to_full_histo
     for job in P.JOBS:
         for c in P.JOBS[job]:
             assert not any(a.startswith("{") for a in P.resolve(c, now)), (job, c)   # 占位符都换掉了
+
+
+def test_weather_every_six_hours():
+    now = at("2026-12-09 20:00")
+    assert "weather" not in P.due_jobs(now, all_recent(now, weather=now - timedelta(minutes=359)), IV)
+    assert "weather" in P.due_jobs(now, all_recent(now, weather=now - timedelta(minutes=360)), IV)
+
+
+def test_weather_job_runs_fetch_script_and_is_synced_and_pulled():
+    assert P.JOBS["weather"] == [[P.PY, "py/fetch/weather/fetch_cloud.py"]]
+    assert "weather" in P.SYNC_SUBDIRS and "weather" in P.PULL_SUBDIRS

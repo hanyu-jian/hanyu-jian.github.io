@@ -916,21 +916,23 @@ async function handleOps(request, env, url, path) {
   }
 
   // 云量预报（Open-Meteo，小时值，Budapest 本地时间）：model=<模型 id>、src=day1（提前 24 小时的预报，DA 用）或 hist（Historical Forecast，IDC 用）；
-  // /ops/api/cloud?index=1 返回有哪些模型（data/weather/models.json）。和日前价一样原样转发静态文件，不在 Worker 里解析，几乎不占 CPU
+  // /ops/api/cloud?index=1 返回有哪些模型（R2 里的 weather/models.json）。数据由服务器抓取程序（py/fetch/weather/fetch_cloud.py）写进 R2 桶 eu-market-data 的 weather/ 下；
+  // R2 里还没有时（刚部署、还没同步）退回仓库里的静态文件 data/weather/（迁移完成、仓库里删掉那个目录之后这个退路自然失效）。和日前价一样原样转发，不在 Worker 里解析，几乎不占 CPU
   if (path === "/ops/api/cloud") {
     if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
     let file;
-    if (url.searchParams.get("index")) file = "/data/weather/models.json";
+    if (url.searchParams.get("index")) file = "models.json";
     else {
       const src = url.searchParams.get("src"), model = url.searchParams.get("model") || "ifs025";
       if (src !== "day1" && src !== "hist") return json({ error: "src must be day1 or hist" }, 400);
       if (!/^[a-z0-9_]{1,32}$/.test(model)) return json({ error: "invalid model" }, 400);
-      file = `/data/weather/cloud_${model}_${src}.csv`;
+      file = `cloud_${model}_${src}.csv`;
     }
-    const res = await env.ASSETS.fetch(new Request(new URL(file, url)));
-    if (!res.ok) return json({ error: "Cloud cover data unavailable" }, 404);
-    return new Response(res.body, {
-      headers: { "content-type": file.endsWith(".json") ? "application/json; charset=utf-8" : "text/csv; charset=utf-8", "Cache-Control": "private, max-age=3600", "X-Robots-Tag": "noindex" },
+    const obj = env.MARKET ? await env.MARKET.get(`weather/${file}`) : null;
+    const res = obj ? null : await env.ASSETS.fetch(new Request(new URL(`/data/weather/${file}`, url)));
+    if (!obj && !res.ok) return json({ error: "Cloud cover data unavailable" }, 404);
+    return new Response(obj ? obj.body : res.body, {
+      headers: { "content-type": file.endsWith(".json") ? "application/json; charset=utf-8" : "text/csv; charset=utf-8", "Cache-Control": "private, max-age=900", "X-Robots-Tag": "noindex" },
     });
   }
 
@@ -999,9 +1001,9 @@ async function accessUser(request, env) {
   }
 }
 
-// /r2/entsoe/<路径>、/r2/fx/<路径>：只读地把 R2 桶 eu-market-data 里的 ENTSO-E 数据和汇率（MNB）原样转发（对象键 = 请求路径去掉 /r2/）。页面读这些数据只走这条路径。
+// /r2/entsoe/<路径>、/r2/fx/<路径>、/r2/weather/<路径>：只读地把 R2 桶 eu-market-data 里的 ENTSO-E 数据、汇率（MNB）和云量预报原样转发（对象键 = 请求路径去掉 /r2/）。页面读这些数据只走这条路径。
 // 只转发字节（不解析），省 Worker CPU；支持 If-None-Match（ETag）→ 304。
-const R2_DATA_KEY = /^(?:entsoe|fx)\/[A-Za-z0-9_./-]+\.(csv|json)$/;
+const R2_DATA_KEY = /^(?:entsoe|fx|weather)\/[A-Za-z0-9_./-]+\.(csv|json)$/;
 async function handleR2Data(request, env, url) {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
@@ -1040,7 +1042,7 @@ export default {
       return handleOps(request, env, url, norm === "/ops" ? "/ops/" : norm);
     }
 
-    if (url.pathname.startsWith("/r2/entsoe/") || url.pathname.startsWith("/r2/fx/")) return handleR2Data(request, env, url);
+    if (url.pathname.startsWith("/r2/entsoe/") || url.pathname.startsWith("/r2/fx/") || url.pathname.startsWith("/r2/weather/")) return handleR2Data(request, env, url);
 
     // 页面文件放在 html/ 里，但对外网址保持 /price-overview、/load.html 这样（不带 /html/）：
     // 在服务器内部把请求映射到 html/ 下的文件，浏览器地址栏不变。

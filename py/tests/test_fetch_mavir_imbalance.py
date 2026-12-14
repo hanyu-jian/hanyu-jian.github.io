@@ -48,6 +48,7 @@ def test_merge_replaces_old_first_pass_only_file_and_sorts_chronologically(tmp_p
 
 
 def test_download_tries_the_newest_folder_first_and_falls_back_to_the_old_one(monkeypatch):
+    monkeypatch.setattr(M, "FOLDERS", ["360748237", "358398864"])      # 这两个测试只看 10、11 月两个目录的先后
     calls = []
 
     def fake_get(url):
@@ -65,6 +66,7 @@ def test_download_tries_the_newest_folder_first_and_falls_back_to_the_old_one(mo
 
 
 def test_download_new_folder_hit_stops_at_once(monkeypatch):
+    monkeypatch.setattr(M, "FOLDERS", ["360748237", "358398864"])      # 这两个测试只看 10、11 月两个目录的先后
     calls = []
     monkeypatch.setattr(M, "get", lambda url: (calls.append(url), b"PK-ok" if "/360748237/" in url and "20261108_20261112" in url else None)[1])
     monkeypatch.delenv("MAVIR_BASES", raising=False)
@@ -74,7 +76,17 @@ def test_download_new_folder_hit_stops_at_once(monkeypatch):
     assert len(calls) == 2 * 3 + 1          # 发布日 +1、+2、+3 两个目录都没有，+4 在新目录命中
 
 
+def test_december_folder_is_tried_first_and_a_6_day_publication_lag_is_found(monkeypatch):
+    calls = []
+    monkeypatch.setattr(M, "get", lambda url: (calls.append(url), b"PK-ok" if url.endswith("/363908449/Pos_ImbalancePrice_ENG_preliminary_20261208_20261214.xlsx") else None)[1])
+    monkeypatch.delenv("MAVIR_BASES", raising=False)
+    from datetime import date
+    assert M.download(date(2026, 12, 8)) == b"PK-ok"
+    assert calls[0] == "https://www.mavir.hu/documents/187408084/363908449/Pos_ImbalancePrice_ENG_preliminary_20261208_20261209.xlsx"
+    assert len(calls) == 3 * 5 + 1          # 发布日 +1 … +5 三个目录都没有，+6 在 12 月目录命中
+
+
 def test_bases_from_the_environment_come_first_and_accept_folder_numbers(monkeypatch):
     monkeypatch.setenv("MAVIR_BASES", "999111, https://example.test/docs/55/ ,360748237")
     assert M.bases() == ["https://www.mavir.hu/documents/187408084/999111/", "https://example.test/docs/55/",
-                         "https://www.mavir.hu/documents/187408084/360748237/", "https://www.mavir.hu/documents/187408084/358398864/"]
+                         "https://www.mavir.hu/documents/187408084/360748237/", "https://www.mavir.hu/documents/187408084/363908449/", "https://www.mavir.hu/documents/187408084/358398864/"]    # 环境变量里的 360748237 排在内置的前面，内置的重复项去掉

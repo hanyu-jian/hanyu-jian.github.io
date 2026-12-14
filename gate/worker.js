@@ -542,8 +542,8 @@ async function handleUstRange(url, env) {
 //   H = DA 预测（vcom production forecast 的 I 列，kWh）   AH = 理论发电量（kWh）
 //   F = 提前 L 分钟的超短期预测（提前量 >= L 里最小的一档，没有则为空；来源顺序按日期分段，逐单元格取，见 UST_REPLAY_FIRST_UNTIL）
 //   P = 日前价，AA = ID3 指数价，PI = 不平衡价（单一价格），EUR/MWh；缺失为空。只返回 AH 和 H 都有值的时段。
-// 价格来自 build_hu_combined.py 每天整合的 15 分钟表（福林已换算成欧元）：优先读 R2 的 market/prices_HU_<年>.csv，其次 hu-market-data 仓库的 HU_<年>.csv，列：
-//   "DA Price (EUR/MWh)"、"ID3 Price (EUR/MWh)"、"Imbalance Price (EUR/MWh)"。走仓库时要用 PRICE_TOKEN（没配就用 GITHUB_TOKEN）对该仓库有读权限（env.PRICE_REPO 可改仓库）。
+// 价格来自 build_hu_combined.py 每天整合的 15 分钟表（福林已换算成欧元）：读 R2（eu-market-data）的 market/prices_HU_<年>.csv，列：
+//   "DA Price (EUR/MWh)"、"ID3 Price (EUR/MWh)"、"Imbalance Price (EUR/MWh)"。
 // 一次最多 62 天，列式 JSON（每个字段一个数组）。
 const IMB_MAX_DAYS = 62;
 const IMB_PRICE_COLS = ["DA Price (EUR/MWh)", "ID3 Price (EUR/MWh)", "Imbalance Price (EUR/MWh)"];
@@ -566,28 +566,14 @@ function sliceImbalancePrices(text, startKey, endKey, into) {
   }
 }
 
-// 价格表：先读 R2 的 market/prices_HU_<年>.csv（服务器抓取程序的 combined 任务写进 eu-market-data；旧的 build_combined.yml 写 poa-forecast，作兜底；Worker 不需要 token），
-// R2 里没有再退回 hu-market-data 仓库的 HU_<年>.csv（用 PRICE_TOKEN，没配就用 GITHUB_TOKEN）。
-// 注意：GitHub 对「token 没有权限的私有仓库」返回 404，所以 404 不能当成「没有数据」，否则整页会静默地没有价格。
+// 价格表：只读 R2 桶 eu-market-data 的 market/prices_HU_<年>.csv（服务器抓取程序的 combined 任务写；Worker 不需要 token）。
+// 没有退回的来源：旧的 poa-forecast 里的 market/ 和 hu-market-data 仓库都不再更新，读它们只会悄悄给出过期的价格。
 async function loadPriceTable(env, y) {
-  for (const bucket of [env.MARKET, env.UST]) {      // 先读 eu-market-data（服务器抓取程序写）；没有再读 poa-forecast（旧的 Actions 写的）
-    if (!bucket) continue;
-    const obj = await bucket.get(`market/prices_HU_${y}.csv`);
-    if (obj) {
-      let text = await obj.text();
-      if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-      return { text };
-    }
-  }
-  const repo = env.PRICE_REPO || "hanyu-jian/hu-market-data", token = env.PRICE_TOKEN || env.GITHUB_TOKEN;
-  const hint = `Price table for ${y} is not in R2 (market/prices_HU_${y}.csv: run the "Build HU Combined Data" workflow once, it needs the R2 secrets in the website repository)`;
-  let text;
-  try {
-    text = await loadFile(env, `HU_${y}.csv`, repo, token);
-  } catch (e) {
-    return { error: `${hint} and ${repo}/HU_${y}.csv could not be read (${e.message}). Give the token read access to that repository or set the PRICE_TOKEN secret.` };
-  }
-  if (text === null) return { error: `${hint} and ${repo}/HU_${y}.csv was not found (GitHub answers 404 when the token has no access to a private repository).` };
+  if (!env.MARKET) return { error: "R2 binding MARKET is not configured" };
+  const obj = await env.MARKET.get(`market/prices_HU_${y}.csv`);
+  if (!obj) return { error: `Price table for ${y} is not in R2 (market/prices_HU_${y}.csv): it is written by the server poller (run it once with --once imbalance)` };
+  let text = await obj.text();
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   return { text };
 }
 
@@ -918,7 +904,7 @@ async function handleOps(request, env, url, path) {
 
   // 云量预报（Open-Meteo，小时值，Budapest 本地时间）：model=<模型 id>、src=day1（提前 24 小时的预报，DA 用）或 hist（Historical Forecast，IDC 用）；
   // /ops/api/cloud?index=1 返回有哪些模型（R2 里的 weather/models.json）。数据由服务器抓取程序（py/fetch/weather/fetch_cloud.py）写进 R2 桶 eu-market-data 的 weather/ 下；
-  // R2 里还没有时（刚部署、还没同步）退回仓库里的静态文件 data/weather/（迁移完成、仓库里删掉那个目录之后这个退路自然失效）。和日前价一样原样转发，不在 Worker 里解析，几乎不占 CPU
+  // 只读 R2，没有退回仓库静态文件的路径。和日前价一样原样转发，不在 Worker 里解析，几乎不占 CPU
   if (path === "/ops/api/cloud") {
     if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
     let file;
@@ -929,10 +915,10 @@ async function handleOps(request, env, url, path) {
       if (!/^[a-z0-9_]{1,32}$/.test(model)) return json({ error: "invalid model" }, 400);
       file = `cloud_${model}_${src}.csv`;
     }
-    const obj = env.MARKET ? await env.MARKET.get(`weather/${file}`) : null;
-    const res = obj ? null : await env.ASSETS.fetch(new Request(new URL(`/data/weather/${file}`, url)));
-    if (!obj && !res.ok) return json({ error: "Cloud cover data unavailable" }, 404);
-    return new Response(obj ? obj.body : res.body, {
+    if (!env.MARKET) return json({ error: "R2 binding MARKET is not configured" }, 500);
+    const obj = await env.MARKET.get(`weather/${file}`);
+    if (!obj) return json({ error: "Cloud cover data unavailable" }, 404);
+    return new Response(obj.body, {
       headers: { "content-type": file.endsWith(".json") ? "application/json; charset=utf-8" : "text/csv; charset=utf-8", "Cache-Control": "private, max-age=900", "X-Robots-Tag": "noindex" },
     });
   }
@@ -1002,9 +988,9 @@ async function accessUser(request, env) {
   }
 }
 
-// /r2/entsoe/<路径>、/r2/fx/<路径>、/r2/weather/<路径>：只读地把 R2 桶 eu-market-data 里的 ENTSO-E 数据、汇率（MNB）和云量预报原样转发（对象键 = 请求路径去掉 /r2/）。页面读这些数据只走这条路径。
+// /r2/entsoe/<路径>、/r2/fx/<路径>、/r2/weather/<路径>、/r2/enappsys/<路径>：只读地把 R2 桶 eu-market-data 里的 ENTSO-E 数据、汇率（MNB）、云量预报和 EnAppSys（IDA / ID3）原样转发（对象键 = 请求路径去掉 /r2/）。页面读这些数据只走这条路径。
 // 只转发字节（不解析），省 Worker CPU；支持 If-None-Match（ETag）→ 304。
-const R2_DATA_KEY = /^(?:entsoe|fx|weather)\/[A-Za-z0-9_./-]+\.(csv|json)$/;
+const R2_DATA_KEY = /^(?:entsoe|fx|weather|enappsys)\/[A-Za-z0-9_./-]+\.(csv|json)$/;
 async function handleR2Data(request, env, url) {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
@@ -1043,7 +1029,7 @@ export default {
       return handleOps(request, env, url, norm === "/ops" ? "/ops/" : norm);
     }
 
-    if (url.pathname.startsWith("/r2/entsoe/") || url.pathname.startsWith("/r2/fx/") || url.pathname.startsWith("/r2/weather/")) return handleR2Data(request, env, url);
+    if (url.pathname.startsWith("/r2/entsoe/") || url.pathname.startsWith("/r2/fx/") || url.pathname.startsWith("/r2/weather/") || url.pathname.startsWith("/r2/enappsys/")) return handleR2Data(request, env, url);
 
     // 页面文件放在 html/ 里，但对外网址保持 /price-overview、/load.html 这样（不带 /html/）：
     // 在服务器内部把请求映射到 html/ 下的文件，浏览器地址栏不变。

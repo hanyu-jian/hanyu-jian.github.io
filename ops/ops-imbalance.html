@@ -650,7 +650,7 @@ function paint() {
     .map(([, src, n, nm]) => cloudState[ckey(src)] === "error" ? `cloud forecast data unavailable (${nm}, ${modelLabel()})` : cloudState[ckey(src)] === "loading" || !cloud[ckey(src)] ? `loading cloud forecast (${nm})` : `${nf(n)} cloudy intervals (${nm})`).join(" · ");
   const modeTxt = strategyText(p, mode, lead) + thrTxt;
   setStatus(rows.length ? `${name} · ${modeTxt}` + (thr != null ? ` · ${nf(curt)} intervals (${nf(curtMWh, 0)} MWh) curtailed` : "") + (cloudNote ? ` · ${cloudNote}` : "") + (skipped ? ` · ${skipped} site-days left out (no DA / imbalance price yet)` : "") + (loading ? ` · ${loading} (the rest of the year is still loading)` : "")
-    : skipped ? `No data to show: all ${skipped} site-days in this period have no DA / imbalance price yet. Pick an earlier period, or check that the price table is up to date (the &ldquo;Build HU Combined Data&rdquo; workflow runs daily at 10:30 UTC).`
+    : skipped ? `No data to show: all ${skipped} site-days in this period have no DA / imbalance price yet. Pick an earlier period, or check that the price table is up to date (the server poller rebuilds it whenever new imbalance, ID3 or MAVIR data arrives).`
     : "No data for this selection.", !rows.length);
   $("revTitle").textContent = `${name} · revenue and total revenue`;
   $("revSub").textContent = `EUR per ${({ "15min": "15 minutes", hour: "hour", day: "day", week: "week", month: "month", quarter: "quarter", year: "year" })[freq]} · ${modeTxt}`;

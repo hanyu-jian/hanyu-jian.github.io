@@ -1,6 +1,6 @@
 # European Electricity Dashboard
 
-欧洲电力数据看板（静态页面，ECharts + Leaflet），数据由 GitHub Actions 定时更新。
+欧洲电力数据看板（静态页面，ECharts + Leaflet）。所有数据（ENTSO-E、云量预报、EnAppSys、MAVIR、HU 整合表）由服务器上的抓取程序更新并存进 R2 桶 `eu-market-data`，页面只读 R2（经 Worker）。
 本文档记录每个页面上每张图表的数据来源、计算公式和算法，方便核对口径。
 
 - [目录结构与数据文件](#目录结构与数据文件)
@@ -19,15 +19,17 @@
 ```
 html/        各页面（每个页面自带全部计算逻辑，没有后端）
 py/          脚本
-  fetch/entsoe/     ENTSO-E 抓取（fetch_entsoe / fetch_imbalance / fetch_capacity / repair_entsoe）
+  fetch/entsoe/     ENTSO-E 抓取（fetch_entsoe / fetch_imbalance / fetch_afrr_capacity / fetch_capacity / repair_entsoe）
   fetch/enappsys/   EnAppSys(Montel) 抓取（IDA / ID3）
   fetch/mavir/      MAVIR 不平衡数据抓取
-  build/            由已有数据生成宽表 / 合并表（build_15min / build_hu_combined）
+  fetch/weather/    Open-Meteo 云量预报抓取（fetch_cloud）
+  build/            由已有数据生成宽表 / 合并表（build_15min / build_hu_combined / upload_prices_to_r2）；云量：convert_open_meteo_cloud（Open-Meteo → 本地时间 CSV）、average_cloud_models（三个模型取平均）
   analysis/         tokaj_da_idc_settlement.py（Tokaj 五站「DA + IDC 滚动（超短期）」结算：日前收入 + IDC 调整收入 − 不平衡费用，读 vcom 仓库数据和 R2 的超短期视图）
                     tokaj_imbalance_price_calculation.py（旧的六次预测版本，复现工作簿；不平衡费用的符号已按工作簿修正）
-  tools/            一次性维护工具（fix_csv）
+  poller/           服务器上常驻的定时抓取程序（entsoe_poller.py，见下面「服务器抓取程序」）
+  tools/            维护工具（sync_to_r2：本地 ↔ R2 同步；reorganize_entsoe：一次性整理目录）
   tests/            单元测试
-data/
+data/          仓库里只有 enappsys、fx、mavir；entsoe/ 和 weather/ 只在服务器和 R2（桶 eu-market-data，对象键 = 下面的相对路径）
   entsoe/    ENTSO-E 数据，布局：<种类>/<国家>/<精度>/<国家>_<年>.csv（精度 = 15min | hourly）
     price/ load/ solar/ wind/ imbalance_price/   日前价 / 负荷 / 光伏 / 风电 / 不平衡价，每个国家一个目录，如 price/HU/15min/HU_2026.csv、price/HU/hourly/HU_2026.csv
     generation/<国家>/<15min|hourly>/<国家>_<年>.csv   分技术发电（长表：Date,category,value）
@@ -38,11 +40,11 @@ data/
     （代码里读写这些文件一律通过 py/fetch/entsoe/entsoe_store.py，不要自己拼路径；15min 的 solar / wind 由 generation 生成，py/build/build_15min.py）
   enappsys/  Montel / EnAppSys 数据（按年份拆分，避免单文件过大）
     IDA/HU_<年>.csv   HUPX 日内拍卖 IDA1/2/3 价格、成交量，15 分钟
-    ID3/HU_<年>.csv   ID3 指数，列 Date, ID3, Vol（制表符分隔，日/月/年）；每天由 py/fetch/enappsys/fetch_enappsys_id3.py 接着往下更新（`update_enappsys.yml` 手动运行时可勾选 `ida_only` / `id3_only` 只更新其中一个）
+    ID3/HU_<年>.csv   ID3 指数，列 Date, ID3, Vol（制表符分隔，日/月/年）；由服务器抓取程序的 `enappsys` 任务（`py/fetch/enappsys/fetch_enappsys_id3.py`）接着往下更新，存在服务器 `data/enappsys/` 和 R2 `enappsys/`，页面读 `/r2/enappsys/ID3/HU_<年>.csv`
   fx/MNB.csv  匈牙利央行汇率（HUF per EUR / RON / PLN，工作日）
-  mavir/imbalance/HU_<年>.csv  MAVIR System direction（及 10 月起的 preliminary 全部列），15 分钟；每天由 `update_mavir_imbalance.yml` 更新；文件按天从 MAVIR 的 Liferay 目录取（`Pos_ImbalancePrice_ENG_preliminary_<数据日>_<发布日>.xlsx`），目录号会换（10 月的在 `358398864`，11 月起在 `360748237`），脚本依次试 `fetch_mavir_imbalance.py` 里 `FOLDERS` 列表里的目录（最新的在前），MAVIR 再换目录时在列表最前面加一个目录号即可
-  （HU 整合表不放在本仓库：`py/build/build_hu_combined.py` 生成，`build_combined.yml` 在上面几个数据 workflow 跑完后重建并推送到只含这一个文件的私有仓库 `hanyu-jian/hu-market-data`。同事用只授权该仓库的只读 token 通过 GitHub contents API 取：
-    `GET https://api.github.com/repos/hanyu-jian/hu-market-data/contents/HU_2026.csv`，头 `Authorization: Bearer <token>`、`Accept: application/vnd.github.raw+json`；本仓库需要 secret `DATA_REPO_TOKEN`）
+  weather/   云量预报（Open-Meteo，Budapest 本地时间，每小时一行）：cloud_<模型>_<day1|hist>.csv（模型 = ifs025 / arpege_europe / icon_eu / avg），models.json 列出模型、云层和日期范围；列 <层>_<west|east>
+  mavir/imbalance/HU_<年>.csv  MAVIR System direction（及 10 月起的 preliminary 全部列），15 分钟；由服务器抓取程序的 `mavir` 任务更新（服务器 `data/mavir/` 和 R2 `mavir/`）；文件按天从 MAVIR 的 Liferay 目录取（`Pos_ImbalancePrice_ENG_preliminary_<数据日>_<发布日>.xlsx`），目录号会换（10 月的在 `358398864`，11 月起在 `360748237`），脚本依次试 `fetch_mavir_imbalance.py` 里 `FOLDERS` 列表里的目录（最新的在前），MAVIR 再换目录时在列表最前面加一个目录号即可
+  （HU 整合表不放在本仓库：由服务器抓取程序的 `combined` 任务用 `py/build/build_hu_combined.py` 生成，写 R2 `eu-market-data` 的 `combined/HU_<年>.csv`；同事用只授权 `eu-market-data` 的 R2 只读令牌读取，见「服务器抓取程序」一节。旧的 `build_combined.yml` 和私有仓库 `hu-market-data` 不再更新。）
 ```
 
 | 目录 | 内容 | 单位 |
@@ -58,25 +60,15 @@ data/
 
 每个种类 / 国家下 `15min/` 是 ENTSO-E 原始的 15 分钟数据，`hourly/` 是对应的整小时均值（页面按需选用）；每个文件只含有数据的行，按当地年份分文件。剩余负荷（负荷 − 光伏 − 风电）不再单独存，需要时现算。
 
-**R2 备份 / 同步**：`py/tools/sync_to_r2.py` 把 `data/entsoe/` 同步到 R2 桶 `eu-market-data`（对象键 = 相对 `data/` 的路径，如 `entsoe/price/HU/15min/HU_2026.csv`）。只上传桶里没有或内容不同的文件，`manifest.json` 最后上传，默认不删除多余对象；Actions 里手动运行 **Sync data to R2**（先勾 `dry_run` 看一眼；`subdir` 选 `entsoe` 或 `fx`）。需要仓库 Secrets：`R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`（都是已有的；对应的 R2 API 令牌权限设为「Object Read & Write、所有桶」，这样同时能读写 `poa-forecast` 和 `eu-market-data`），再新增 `R2_MARKET_BUCKET`（桶名）。脚本内部读 `R2_MARKET_*` 环境变量，由工作流从这几个 Secrets 映射过去。
+**R2 备份 / 同步**：`py/tools/sync_to_r2.py` 把 `data/<子目录>/` 同步到 R2 桶 `eu-market-data`（对象键 = 相对 `data/` 的路径，如 `entsoe/price/HU/15min/HU_2026.csv`）。只上传桶里没有或内容不同的文件，`manifest.json` 最后上传，默认不删除多余对象；Actions 里手动运行 **Sync data to R2**（先勾 `dry_run` 看一眼；`subdir` 选 `entsoe`、`fx` 或 `weather`）。需要仓库 Secrets：`R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`（都是已有的；对应的 R2 API 令牌权限设为「Object Read & Write、所有桶」，这样同时能读写 `poa-forecast` 和 `eu-market-data`），再新增 `R2_MARKET_BUCKET`（桶名）。脚本内部读 `R2_MARKET_*` 环境变量，由工作流从这几个 Secrets 映射过去。
 
-**从 R2 读取**：页面读 ENTSO-E 数据**只走 R2，没有退回静态文件**（所以仓库里的 `data/entsoe/` 以后可以删）。Worker 有一条只读路径 `/r2/entsoe/<路径>`，从 R2 桶 `eu-market-data` 原样转发 `entsoe/<路径>`（绑定名 `MARKET`，见 `wrangler.jsonc`；同样受 Cloudflare Access 保护，只读，支持 ETag / 304）。`html/entsoe-data.js`、aFRR 页、装机容量页都读 `/r2/entsoe/…`，运营页的 `/ops/api/price` 由 Worker 直接读 R2 里的 HU 价格文件；Imbalance 页的汇率读 `/r2/fx/MNB.csv`。**R2 是页面的唯一数据来源**：R2 里的数据由 `py/tools/sync_to_r2.py` 同步（见上）；在服务器抓取程序接手之前，仓库里的每日 Actions 更新完数据后，要再手动运行一次 **Sync data to R2**，页面才会看到新数据。
+**从 R2 读取**：页面读 ENTSO-E 数据**只走 R2，没有退回静态文件**。Worker 有只读路径 `/r2/entsoe/<路径>`、`/r2/fx/<路径>`、`/r2/weather/<路径>`，从 R2 桶 `eu-market-data` 原样转发对应的对象（绑定名 `MARKET`，见 `wrangler.jsonc`；同样受 Cloudflare Access 保护，只读，支持 ETag / 304）。`html/entsoe-data.js`、aFRR 页、装机容量页都读 `/r2/entsoe/…`，运营页的 `/ops/api/price` 由 Worker 直接读 R2 里的 HU 价格文件；Imbalance 页的汇率读 `/r2/fx/MNB.csv`。**R2 是页面的唯一数据来源**，R2 里的数据由服务器抓取程序（`py/tools/sync_to_r2.py`）同步。
 
-### 服务器抓取程序（ENTSO-E 定时更新）
+### 服务器抓取程序（ENTSO-E、云量定时更新）
 
-`py/poller/entsoe_poller.py` 跑在服务器的 Docker 里，是 ENTSO-E 数据**唯一的写入方**（取代 GitHub Actions 的每日更新）。流程：抓 ENTSO-E 增量 → 本地 `data/entsoe/` → 更新清单和宽表缓存 → 只把有变化的文件同步到 R2 → 页面经 Worker 读 R2。本地数据只是工作副本，第一次启动时从 R2 拉下来（丢了也能再拉回来）。
+`py/poller/entsoe_poller.py` 跑在服务器的 Docker 里，是 ENTSO-E 数据和云量预报**唯一的写入方**。流程：抓增量 → 服务器本地 `data/entsoe/`、`data/weather/` → 只把有变化的文件同步到 R2 → 页面经 Worker 读 R2。本地数据只是工作副本，第一次启动时从 R2 拉下来（丢了也能再拉回来）。
 
-| 数据 | 节奏 |
-|---|---|
-| 不平衡价 | 每 15 分钟 |
-| 发电 + 负荷（并重建 15 分钟光伏 / 风电） | 每 30 分钟 |
-| 日前价 | 每天布鲁塞尔时间 12:00–15:00 每 10 分钟（价格一般 12:45 前后发布），其余时间每小时 |
-| aFRR 容量 | 每小时 |
-| 云量预报（Open-Meteo，不需要 token） | 每 6 小时（`POLL_WEATHER_MIN`），写 `data/weather/` → R2 的 `weather/` |
-| 装机容量 | 每月 1 号 05:00 UTC 之后一次 |
-| 完整同步（含很大、前端不读的 15 分钟发电文件） | 每天 03:30 UTC 之后一次 |
-
-各任务的抓取内容、时间范围、并行方式、运维命令见 **`py/fetch/README.md`**。节奏可用环境变量调整（`POLL_*_MIN`，见 `deploy/.env.example`）。ENTSO-E 单个请求要十几秒，发电 + 负荷按国家 / 发电类型并行抓取（默认 2 国 × 5 类型同时），13 个国家一轮约 10 分钟（顺序抓要约 90 分钟）；每抓完一个国家就保存一次，超时或出错不会丢掉已经抓完的国家。每次只上传有变化的文件；一次发电 + 负荷更新大约上传 150 MB（当年的文件整个重传），默认每 30 分钟一次，约 7 GB/天。
+各数据的数据源、存储位置、更新范围、频率、脚本、配置变量和运维命令（看日志、手动补数据等）见 **`py/fetch/README.md`**。
 
 **部署（在服务器上）**
 ```bash
@@ -89,44 +81,27 @@ cp deploy/.env.example deploy/.env && nano deploy/.env
 mkdir -p /srv/entsoe-data
 
 # 3. 构建并启动（开机自启、崩溃自动重启）
-docker compose -f deploy/docker-compose.yml up -d --build
-docker compose -f deploy/docker-compose.yml logs -f
+docker compose -p market-poller -f deploy/docker-compose.yml up -d --build
+docker compose -p market-poller -f deploy/docker-compose.yml logs -f
 ```
-如果服务器上已有别的 compose 项目（例如另一个也放在名为 `deploy` 的目录里），所有 `docker compose` 命令都加 `-p market-poller`，把本程序隔离成独立项目。
+所有 `docker compose` 命令都带 `-p market-poller`，把本程序隔离成独立项目（服务器上可能还有别的名为 `deploy` 的 compose 项目）。
 第一次启动会先从 R2 拉数据（1.3 GB），然后立刻跑一轮全部任务；之后重启会按 `poller_status.json` 里记录的上次运行时间接着原来的节奏。状态在 `/srv/entsoe-data/poller_status.json`（各任务上次运行 / 成功的时间）。
 
-**手动补数据 / 重抓**（容器里执行，数据在同一个挂载目录）
-```bash
-# 只跑指定的几项并同步（跑之前会先从 R2 拉数据；本地已经是最新的可以加 --no-pull）
-docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/poller/entsoe_poller.py --once imbalance price gen_load
-# 重抓全部历史（会补回早先在冬令时回拨日丢掉的那一小时），之后做一次完整同步
-docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/fetch/entsoe/fetch_entsoe.py --mode full
-docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/fetch/entsoe/fetch_imbalance.py --mode full
-docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/poller/entsoe_poller.py --once full_sync --no-pull
-```
+**手动补数据 / 重抓**：命令见 `py/fetch/README.md` 第 3 节。注意 `fetch_entsoe.py` 的 `price_only`、`gen_load` 模式不带 `--start` 时默认从 2024-01-01 全量拉取。重抓全部历史（会补回早先在冬令时回拨日丢掉的那一小时）用 `fetch_entsoe.py --mode full` 和 `fetch_imbalance.py --mode full`，抓完做一次 `--once full_sync --no-pull`。
 
 #### EnAppSys / MAVIR / 整合价格表也由服务器抓取程序负责
 
-除了 ENTSO-E，抓取程序现在还负责（不再用 GitHub Actions 的 `update_enappsys.yml`、`update_mavir_imbalance.yml`、`build_combined.yml`）：
+除了 ENTSO-E，抓取程序现在还负责（已取代原来 GitHub Actions 里的 EnAppSys、MAVIR、整合表三个工作流）：
 
 - `enappsys`：HUPX IDA1/2/3 和 ID3 价格，每 6 小时一次，写 `data/enappsys/`，同步到 R2 `eu-market-data` 的 `enappsys/`。要 `deploy/.env` 里的 `ENAPPSYS_USER` / `ENAPPSYS_PASS`。
 - `mavir`：MAVIR 不平衡（系统方向），每 6 小时一次，写 `data/mavir/`，同步到 `mavir/`。MAVIR 自己晚几天才有数据，脚本只补缺的日子。
 - `combined`：HU 15 分钟整合表（日前价 / ID3 / 不平衡价 / 系统方向）。**不单独定时**：`imbalance`（每 15 分钟）、`enappsys`、`mavir` 任何一个成功后紧接着重建，写 `data/combined/HU_<年>.csv`（同步到 R2 `eu-market-data` 的 `combined/`，给同事读），并把 `/ops/imbalance` 页面用的精简价格表（三列价格 + 系统方向）写到 `data/market/prices_HU_<年>.csv`，同步到同一个桶的 `market/`。**全部走 `R2_MARKET_*` 同一套凭据，不需要第二个桶的密钥**；Worker 读价格表时先读 `eu-market-data` 的 `market/`，没有再退回 `poa-forecast` 的 `market/`（旧的 `build_combined.yml` 写的）、再退回 `hu-market-data` 仓库。
 
-**一次性迁移**（第一次启动前做，否则服务器上只有最近几天的数据，会覆盖掉历史）：
-
-1. 把仓库里的历史数据放进服务器的数据目录：`cp -r data/enappsys data/mavir /srv/entsoe-data/`（`data/fx` 本来就在 R2 里，启动时会拉）。
-2. 先把它们同步到 R2：`docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/tools/sync_to_r2.py --subdir enappsys` 和 `--subdir mavir`（同步用 `R2_MARKET_*`，和 ENTSO-E 一样）。
-3. `deploy/.env` 补上 `ENAPPSYS_USER` / `ENAPPSYS_PASS`，`docker compose -f deploy/docker-compose.yml up -d --build`（`Dockerfile` 加了 enappsys 和 openpyxl，必须重新 build）。
-4. 先手动跑一遍确认：`docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/poller/entsoe_poller.py --once enappsys mavir` ；它成功后会自动重建 `combined` 并上传页面价格表。然后打开 `/ops/imbalance` 看最新几天有没有价格。
-5. 没问题后，在 Actions 里停用 `Daily EnAppSys (Montel) Update`、`Daily MAVIR Imbalance Price Update`、`Build HU Combined Data`，之后再删仓库里的 `data/enappsys`、`data/mavir`。
-
 **给同事读整合表**：用 R2 的只读 API 令牌（对象读取权限，只授权给 `eu-market-data` 一个桶），读 `combined/HU_<年>.csv`。不要把 `poa-forecast` 桶的令牌给同事（那个桶里还有超短期等内部数据）。
-增量模式默认只回看最近 7 天；如果服务器停了超过 7 天，先手动补一次（上面的 `--mode full`，或 `--start/--end` 指定日期）。注意 `fetch_entsoe.py` 的 `price_only`、`gen_load` 模式不带 `--start` 时默认从 2024-01-01 全量拉取，定时程序已经带了 `--start`，手动运行时要自己加。
 
 **搬到新服务器**：在新机器上按上面部署、填同样的 `.env`（第一次启动会从 R2 拉全部数据），确认日志正常后，**再停掉旧服务器上的容器**——同一时间只能有一个在写 R2。
 
-**汇率文件**：`data/fx/MNB.csv` 也在 R2 里（`fx/MNB.csv`，页面读 `/r2/fx/MNB.csv`，程序启动时会一起拉下来，罗马尼亚 aFRR 折算要用）。文件最后一行是 2026-09-30，之后没有再更新（HU 不平衡价 2026-10 起已是欧元）；需要更新时改仓库里的文件，再运行 Actions 的 **Sync data to R2**（选 `fx`）。EnAppSys / MAVIR 等其他来源还没迁移。
+**汇率文件**：`data/fx/MNB.csv` 也在 R2 里（`fx/MNB.csv`，页面读 `/r2/fx/MNB.csv`，程序启动时会一起拉下来，罗马尼亚 aFRR 折算要用）。文件最后一行是 2026-09-30，之后没有再更新（HU 不平衡价 2026-10 起已是欧元）；需要更新时改仓库里的 `data/fx/MNB.csv`，再运行 Actions 的 **Sync data to R2**（选 `fx`）。EnAppSys / MAVIR 还在 GitHub Actions 里，没有迁移到服务器。
 
 覆盖国家（13 个）：AT BG DE ES FR GR HR HU IT PL RO RS SK。时间轴为 CET/CEST（Europe/Brussels）当地时间，与 ENTSO-E 网站一致，各国同一条时间轴，可直接横向对比。
 文件里的 `Date` 带偏移量，如 `2026-10-25T02:00+02:00`（夏令时 +02:00，冬令时 +01:00）。**冬夏令时不做任何特殊处理，数据是什么就存什么**：回拨日 02:00–02:59 出现两遍（偏移量不同），两遍都保留；跳时那天缺的那一小时没有数据，不补；小时均值按真实的整小时算。页面读到的仍是原来的 `YYYY/M/D H:MM` 标签（`html/entsoe-data.js` 只改写字符串，不做时区计算；回拨日会有两个相同标签的行），没有数据的小时页面直接跳过。
@@ -220,7 +195,7 @@ docker compose -f deploy/docker-compose.yml run --rm entsoe-poller python py/pol
 
 ## price-intraday.html
 
-数据：`enappsys/ID3/HU_<年>.csv`（每行 15 分钟，`ID3` 指数 €/MWh）和 `entsoe/price/HU/15min/` 的价格（日前价 DA，€/MWh），仅匈牙利，两者按时间戳对上；任一边缺值的时段跳过。ID3 数据每天由 `update_enappsys.yml` 抓取（Montel / EnAppSys Chart API，`hu/elec/hupx/indexes/id3/version2`），接着现有表格往下写。
+数据：`enappsys/ID3/HU_<年>.csv`（每行 15 分钟，`ID3` 指数 €/MWh）和 `entsoe/price/HU/15min/` 的价格（日前价 DA，€/MWh），仅匈牙利，两者按时间戳对上；任一边缺值的时段跳过。ID3 数据由服务器抓取程序的 `enappsys` 任务抓取（页面读 `/r2/enappsys/ID3/`）（Montel / EnAppSys Chart API，`hu/elec/hupx/indexes/id3/version2`），接着现有表格往下写。
 
 1. **HUPX Intraday Auctions（IDA1 / IDA2 / IDA3 价格与成交量）**，数据：`enappsys/IDA/HU_<年>.csv`（15 分钟）。选年份、频率（15min / Hourly / Daily / Weekly / Monthly，周以周一为起点；小时 = 该小时 4 个 15 分钟点的平均）。默认 15min，年份默认数据中最新的一年，图上默认显示该年最近一个月，拖动下方缩放条可看更早的数据。
    - **柱（灰色，左轴 MW）**：各 IDA 成交量；**折线（右轴 €/MWh）**：各 IDA 价格。
@@ -377,7 +352,7 @@ aFRR 容量（Balancing 下，Imbalance Prices 后面的 aFRR Capacity 页）。
 （fine-grained、只授权 `vcom` 仓库、Contents 只读）直接读私有 vcom 仓库的
 `data/theoretical production` 和 `data/production forecast`，按时间对齐后返回 JSON（列：`theoretical_kwh, da, ida1, ida2, ida3, id3_16_20, id3_11_15`）。
 另有两个接口给 Capture Price 页用（都只认运营 Cookie）：`/ops/api/theoretical?site=&year=` 原样转发 vcom 仓库整年的 15 分钟理论发电量 CSV（不解析，省 Worker CPU，边缘自动压缩）；
-`/ops/api/price` 把本仓库 `data/entsoe/price/HU/15min/HU_<年>.csv`（各年原样拼起来，只有 HU 一列）转发（运营 Cookie 只在 `/ops` 路径下发送，页面直接取 `/data/…` 会被拦）。
+`/ops/api/price` 把 R2 里的 `entsoe/price/HU/15min/HU_<年>.csv`（各年原样拼起来，只有 HU 一列）转发（运营 Cookie 只在 `/ops` 路径下发送，页面直接取 `/r2/…` 会被拦）。
 token 只在服务端，不会发给浏览器；数据不会进入本仓库，也不在公开静态文件里。
 
 **表计读数**：和理论发电量一样，Worker 用 `GITHUB_TOKEN` 读私有 vcom 仓库的 `data/meter/tokaj/<年>/15min|hourly/<场站>.csv`（Tokaj 五站），没有用到数据库。
@@ -396,7 +371,7 @@ token 只在服务端，不会发给浏览器；数据不会进入本仓库，�
   某个时段某次修正没有值，就沿用上一版。橙线 = DA 叠加到所选版本为止的所有修正（默认 Latest），灰色虚线 = DA。
   叠加顺序在 `ops-overview.html` 的 `CHAIN`，与 `py/analysis/tokaj_imbalance_price_calculation.py` 的 S/T/U/Y/Z 逻辑一致。
 - 汇总表只统计「理论发电量」和对应预测同时有值的时段；Abs. error = Σ|预测 − 理论| / Σ理论。
-- 以后做捕获率 / 捕获价格 / 限电率：在 `/production` 里加 `metered_kwh`，价格用本仓库 `data/entsoe`、`data/enappsys`，限电率 = (理论 − 实测) / 理论。
+- 以后做捕获率 / 捕获价格 / 限电率：在 `/production` 里加 `metered_kwh`，价格用 R2 里的 `entsoe/`（经 Worker）和 R2 里的 `enappsys/`，限电率 = (理论 − 实测) / 理论。
 
 **Capture Price 页面口径**（`ops-capture-price.html`，目前只有一张图）
 - Summary 里 “Theoretical Production (MWh)” 右边有一块 “Metered Production (MWh)”：表格（月 × 年）和柱状图的样式一样，数据是表计读数（`/ops/api/metered`，含电网限电）。
@@ -476,8 +451,7 @@ token 只在服务端，不会发给浏览器；数据不会进入本仓库，�
 - **右边联动图**（一天，每 15 分钟，四层共用横轴和提示框，每一层的图例在自己那一层上面）：① 理论发电量、DA 报量、最终仓位（kWh），线之间用色块表示 “DA 报量和理论发电量的差” 怎么来、去了哪里：**橙色块 = IDC 修正掉的**（IDC correction），**红色块 = 修正后最终仓位仍高于理论发电量（报多了，Imbalance: bid more）**，**绿色块 = 最终仓位低于理论发电量（报少了，Imbalance: bid less）**；② 每个时段 **DA 报量 − 理论发电量** 的叠加柱子：橙色 = IDC correction，红 / 绿 = 修正后留在不平衡里的（Imbalance: bid more / bid less，就是 Imbalance kWh = 最终仓位 − 理论发电量）；③ 不平衡价（左轴 EUR/MWh）和系统方向（右轴 MWh，≤ 0 红、> 0 蓝）放在同一层里，左右两个轴的 0 线对齐、刻度在同一条线上；④ 每个时段的不平衡费用（EUR，红 = 成本，绿 = 收益）。读法：DA 报多了 → IDC 买回一部分（橙色）→ 剩下的（红）× 不平衡价（③）= 不平衡费用（④），系统方向（③）≤ 0 时不平衡价通常被推高。
 - **下面**：当天合计（不平衡费用、Imbalance kWh、系统方向 ≤ 0 / > 0 各有多少个时段、各占多少，最大的 5 个时段占全天的比例）和当天最大的 8 个时段（理论发电量、DA 报量、最终仓位、Imbalance kWh、日前价、不平衡价、系统方向、不平衡费用）。
 - 全部按当前的 Strategy（Cloud / Bid / Curtailment）和 Site 算，口径和上面的图、表完全一致（同一个结算函数）。成本 = −(最终仓位 − 理论发电量) × 不平衡价 ÷ 1000，所以高成本的原因就是下面三样的组合：不平衡量有多大（Imbalance kWh = 仓位 − 理论）、不平衡价有多高（以及比日前价高多少）、当时的系统方向。
-- 系统方向来自 MAVIR（`data/mavir/imbalance/HU_<年>.csv` 第 14 列 `System direction [MWh]`），经 `build_hu_combined.py` 进整合表的 `System direction (MWh)`，`upload_prices_to_r2.py` 把它和三列价格一起传到 R2；Worker 的 `/ops/api/imbalance` 多返回一列 `SD`（没有这一列或没有数据就是 null）。2026 年的数据里，系统方向 ≤ 0 的时段不平衡价大多高于日前价，> 0 的时段大多低于日前价。MAVIR 的 1–9 月是修正数据，之后是 preliminary。
-- **部署后要做一次**：运行 **Build HU Combined Data**（Actions → Run workflow），R2 里的价格表才会带上 System direction 这一列；在那之前页面照常工作，只是系统方向显示 “–”。
+- 系统方向来自 MAVIR（R2 `mavir/imbalance/HU_<年>.csv` 第 14 列 `System direction [MWh]`），经 `build_hu_combined.py` 进整合表的 `System direction (MWh)`，`upload_prices_to_r2.py` 把它和三列价格一起写成 `market/prices_HU_<年>.csv`（R2 `eu-market-data`）；Worker 的 `/ops/api/imbalance` 多返回一列 `SD`（没有这一列或没有数据就是 null）。2026 年的数据里，系统方向 ≤ 0 的时段不平衡价大多高于日前价，> 0 的时段大多低于日前价。MAVIR 的 1–9 月是修正数据，之后是 preliminary。
 - 网址参数：`dd`（手动选的那一天；不在当前年份时会加载那一年）。
 
 *云量策略*（Strategy 卡片分成 Cloud / Bid / Curtailment 三块）
@@ -492,12 +466,12 @@ token 只在服务端，不会发给浏览器；数据不会进入本仓库，�
   - DA 和 IDC 两边各自独立判断云多（DA 用提前一天预报总云量，IDC 用所选来源和云层）。
 - **Curtailment**：`Curtail when DA price ≤ (EUR/MWh)`（见上）。
 - PV revenue 不变（场站仍按实际发电量 × 日前价结算），Curtail 优先于云量策略。状态栏写出两边各有多少个云量时段；云量文件读不到时写 “cloud forecast data unavailable”。
-- **云量数据**（Open-Meteo，GMT 转成 Budapest 本地时间，每小时一行）：**由服务器抓取程序每 6 小时自动更新**（`py/fetch/weather/fetch_cloud.py`，调用 Previous Runs API 和 Historical Forecast API，免费额度不需要 key；回看最近 4 天并覆盖，已有数据停在更早时会从末尾补起；之后重新生成 `avg`），存在 R2 桶 `eu-market-data` 的 `weather/` 下，Worker 的 `/ops/api/cloud` 从 R2 读（R2 里还没有时退回仓库里的 `data/weather/`，迁移完成后可以把仓库里的这个目录删掉）。**一次性迁移**：先在 Actions 里运行 **Sync data to R2**（`subdir = weather`，先勾 dry_run 看一眼），再启动 / 重启服务器上的抓取程序（它启动时会从 R2 拉 `weather/` 接着往后追加，并自动补上 2026-11-19 之后的缺口）。`icon_eu` 旧版 2026-11-30 停用后，Open-Meteo 的新模型名用环境变量 `OM_MODEL_ICON_EU` 设置。云量文件格式如下：每个天气模型两份文件 `cloud_<模型>_day1.csv`、`cloud_<模型>_hist.csv`，`models.json` 列出有哪些模型、每个来源有哪些云层、数据从哪天到哪天。页面 Cloud 区的 **Cloud model** 下拉选哪个模型，DA 和 IDC 的云量判断就用哪个模型的数据（想比较不同模型：换一个模型，其他设置不变，看结果）。目前有三个模型，各有 `day1` 和 `hist` 两个来源（2024-12-31 起，到 2026-11 中）：`ifs025`（ECMWF IFS 0.25°，默认）、`arpege_europe`（Météo-France ARPEGE Europe）、`icon_eu`（DWD ICON EU；这个旧版在 2026-11-30 停用，之后的数据要换 Native 版）。之前的 IFS HRES 9km 数据已经去掉（它在 2025 年 2–7 月没有数据，不能和 2025 年连起来）。另外有一项 `avg`（**Average of the 3 models**，三个模型的平均）：每个小时、每个云层取三个模型的平均数（只用三个模型都有值的小时），由 `python3 py/build/average_cloud_models.py` 生成，新增或更新了模型数据后重新运行一次。平均数不是真实云量，是几个模型的“共识分数”，但按 2025–2026 年的对比，它和遮光程度（用理论发电量估的代理指标，粗略）的相关性比任何单个模型都高：`day1` 总云量 0.603（IFS 0.525、ARPEGE 0.544、ICON EU 0.546），`hist` 总云量 0.618（0.557 / 0.543 / 0.573）。某个模型只有一种来源时，IDC 的云量来源里另一个选项会置灰。**不同模型云量的平均水平不一样**（2025–2026 年白天小时平均：IFS 0.25° 44%，ARPEGE 54%，ICON EU 64%，同期用理论发电量估出的遮光程度平均 45%），所以阈值不能直接互相套用，比如 60% 在 ICON EU 里比在 IFS 里常见得多。
+- **云量数据**（Open-Meteo，GMT 转成 Budapest 本地时间，每小时一行）：由服务器抓取程序每 6 小时更新（`py/fetch/weather/fetch_cloud.py`，数据源、频率见 `py/fetch/README.md`），存在 R2 桶 `eu-market-data` 的 `weather/` 下，Worker 的 `/ops/api/cloud` 从 R2 读（代码里保留了读仓库 `data/weather/` 静态文件的退路，仓库删掉这个目录后自然失效）。每个天气模型两份文件 `cloud_<模型>_day1.csv`、`cloud_<模型>_hist.csv`，`models.json` 列出有哪些模型、每个来源有哪些云层、数据从哪天到哪天。页面 Cloud 区的 **Cloud model** 下拉选哪个模型，DA 和 IDC 的云量判断就用哪个模型的数据（想比较不同模型：换一个模型，其他设置不变，看结果）。有三个模型，各有 `day1` 和 `hist` 两个来源（2024-12-31 起，持续更新）：`ifs025`（ECMWF IFS 0.25°，默认）、`arpege_europe`（Météo-France ARPEGE Europe）、`icon_eu`（DWD ICON EU，Open-Meteo 模型名 `dwd_icon_eu`；模型改名时用环境变量 `OM_MODEL_ICON_EU` 设置）。另有一项 `avg`（**Average of the 3 models**，三个模型的平均）：每个小时、每个云层取三个模型的平均数（只用三个模型都有值的小时，所以任何一个模型停更，`avg` 也会跟着停），每次抓取后由 `py/build/average_cloud_models.py` 重新生成。平均数不是真实云量，是几个模型的“共识分数”，但按 2025–2026 年的对比，它和遮光程度（用理论发电量估的代理指标，粗略）的相关性比任何单个模型都高：`day1` 总云量 0.603（IFS 0.525、ARPEGE 0.544、ICON EU 0.546），`hist` 总云量 0.618（0.557 / 0.543 / 0.573）。某个模型只有一种来源时，IDC 的云量来源里另一个选项会置灰。**不同模型云量的平均水平不一样**（2025–2026 年白天小时平均：IFS 0.25° 44%，ARPEGE 54%，ICON EU 64%，同期用理论发电量估出的遮光程度平均 45%），所以阈值不能直接互相套用，比如 60% 在 ICON EU 里比在 IFS 里常见得多。
   - `day1`：Previous Runs API 的 `cloud_cover_previous_day1`（有效时刻前约 24 小时发布的预报）。只有总云量。模型每 6 小时更新一次，`previous_day1` 对下午和傍晚的小时用到的那次运行是 DA 截止（前一天 12:00）之后才发布的，所以对这些小时**略微偏乐观**。
   - `hist`：Historical Forecast API（每次模型运行最前面几小时拼成的序列）。有总 / 低 / 中 / 高云量。它非常接近事后实际，而且每次运行要在起始时间之后几个小时才发布，所以用它回测 IDC 会**明显偏乐观**（比真实 IDC 时刻能拿到的预报新得多）；`Day-ahead forecast` 则偏保守（比真实 IDC 时刻能拿到的更旧）。真实收益大概率在两者之间，只在乐观版有收益的结果不能当真。
   - 两个区域：`west` = Putnok、Serenyfalva（坐标 48.29831, 20.42644），`east` = Sajokaza、Szuhakálló 1、Szuhakálló 2（坐标 48.27581, 20.64581）。列名是 `<层>_<区域>`，层 = `cloud_cover` / `cloud_cover_low` / `cloud_cover_mid` / `cloud_cover_high`。**换模型时请核对这两个坐标落在两个不同的格子里**（网格太粗时两个坐标会落进同一个格子，west 和 east 就没有区别了）。
-  - **一个模型的所有数据要用同一个模型导出**（Open-Meteo 页面 Weather models 只勾一个，导出时不要选 Best match，它是自动混合、不固定）；不同年份缺数据（比如 IFS HRES 9km 在 2025 年 2–7 月没有）就换成同一家的另一个版本，整年统一，并在这里写明。
-  - 转换脚本：`python3 py/build/convert_open_meteo_cloud.py <模型 id> <day1|hist> <Open-Meteo 多位置导出 CSV> [--label "显示名"]`（模型 id 如 `ifs9km`、`ifs025`、`aifs025`、`gfs`、`icon_eu`、`arpege_europe`……，见脚本里的 KNOWN_MODELS；`location_id` 0 = west、1 = east，其余位置忽略；UTC → Budapest 本地时间；夏令时重复的那个小时取平均；层按列名匹配，列名带模型后缀也认；一份导出里有多个模型会报错；再次运行会把新数据合并进去，同一小时以新的为准；同时更新 `models.json`）。某小时没有云量就按没有云处理。
+  - **一个模型的所有数据要用同一个模型**：抓取时每个模型单独请求（`models=` 只带一个，不用 Best match，它是自动混合、不固定）；不同年份缺数据（比如 IFS HRES 9km 在 2025 年 2–7 月没有）就换成同一家的另一个版本，整年统一，并在这里写明。之前的 IFS HRES 9km 数据已经去掉，不能和 2025 年连起来。
+  - 转换脚本（抓取程序内部也用它；手动导入 Open-Meteo 网页导出的历史数据时单独运行）：`python3 py/build/convert_open_meteo_cloud.py <模型 id> <day1|hist> <Open-Meteo 多位置导出 CSV> [--label "显示名"]`（模型 id 如 `ifs9km`、`ifs025`、`aifs025`、`gfs`、`icon_eu`、`arpege_europe`……，见脚本里的 KNOWN_MODELS；`location_id` 0 = west、1 = east，其余位置忽略；UTC → Budapest 本地时间；夏令时重复的那个小时取平均；层按列名匹配，列名带模型后缀也认；一份导出里有多个模型会报错；再次运行会把新数据合并进去，同一小时以新的为准；同时更新 `models.json`）。某小时没有云量就按没有云处理。
   - 想要更精确（每个决策时刻只用已经发布的最新一次运行）可以以后用 Single Runs API 做，目前没做。
 - Worker 的 `GET /ops/api/cloud?src=day1|hist` 把对应文件原样转发（不解析，几乎不占 CPU）；页面只在对应的阈值框有值时才读，每个文件读一次。
 - 网址参数：`cloud`（1 = 开关打开）、`cm`（Cloud model 的 id）、`dacc`、`dabc`（DA 云天比例）、`isrc`（hist / day1）、`il`（total / low / mid / high）、`icc`、`ibc`（IDC 云天比例）、`ibid`（Bid 里的 IDC bid %），其余同上。
@@ -508,13 +482,11 @@ token 只在服务端，不会发给浏览器；数据不会进入本仓库，�
 
 *哪些年份能算*：结算每个 15 分钟需要 **理论发电量（AH）和 DA 预测（H）都有值**。理论发电量 2024 年起都有；DA 预测来自乙方的 POA 预测（vcom `data/irradiance forecast`、`data/production forecast`），**目前只有 2026-01-02 起**，所以 2025 年及以前选出来没有时段可算，页面显示没有数据。要算 2025 年，需要先把乙方 2025 年的 DA POA 预测拉进 vcom（`py/fetch_hupv_forecast.py --start 2025-01-01 --end 2025-12-31`，再运行 `py/fill_production_forecast.py` 用公式算出 power），这取决于乙方的接口能不能取到历史出稿。价格（hu-market-data / R2）、系统方向（缺了只是显示 “–”，不影响不平衡费用的计算）、UST（hindcast 现在从 2024-01 起都读）都不是限制。
 
-*价格表*：日前价、ID3 价、不平衡价（欧元；2026-09-30 及以前的不平衡价是福林，用 MNB 前一个工作日汇率换算）来自 `py/build/build_hu_combined.py` 每天整合的 15 分钟表。`build_combined.yml` 把它推到 `hu-market-data`（给同事用），**最后一步**再把三列（`DA Price`、`ID3 Price`、`Imbalance Price`，约 1.3 MB / 年）传到 R2 的 `market/prices_HU_<年>.csv`（`py/build/upload_prices_to_r2.py`，覆盖写，两个步骤互相独立）。Worker 先读 R2，R2 里没有再退回 `hu-market-data` 仓库（`PRICE_TOKEN`，没配就用 `GITHUB_TOKEN`，仓库可用变量 `PRICE_REPO` 改）；都读不到时页面报错并写明原因。GitHub 对没有权限的私有仓库返回 404 而不是 403，所以 404 按「读不到」处理，不当作「没有数据」。
+*价格表*：日前价、ID3 价、不平衡价（欧元；2026-09-30 及以前的不平衡价是福林，用 MNB 前一个工作日汇率换算）来自 `py/build/build_hu_combined.py` 整合的 15 分钟表，由服务器抓取程序的 `combined` 任务在 `imbalance`、`enappsys`、`mavir` 任一成功后重建，再用 `py/build/upload_prices_to_r2.py` 取出三列（`DA Price`、`ID3 Price`、`Imbalance Price`，加系统方向，约 1.3 MB / 年）写成 `market/prices_HU_<年>.csv`，同步到 R2 `eu-market-data`。Worker **只读** `eu-market-data` 的 `market/prices_HU_<年>.csv`，没有退回的来源（旧的 poa-forecast 里的 `market/` 和 `hu-market-data` 仓库都不再更新）；读不到时页面报错并写明原因。
 
 *部署清单（价格表）*
-1. 网站仓库 Settings → Secrets and variables → Actions：`R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`、`R2_BUCKET`（和 vcom 超短期用的是同一个 R2 桶，token 要对它有读写权限）。
-2. 第一次部署后手动运行一次 **Build HU Combined Data**（Actions → Run workflow），R2 里才会有 `market/`；之后每天 10:30 UTC 自动更新。
-3. Worker 已绑定 R2（绑定名 `UST`，桶 `poa-forecast`）即可，不需要额外的 token；只有走仓库兜底时才需要 `PRICE_TOKEN`（只授权 `hu-market-data`、Contents 只读）。
+服务器抓取程序的 `deploy/.env` 里填好 R2 的几项和 `ENAPPSYS_USER` / `ENAPPSYS_PASS` 即可；Worker 的 `MARKET` 绑定（桶 `eu-market-data`，见 `wrangler.jsonc`）已经够用，不需要额外的 token。
 
 *测试*
-- `node gate/tests/worker_imbalance.test.mjs`（需要 python3 + pandas）：Worker 输出经页面里的 `settleSlot`（`ops-imbalance.html` 的 `<core>` 段）算出的结果，和 Python 结算脚本在 1536 个数值上逐项一致（16 档提前量 × {IDC, imbalance} × 报量 100/80/50% × 3 天，含缺失价格和缺失预测），另覆盖 R2 与仓库两条价格路径一致、两边都读不到时 502、`PRICE_TOKEN` 只用于价格仓库、参数校验。
+- `node gate/tests/worker_imbalance.test.mjs`（需要 python3 + pandas）：Worker 输出经页面里的 `settleSlot`（`ops-imbalance.html` 的 `<core>` 段）算出的结果，和 Python 结算脚本在 1536 个数值上逐项一致（16 档提前量 × {IDC, imbalance} × 报量 100/80/50% × 3 天，含缺失价格和缺失预测），另覆盖价格表只读 `eu-market-data`、没有时 502 且不退回旧来源、参数校验。
 - `python py/tests/test_upload_prices_to_r2.py`：三列瘦身、夏令时回拨日重复的小时保留、缺列报错。

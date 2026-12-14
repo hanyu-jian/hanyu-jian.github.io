@@ -1,4 +1,4 @@
-// 云量预报改读 R2（weather/）：/ops/api/cloud 先读 R2、R2 没有时退回静态文件；/r2/weather/ 原样转发；参数校验。
+// 云量预报只读 R2（weather/）：/ops/api/cloud 不读静态文件；/r2/weather/、/r2/enappsys/ 原样转发；参数校验。
 // 运行：node gate/tests/worker_cloud.test.mjs
 import fs from "node:fs";
 import assert from "node:assert/strict";
@@ -26,9 +26,9 @@ r = await get("index=1");
 assert.equal(await r.text(), R2["weather/models.json"]);
 assert.equal(r.headers.get("content-type"), "application/json; charset=utf-8");
 
-r = await get("model=arpege_europe&src=hist");                       // R2 里没有 -> 退回仓库里的 data/weather/
-assert.equal(r.status, 200);
-assert.deepEqual(assets, ["/data/weather/cloud_arpege_europe_hist.csv"]);
+r = await get("model=arpege_europe&src=hist");                       // R2 里没有 -> 404，不读仓库静态文件
+assert.equal(r.status, 404);
+assert.deepEqual(assets, [], "不读静态文件");
 
 assert.equal((await get("model=ifs025&src=bad")).status, 400);
 assert.equal((await get("model=../x&src=day1")).status, 400);
@@ -42,4 +42,11 @@ r = await handleR2Data(new Request("https://x/r2/weather/../secret.csv"), env, n
 assert.equal(r.status, 404);
 r = await handleR2Data(new Request("https://x/r2/weather/x.exe"), env, new URL("https://x/r2/weather/x.exe"));
 assert.equal(r.status, 404);
-console.log("全部通过（R2 优先、没有时退回静态文件、参数校验、需要运营 token、/r2/weather/ 转发）");
+// /r2/enappsys/...：price-intraday 读 IDA / ID3
+R2["enappsys/ID3/HU_2026.csv"] = "Date\tID3\tVol\n";
+r = await handleR2Data(new Request("https://x/r2/enappsys/ID3/HU_2026.csv"), env, new URL("https://x/r2/enappsys/ID3/HU_2026.csv"));
+assert.equal(r.status, 200);
+assert.equal(await r.text(), R2["enappsys/ID3/HU_2026.csv"]);
+r = await handleR2Data(new Request("https://x/r2/enappsys/IDA/HU_2030.csv"), env, new URL("https://x/r2/enappsys/IDA/HU_2030.csv"));
+assert.equal(r.status, 404);
+console.log("全部通过（只读 R2、没有时 404 不读静态文件、参数校验、需要运营 token、/r2/weather/ 和 /r2/enappsys/ 转发）");

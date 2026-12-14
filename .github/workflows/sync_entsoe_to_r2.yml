@@ -11,7 +11,7 @@ on:
       subdir:
         description: "同步 data/ 下的哪个目录（entsoe = ENTSO-E 数据，fx = 汇率 MNB，weather = 云量预报，一次性迁移用）"
         type: choice
-        options: [entsoe, fx, weather]
+        options: [entsoe, fx, weather, enappsys, mavir]
         default: entsoe
       dry_run:
         description: "只列出会上传什么，不写 R2"

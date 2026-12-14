@@ -13,3 +13,16 @@ services:
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "5" }
+  hupx-poller:                  # HUPX 日内连续（QH）成交：每分钟更新窗口 [交割前 90~60 分钟] 的 VWAP，同步到 R2 的 hupx_id/（需要 .env 里的 ENAPPSYS_USER / ENAPPSYS_PASS）
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: hupx-poller
+    restart: unless-stopped
+    env_file: .env
+    command: ["python", "py/poller/hupx_poller.py"]
+    volumes:
+      - ${DATA_DIR:-/srv/entsoe-data}:/app/data
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }

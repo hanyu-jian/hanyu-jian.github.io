@@ -67,12 +67,15 @@ def main():
     ap = argparse.ArgumentParser(description="把整合表里 /ops/imbalance 需要的价格列传到 R2")
     ap.add_argument("--src", default="build/combined", help="build_hu_combined.py 的输出目录（默认 %(default)s）")
     ap.add_argument("--dry-run", action="store_true", help="只列出会传什么，不写 R2")
+    ap.add_argument("--out-dir", type=Path, help="不连 R2，只把精简后的 prices_HU_<年>.csv 写到这个目录（服务器抓取程序用：写到 data/market/，再由 sync_to_r2 同步到 eu-market-data 的 market/）")
     a = ap.parse_args()
     prefix = os.environ.get("R2_PRICE_PREFIX", "market").strip().strip("/") or "market"
     files = sorted(Path(a.src).glob("HU_*.csv"))
     if not files:
         raise SystemExit(f"{a.src} 里没有 HU_*.csv，先运行 py/build/build_hu_combined.py --out {a.src}")
-    s3 = None if a.dry_run else make_s3()
+    s3 = None if a.dry_run or a.out_dir else make_s3()
+    if a.out_dir:
+        a.out_dir.mkdir(parents=True, exist_ok=True)
     for f in files:
         year = re.fullmatch(r"HU_(\d{4})\.csv", f.name)
         if not year:
@@ -82,6 +85,10 @@ def main():
         rows = body.count("\n") - 1
         if a.dry_run:
             print(f"[dry-run] {f} -> {key}: {rows} 行，{len(body.encode()):,} 字节")
+            continue
+        if a.out_dir:
+            (a.out_dir / f"prices_HU_{year.group(1)}.csv").write_text(body, encoding="utf-8")
+            print(f"{f} -> {a.out_dir / f'prices_HU_{year.group(1)}.csv'}: {rows} 行，{len(body.encode()):,} 字节")
             continue
         s3.put_object(Bucket=os.environ["R2_BUCKET"].strip(), Key=key, Body=body.encode("utf-8"), ContentType="text/csv; charset=utf-8")
         print(f"{f} -> {key}: {rows} 行，{len(body.encode()):,} 字节")

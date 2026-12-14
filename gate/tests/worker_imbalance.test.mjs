@@ -137,6 +137,11 @@ const idxOf = new Map(fx.index.map((t, i) => [t.slice(0, 16), i]));
 withSd.t.forEach((t, k) => { const i = idxOf.get(t); const want = sdOf(i) === "" ? null : Number(sdOf(i)); assert.equal(withSd.SD[k], want, `SD at ${t}`); checks++; });
 assert.ok(withSd.SD.some((v) => v !== null && v > 0) && withSd.SD.some((v) => v !== null && v < 0), "the fixture has both signs");
 r2WithSd = false;
+// 服务器抓取程序把价格表写进 eu-market-data（MARKET 绑定）：优先读它，哪怕 poa-forecast（UST）里还有旧的一份
+env.MARKET = { get: async (k) => (k === "market/prices_HU_2026.csv" ? { text: async () => slimPriceSd } : null) };
+const fromMarket = await (await call("site=Putnok&start=2026-11-02&end=2026-11-04&lead=60")).json();
+assert.deepEqual(fromMarket.SD, withSd.SD, "MARKET bucket is read before the UST bucket");
+delete env.MARKET;
 // R2 里没有价格表 -> 退回 hu-market-data 仓库，结果和读 R2 完全一样
 r2Prices = false;
 const fromRepo = await (await call("site=Putnok&start=2026-11-02&end=2026-11-04&lead=60")).json();

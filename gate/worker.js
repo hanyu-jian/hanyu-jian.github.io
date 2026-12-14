@@ -566,12 +566,13 @@ function sliceImbalancePrices(text, startKey, endKey, into) {
   }
 }
 
-// 价格表：先读 R2 的 market/prices_HU_<年>.csv（build_combined.yml 每天从整合表里取三列传上去，Worker 不需要 token），
+// 价格表：先读 R2 的 market/prices_HU_<年>.csv（服务器抓取程序的 combined 任务写进 eu-market-data；旧的 build_combined.yml 写 poa-forecast，作兜底；Worker 不需要 token），
 // R2 里没有再退回 hu-market-data 仓库的 HU_<年>.csv（用 PRICE_TOKEN，没配就用 GITHUB_TOKEN）。
 // 注意：GitHub 对「token 没有权限的私有仓库」返回 404，所以 404 不能当成「没有数据」，否则整页会静默地没有价格。
 async function loadPriceTable(env, y) {
-  if (env.UST) {
-    const obj = await env.UST.get(`market/prices_HU_${y}.csv`);
+  for (const bucket of [env.MARKET, env.UST]) {      // 先读 eu-market-data（服务器抓取程序写）；没有再读 poa-forecast（旧的 Actions 写的）
+    if (!bucket) continue;
+    const obj = await bucket.get(`market/prices_HU_${y}.csv`);
     if (obj) {
       let text = await obj.text();
       if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);

@@ -41,7 +41,8 @@ def test_vwap_window_is_90_to_60_minutes_before_delivery_start_left_closed_right
     assert r["Window start"] == "2026-12-04T14:30:00+01:00" and r["Window end"] == "2026-12-04T15:00:00+01:00"
     assert float(r["VWAP [EUR/MWh]"]) == pytest.approx((200 * 2 + 300 * 1) / 3) and r["Window trades"] == 2 and float(r["Window volume [MW]"]) == 3.0
     assert r["Product trades"] == 4 and r["Final"] == "false"        # 现在 13:45 UTC = 14:45 当地，窗口还没结束
-    assert F.summarize(d, F.parse_qh_trades(table(rows)), datetime(2026, 12, 4, 14, 3, tzinfo=UTC))["Final"] == "true"   # 15:03 当地：窗口结束 + 2 分钟宽限之后的这一轮定稿
+    assert F.summarize(d, F.parse_qh_trades(table(rows)), datetime(2026, 12, 4, 14, 3, tzinfo=UTC))["Final"] == "false"  # 15:03 当地：窗口已结束，但交割还没开始，逐笔成交还没完整
+    assert F.summarize(d, F.parse_qh_trades(table(rows)), datetime(2026, 12, 4, 15, 2, tzinfo=UTC))["Final"] == "true"   # 16:02 当地：交割开始 + 2 分钟宽限之后的这一轮定稿
 
 
 def test_cumulative_volume_is_not_used_as_weight():
@@ -57,12 +58,12 @@ def test_no_trade_in_the_window_gives_an_empty_vwap():
     assert r["VWAP [EUR/MWh]"] == "" and r["Window trades"] == 0 and r["Window volume [MW]"] == "0.0"
 
 
-def test_open_products_are_the_ones_whose_window_is_running_plus_two_minutes_of_grace():
+def test_open_products_run_from_window_start_until_two_minutes_after_delivery_start():
     now = local(2026, 12, 4, 14, 45)
     got = [p.astimezone(F.TZ).strftime("%H:%M") for p in F.open_products(now)]
-    assert got == ["15:45", "16:00", "16:15"]                         # 15:45 窗口 14:15~14:45 刚结束（还在宽限内）、16:00 进行中、16:15 刚开始
+    assert got[0] == "14:45" and got[-1] == "16:15" and len(got) == 7   # 14:45 交割中（宽限内），…，16:15 窗口刚开始；16:30 的窗口 15:00 才开始
     got = [p.astimezone(F.TZ).strftime("%H:%M") for p in F.open_products(now + timedelta(minutes=3))]
-    assert got == ["16:00", "16:15"]                         # 15:45 已过宽限：不再请求
+    assert got[0] == "15:00"                                          # 14:45 的产品已过宽限：定稿，不再请求
 
 
 def test_dst_days_have_92_and_100_products_and_periods_follow_real_time():
@@ -114,26 +115,41 @@ def test_errors_never_contain_the_download_url_or_the_password():
         assert secret not in str(e.value)
 
 
-def test_update_writes_one_file_per_delivery_day_and_final_products_are_not_requested_again(tmp_path):
+def test_update_writes_vwap_and_raw_trades_and_final_products_are_not_requested_again(tmp_path):
     d = local(2026, 12, 4, 16, 0)
     text = table([("04/12/2026 14:40:00", 200.0, 2.0), ("04/12/2026 14:50:00", 300.0, 3.0)])
     s = Session(Resp(200, text))
-    logs = []
-    assert F.update_products([d], datetime(2026, 12, 4, 13, 50, tzinfo=UTC), "u", "p", tmp_path, s, log=logs.append) == 1     # 14:50 当地：窗口进行中
+    logs, tdir = [], tmp_path / "trades"
+    now = lambda hh, mm: datetime(2026, 12, 4, hh, mm, tzinfo=UTC)
+    kw = dict(log=logs.append, trades_dir=tdir)
+    assert F.update_products([d], now(13, 50), "u", "p", tmp_path, s, **kw) == 1     # 14:50 当地：窗口进行中
     f = tmp_path / "2026" / "2026-12-04.csv"
     rows = F.read_day(f)
     assert list(rows) == ["2026-12-04T16:00:00+01:00"] and rows["2026-12-04T16:00:00+01:00"]["Final"] == "false"
-    assert F.update_products([d], datetime(2026, 12, 4, 13, 50, tzinfo=UTC), "u", "p", tmp_path, s, log=logs.append) == 0    # 没有变化：不写文件
-    assert F.update_products([d], datetime(2026, 12, 4, 14, 5, tzinfo=UTC), "u", "p", tmp_path, s, log=logs.append) == 1     # 15:05 当地：定稿
-    assert F.read_day(f)["2026-12-04T16:00:00+01:00"]["Final"] == "true" and len(s.calls) == 3
-    assert F.update_products([d], datetime(2026, 12, 4, 15, 0, tzinfo=UTC), "u", "p", tmp_path, s, log=logs.append) == 0
-    assert len(s.calls) == 3                                           # 定稿后不再请求
+    raw = F.read_trades(tdir / "2026" / "2026-12-04.csv.gz")["2026-12-04T16:00:00+01:00"]
+    assert raw == [["2026-12-04T13:40:00Z", "200", "2"], ["2026-12-04T13:50:00Z", "300", "1"]]      # 每笔量 = 累计量之差
+    assert F.update_products([d], now(13, 50), "u", "p", tmp_path, s, **kw) == 0    # 没有变化：不写文件
+    F.update_products([d], now(14, 5), "u", "p", tmp_path, s, **kw)
+    assert F.read_day(f)["2026-12-04T16:00:00+01:00"]["Final"] == "false"             # 15:05 当地：窗口结束了，但还没交割，继续抓
+    n = len(s.calls)
+    assert F.update_products([d], now(15, 2), "u", "p", tmp_path, s, **kw) == 1       # 16:02 当地：定稿
+    assert F.read_day(f)["2026-12-04T16:00:00+01:00"]["Final"] == "true" and len(s.calls) == n + 1
+    assert F.update_products([d], now(15, 30), "u", "p", tmp_path, s, **kw) == 0
+    assert len(s.calls) == n + 1                                       # 定稿后不再请求
     other = local(2026, 12, 4, 16, 15)
-    F.update_products([other], datetime(2026, 12, 4, 14, 5, tzinfo=UTC), "u", "p", tmp_path, s, log=logs.append)
+    F.update_products([other], now(15, 20), "u", "p", tmp_path, s, **kw)
     assert len(F.read_day(f)) == 2                                     # 同一天的文件里按产品追加
+    assert len(F.read_trades(tdir / "2026" / "2026-12-04.csv.gz")) == 2
+
+
+def test_a_final_vwap_row_without_stored_trades_is_fetched_again(tmp_path):
+    d = local(2026, 12, 4, 16, 0)
+    s = Session(Resp(200, table([("04/12/2026 14:40:00", 200.0, 2.0)])))
+    F.write_day(tmp_path / "2026" / "2026-12-04.csv", {d.astimezone(F.TZ).isoformat(): {**{c: "" for c in F.COLUMNS}, "Delivery start": d.astimezone(F.TZ).isoformat(), "Final": "true"}})
+    assert F.update_products([d], datetime(2026, 12, 4, 16, 0, tzinfo=UTC), "u", "p", tmp_path, s, log=lambda m: None, trades_dir=tmp_path / "t") == 1
 
 
 def test_fall_back_hour_products_are_skipped_with_a_message(tmp_path):
     s, logs = Session(Resp(200, HEAD)), []
-    assert F.update_products([local(2026, 10, 25, 2, 15)], datetime(2026, 10, 25, 0, 40, tzinfo=UTC), "u", "p", tmp_path, s, log=logs.append) == 0
+    assert F.update_products([local(2026, 10, 25, 2, 15)], datetime(2026, 10, 25, 0, 40, tzinfo=UTC), "u", "p", tmp_path, s, log=logs.append, trades_dir=tmp_path / "t") == 0
     assert s.calls == [] and "秋季回拨" in logs[0]

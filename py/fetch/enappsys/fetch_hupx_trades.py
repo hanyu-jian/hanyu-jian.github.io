@@ -11,11 +11,15 @@ HUPX 日内连续交易（QH 产品）成交 → 每个产品「交割前 90~60 
 
 计算：产品 D（交割开始，当地时间，如 16:00）→ 窗口 [D−90 分钟, D−60 分钟)（左闭右开，按真实时间）：
     VWAP = Σ(成交价 × 每笔量) / Σ(每笔量)；窗口内没有成交 -> VWAP 留空。
-    一个产品同一时刻只有窗口正在进行的约两个产品需要更新；窗口结束后再抓一次就定稿（Final = true），之后不再请求。
+    窗口随时可以换（改 WIN_FROM / WIN_TO，或用 data/hupx_id/trades 里的逐笔成交重算，不用再请求接口）。
+    同时把这个产品的**逐笔成交**原样存下来：从窗口开始（D−90）一直抓到交割开始后 2 分钟（成交已全部结束）才定稿
+    （Final = true），之后不再请求；定稿前每轮覆盖。
 
-输出：data/hupx_id/vwap/<交割日年>/<交割日>.csv，每个交割日一个文件，每个产品一行（最多 100 行）。
+输出一：data/hupx_id/vwap/<交割日年>/<交割日>.csv，每个交割日一个文件，每个产品一行（最多 100 行）。
   列：Delivery start（带偏移的 ISO 时间）、Settlement period、Window start、Window end、VWAP [EUR/MWh]、
       Window volume [MW]、Window trades、Product volume [MW]、Product trades、Final、Updated (UTC)
+输出二：data/hupx_id/trades/<交割日年>/<交割日>.csv.gz（gzip 压缩，一天约 100~300 KB），每笔成交一行：
+  Delivery start、Trade time (UTC)、Price [EUR/MWh]、Volume [MW]（每笔量 = 累计量相邻两行之差）。
   夏令时：春季那天只有 92 个产品，秋季回拨那天 100 个（02:00~02:59 出现两遍，接口按「当地时间」查询分不出是哪一遍，
   这 8 个产品跳过并在日志里说明）。成交时间戳是没有偏移的当地时间，回拨那天按行的先后顺序判定第一遍 / 第二遍。
 
@@ -27,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gzip
 import io
 import os
 import sys
@@ -42,8 +47,10 @@ CODE = "hu/elec/hupx/tradeevo/download"
 TZ = ZoneInfo("Europe/Budapest")
 UTC = timezone.utc
 OUT_DIR = Path("data/hupx_id/vwap")
+TRADES_DIR = Path("data/hupx_id/trades")
+TRADE_COLUMNS = ["Delivery start", "Trade time (UTC)", "Price [EUR/MWh]", "Volume [MW]"]
 WIN_FROM, WIN_TO = timedelta(minutes=90), timedelta(minutes=60)      # 窗口 = [D−90, D−60)
-GRACE = timedelta(minutes=2)                                         # 窗口结束后再抓一轮（成交上报有延迟），然后定稿
+GRACE = timedelta(minutes=2)                                         # 交割开始后再抓一轮（成交上报有延迟），然后定稿
 COLUMNS = ["Delivery start", "Settlement period", "Window start", "Window end", "VWAP [EUR/MWh]", "Window volume [MW]",
            "Window trades", "Product volume [MW]", "Product trades", "Final", "Updated (UTC)"]
 
@@ -81,13 +88,13 @@ def products_of_day(day: date) -> list[datetime]:
 
 
 def open_products(now: datetime) -> list[datetime]:
-    """窗口正在进行（或刚结束、还要再抓一轮定稿）的产品：D−90 <= 现在 < D−60+GRACE。"""
+    """还没定稿的产品：窗口已开始、交割开始后不到 GRACE：D−90 <= 现在 < D+GRACE。"""
     now = now.astimezone(UTC)
-    first = now + WIN_TO - GRACE                       # D > 现在 + 60 − GRACE
+    first = now - GRACE
     t = datetime.fromtimestamp((int(first.timestamp()) // 900) * 900, UTC)
     out = []
     while t <= now + WIN_FROM:
-        if t - WIN_FROM <= now < t - WIN_TO + GRACE:
+        if t - WIN_FROM <= now < t + GRACE:
             out.append(t)
         t += timedelta(minutes=15)
     return out
@@ -146,7 +153,7 @@ def summarize(d_utc: datetime, trades, now: datetime) -> dict:
         "VWAP [EUR/MWh]": "" if vwap is None else f"{vwap:.4f}",
         "Window volume [MW]": f"{vol:.1f}", "Window trades": len(w),
         "Product volume [MW]": f"{sum(t[2] for t in trades):.1f}", "Product trades": len(trades),
-        "Final": "true" if now >= hi + GRACE else "false",           # 窗口结束后抓到的这一轮就是定稿
+        "Final": "true" if now >= d_utc + GRACE else "false",         # 交割开始后抓到的这一轮就是定稿（逐笔成交也已完整）
         "Updated (UTC)": now.strftime("%Y-%m-%d %H:%M:%S"),
     }
 
@@ -175,6 +182,61 @@ def write_day(path: Path, rows: dict[str, dict]) -> None:
     tmp.replace(path)                                           # 整个文件写完才换上
 
 
+def trades_file(d_utc: datetime, trades_dir: Path = TRADES_DIR) -> Path:
+    d = d_utc.astimezone(TZ).date()
+    return trades_dir / str(d.year) / f"{d.isoformat()}.csv.gz"
+
+
+def read_trades(path: Path) -> dict[str, list[list[str]]]:
+    """{Delivery start: [[时间, 价, 量], ...]}（文本原样，读写不改数）。"""
+    if not path.exists():
+        return {}
+    out: dict[str, list[list[str]]] = {}
+    with gzip.open(path, "rt", newline="", encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            out.setdefault(r["Delivery start"], []).append([r["Trade time (UTC)"], r["Price [EUR/MWh]"], r["Volume [MW]"]])
+    return out
+
+
+def write_trades(path: Path, by_product: dict[str, list[list[str]]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".part")
+    with gzip.open(tmp, "wt", newline="", encoding="utf-8", compresslevel=6) as f:
+        w = csv.writer(f, lineterminator="\n")
+        w.writerow(TRADE_COLUMNS)
+        for k in sorted(by_product, key=lambda k: datetime.fromisoformat(k).astimezone(UTC)):
+            for t in by_product[k]:
+                w.writerow([k, *t])
+    tmp.replace(path)
+
+
+def trade_rows(trades) -> list[list[str]]:
+    return [[t[0].strftime("%Y-%m-%dT%H:%M:%SZ"), f"{t[1]:g}", f"{t[2]:g}"] for t in trades]
+
+
+class DayBuffer:
+    """同一个交割日的 VWAP 行和逐笔成交先攒在内存里，换天 / 结束时一起写盘（补历史时避免每个产品都重写整天的压缩文件）。"""
+
+    def __init__(self, out_dir: Path, trades_dir: Path):
+        self.out_dir, self.trades_dir = out_dir, trades_dir
+        self.cur = None            # (vwap_path, trades_path, rows, trades)
+        self.dirty = False
+
+    def load(self, d_utc: datetime):
+        vp, tp = day_file(d_utc, self.out_dir), trades_file(d_utc, self.trades_dir)
+        if self.cur is None or self.cur[0] != vp:
+            self.flush()
+            self.cur = (vp, tp, read_day(vp), read_trades(tp))
+        return self.cur[2], self.cur[3]
+
+    def flush(self):
+        if self.cur and self.dirty:
+            vp, tp, rows, trades = self.cur
+            write_trades(tp, trades)                         # 先写逐笔，再写 VWAP 行：中途断了，没写 VWAP 行的产品下次会重抓
+            write_day(vp, rows)
+        self.dirty = False
+
+
 # ───────────── 主流程 ─────────────
 def credentials():
     user, secret = os.environ.get("ENAPPSYS_USER"), os.environ.get("ENAPPSYS_PASS") or os.environ.get("ENAPPSYS_SECRET")
@@ -184,34 +246,39 @@ def credentials():
 
 
 def update_products(products, now: datetime, user: str, secret: str, out_dir: Path = OUT_DIR, session=requests,
-                    pause: float = 0.0, log=print) -> int:
-    """抓这些产品、算窗口 VWAP、写进各交割日文件；返回写入（新增或变化）的产品数。已定稿的跳过。"""
+                    pause: float = 0.0, log=print, trades_dir: Path = TRADES_DIR) -> int:
+    """抓这些产品、算窗口 VWAP、存逐笔成交、写进各交割日文件；返回新增或变化的产品数。已定稿的跳过。"""
     changed = 0
-    for d in products:
-        if is_ambiguous(d.astimezone(TZ).replace(tzinfo=None)):
-            log(f"跳过 {d.astimezone(TZ):%Y-%m-%d %H:%M}：秋季回拨重复的那一小时，接口按当地时间查询分不出是哪一遍")
-            continue
-        path = day_file(d, out_dir)
-        rows = read_day(path)
-        key = d.astimezone(TZ).isoformat()
-        if rows.get(key, {}).get("Final") == "true":
-            continue
-        try:
-            trades = parse_qh_trades(fetch_csv(d, user, secret, session))
-        except FetchError as e:
-            log(f"{d.astimezone(TZ):%Y-%m-%d %H:%M}：{e}")
-            continue
-        row = summarize(d, trades, now)
-        old = rows.get(key)
-        if old and all(str(old.get(c, "")) == str(row[c]) for c in COLUMNS if c != "Updated (UTC)"):
-            continue                                           # 没变化：不改文件，也就不会触发同步
-        rows[key] = {c: row[c] for c in COLUMNS}
-        write_day(path, rows)
-        changed += 1
-        log(f"{row['Delivery start']} period {row['Settlement period']}: VWAP {row['VWAP [EUR/MWh]'] or '-'} "
-            f"({row['Window trades']} trades, {row['Window volume [MW]']} MW){' final' if row['Final'] == 'true' else ''}")
-        if pause:
-            time.sleep(pause)
+    buf = DayBuffer(out_dir, trades_dir)
+    try:
+        for d in products:
+            if is_ambiguous(d.astimezone(TZ).replace(tzinfo=None)):
+                log(f"跳过 {d.astimezone(TZ):%Y-%m-%d %H:%M}：秋季回拨重复的那一小时，接口按当地时间查询分不出是哪一遍")
+                continue
+            rows, by_product = buf.load(d)
+            key = d.astimezone(TZ).isoformat()
+            if rows.get(key, {}).get("Final") == "true" and key in by_product:
+                continue
+            try:
+                trades = parse_qh_trades(fetch_csv(d, user, secret, session))
+            except FetchError as e:
+                log(f"{d.astimezone(TZ):%Y-%m-%d %H:%M}：{e}")
+                continue
+            row = summarize(d, trades, now)
+            raw = trade_rows(trades)
+            old = rows.get(key)
+            if old and by_product.get(key) == raw and all(str(old.get(c, "")) == str(row[c]) for c in COLUMNS if c != "Updated (UTC)"):
+                continue                                       # 没变化：不改文件，也就不会触发同步
+            rows[key] = {c: row[c] for c in COLUMNS}
+            by_product[key] = raw
+            buf.dirty = True
+            changed += 1
+            log(f"{row['Delivery start']} period {row['Settlement period']}: VWAP {row['VWAP [EUR/MWh]'] or '-'} "
+                f"({row['Window trades']} trades, {row['Window volume [MW]']} MW; {len(raw)} stored){' final' if row['Final'] == 'true' else ''}")
+            if pause:
+                time.sleep(pause)
+    finally:
+        buf.flush()
     return changed
 
 
@@ -220,6 +287,7 @@ def main(argv=None):
     ap.add_argument("--start", help="补历史：第一个交割日 YYYY-MM-DD")
     ap.add_argument("--end", help="补历史：最后一个交割日（含），缺省 = --start")
     ap.add_argument("--out-dir", type=Path, default=OUT_DIR)
+    ap.add_argument("--trades-dir", type=Path, default=TRADES_DIR)
     ap.add_argument("--pause", type=float, default=0.3, help="补历史时每个请求之间等几秒（默认 %(default)s）")
     a = ap.parse_args(argv)
     user, secret = credentials()
@@ -229,13 +297,13 @@ def main(argv=None):
         d1 = date.fromisoformat(a.end) if a.end else d0
         products = []
         while d0 <= d1:
-            products += [p for p in products_of_day(d0) if now >= p - WIN_TO]       # 窗口还没结束的留给常驻程序
+            products += [p for p in products_of_day(d0) if now >= p + GRACE]        # 还没交割完的留给常驻程序
             d0 += timedelta(days=1)
         print(f"补历史：{len(products)} 个产品")
-        update_products(products, now, user, secret, a.out_dir, pause=a.pause)
+        update_products(products, now, user, secret, a.out_dir, pause=a.pause, trades_dir=a.trades_dir)
     else:
         products = open_products(now)
-        update_products(products, now, user, secret, a.out_dir)
+        update_products(products, now, user, secret, a.out_dir, trades_dir=a.trades_dir)
     return 0
 
 

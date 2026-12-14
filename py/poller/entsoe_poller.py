@@ -12,6 +12,11 @@
     afrr        aFRR 容量         每小时                          POLL_AFRR_MIN
     capacity    装机容量          每月 1 号 05:00 UTC 之后一次
     weather     云量预报（Open-Meteo，不需要 token）   每 6 小时    POLL_WEATHER_MIN（写 data/weather/，同步到 R2 的 weather/）
+    enappsys    EnAppSys：HUPX IDA1/2/3 + ID3 价格      每 6 小时    POLL_ENAPPSYS_MIN（写 data/enappsys/，同步到 R2 的 enappsys/；要 ENAPPSYS_USER / ENAPPSYS_PASS）
+    mavir       MAVIR 不平衡（系统方向）                 每 6 小时    POLL_MAVIR_MIN（写 data/mavir/，同步到 R2 的 mavir/；MAVIR 本身晚几天才有数据）
+    combined    HU 15 分钟整合表（日前价 / ID3 / 不平衡价 / 系统方向）  不单独定时：imbalance、enappsys、mavir 任一成功后紧接着重建
+                写 data/combined/HU_<年>.csv（同步到 R2 eu-market-data 的 combined/，给同事读），并把 /ops/imbalance 页面用的三列 + 系统方向
+                写 data/market/prices_HU_<年>.csv（精简价格表），同步到 R2 eu-market-data 的 market/，Worker 先读这里
     full_sync   完整同步（含很大、前端不读的 15 分钟发电文件）   每天 03:30 UTC 之后一次
 
 环境变量：ENTSOE_TOKEN（云量不用它，但程序启动时仍要求设置）；可选 OPEN_METEO_API_KEY（有付费 key 才设）；R2_ACCOUNT_ID、R2_MARKET_ACCESS_KEY_ID、R2_MARKET_SECRET_ACCESS_KEY、R2_MARKET_BUCKET（同 sync_to_r2.py）。
@@ -41,8 +46,8 @@ sys.path.insert(0, str(ROOT / "py" / "fetch" / "entsoe"))
 BRUSSELS = ZoneInfo("Europe/Brussels")
 DATA = Path("data")
 SUBDIR = "entsoe"
-SYNC_SUBDIRS = (SUBDIR, "weather")      # 会同步到 R2 的目录（fx 汇率由别处维护，这里只读）
-PULL_SUBDIRS = (SUBDIR, "fx", "weather")
+SYNC_SUBDIRS = (SUBDIR, "weather", "enappsys", "mavir", "combined", "market")      # 会同步到 R2 的目录（fx 汇率由别处维护，这里只读）
+PULL_SUBDIRS = (SUBDIR, "fx", "weather", "enappsys", "mavir")      # combined 是输出，每次重建，不用拉
 STATUS = DATA / "poller_status.json"
 JOB_TIMEOUT = 40 * 60          # 单个抓取任务最长 40 分钟
 AFRR_COUNTRIES = ["RO", "HU", "DE", "BG", "GR"]
@@ -64,7 +69,12 @@ JOBS: dict[str, list[list[str]]] = {
     "afrr": [[PY, "py/fetch/entsoe/fetch_afrr_capacity.py", "--country", c] for c in AFRR_COUNTRIES],
     "capacity": [[PY, "py/fetch/entsoe/fetch_capacity.py"]],
     "weather": [[PY, "py/fetch/weather/fetch_cloud.py"]],
+    "enappsys": [[PY, "py/fetch/enappsys/fetch_enappsys_ida.py"], [PY, "py/fetch/enappsys/fetch_enappsys_id3.py"]],     # 默认回看 3 天、抓到明天
+    "mavir": [[PY, "py/fetch/mavir/fetch_mavir_imbalance.py"]],                                                         # 默认回看 30 天，已有的日子不重抓
+    "combined": [[PY, "py/build/build_hu_combined.py", "--out", "data/combined"],
+                 [PY, "py/build/upload_prices_to_r2.py", "--src", "data/combined", "--out-dir", "data/market"]],     # 页面用的精简价格表，写 data/market/，同步到 R2 的 market/
 }
+COMBINED_AFTER = ("imbalance", "enappsys", "mavir")   # 这些任务任何一个成功，就紧接着重建整合表（页面价格表）
 
 
 def env_int(name: str, default: int) -> int:
@@ -82,6 +92,8 @@ def intervals() -> dict[str, int]:
         "price_idle": env_int("POLL_PRICE_IDLE_MIN", 60),
         "afrr": env_int("POLL_AFRR_MIN", 60),
         "weather": env_int("POLL_WEATHER_MIN", 360),
+        "enappsys": env_int("POLL_ENAPPSYS_MIN", 360),
+        "mavir": env_int("POLL_MAVIR_MIN", 360),
     }
 
 
@@ -106,6 +118,10 @@ def due_jobs(now: datetime, last: dict[str, datetime], iv: dict[str, int] | None
         out.append("afrr")
     if older_than("weather", iv.get("weather", 360)):
         out.append("weather")
+    if older_than("enappsys", iv.get("enappsys", 360)):
+        out.append("enappsys")
+    if older_than("mavir", iv.get("mavir", 360)):
+        out.append("mavir")
     utc = now.astimezone(timezone.utc)
     # 每月一次（1 号 05:00 UTC 以后，本月还没跑过）
     if utc.day == 1 and utc.hour >= 5 and (last.get("capacity") is None or last["capacity"].astimezone(timezone.utc).strftime("%Y-%m") != utc.strftime("%Y-%m")):
@@ -151,6 +167,9 @@ def run_job(job: str) -> bool:
     if job == "afrr" and not (ROOT / "data" / "fx" / "MNB.csv").exists():
         log("没有 data/fx/MNB.csv（汇率），跳过罗马尼亚（RON→EUR 要用它）的 aFRR；其他国家照常")
         cmds = [c for c in cmds if c[-1] != "RO"]
+    if job in ("enappsys",) and not (os.environ.get("ENAPPSYS_USER") and (os.environ.get("ENAPPSYS_PASS") or os.environ.get("ENAPPSYS_SECRET"))):
+        log("没有设置 ENAPPSYS_USER / ENAPPSYS_PASS，跳过 EnAppSys")
+        return False
     return all([run_cmd(c) for c in cmds])
 
 
@@ -186,9 +205,15 @@ def sync_to_r2(s3, bucket: str, since: float | None, full: bool) -> bool:
 def cycle(jobs: list[str], s3, bucket: str, status: dict) -> None:
     started = time.time()
     ran = [j for j in jobs if j != "full_sync"]
+    ok_jobs = set()
     for j in ran:
         ok = run_job(j)
         update_status(status, j, ok)
+        if ok:
+            ok_jobs.add(j)
+    if "combined" not in ran and ok_jobs & set(COMBINED_AFTER):         # 价格 / 系统方向有新数据：马上重建整合表和页面价格表
+        ran.append("combined")
+        update_status(status, "combined", run_job("combined"))
     if ran:
         try:
             import entsoe_store as store

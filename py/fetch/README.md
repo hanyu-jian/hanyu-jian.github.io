@@ -18,19 +18,15 @@ R2 的对象键 = 服务器 `data/` 下的相对路径（例如 `entsoe/price/HU
 | aFRR 容量 | ENTSO-E A81 / B95，RO HU DE BG GR | `entsoe/afrr/<国家>/<up\|down>/{hourly,15min}/` | 今天 −3 天 → 明天 | 每小时 | `entsoe/fetch_afrr_capacity.py --country <国家>` |
 | 装机容量 | ENTSO-E A68 | `entsoe/capacity/capacity.csv` | 当前年 | 每月 1 号 05:00 UTC 后一次 | `entsoe/fetch_capacity.py` |
 | 云量预报 | Open-Meteo：Previous Runs API（day1）+ Historical Forecast API（hist），模型 ifs025 / arpege_europe / icon_eu | `weather/cloud_<模型>_<day1\|hist>.csv`、`weather/models.json`；`avg` 是三个模型的平均，由脚本生成 | 最近 4 天 → 今天（已有数据更旧时从末尾补起） | 每 6 小时 | `weather/fetch_cloud.py`，再 `build/average_cloud_models.py` |
+| HUPX IDA1/2/3、ID3 | EnAppSys（Montel），需要 `ENAPPSYS_USER` / `ENAPPSYS_PASS` | `enappsys/{IDA,ID3}/HU_<年>.csv` | 最近 3 天 → 明天 | 每 6 小时 | `enappsys/fetch_enappsys_ida.py`、`fetch_enappsys_id3.py` |
+| MAVIR 不平衡价（系统方向） | MAVIR | `mavir/imbalance/HU_<年>.csv` | 最近 30 天内尚未入库的数据日（MAVIR 晚几天才发布） | 每 6 小时 | `mavir/fetch_mavir_imbalance.py` |
+| HU 15 分钟整合表 | 上面的日前价 / ID3 / 不平衡价 / 系统方向 | `combined/HU_<年>.csv`（给同事读）、`market/prices_HU_<年>.csv`（页面价格表） | 全部年份重建 | `imbalance`、`enappsys`、`mavir` 任一成功后紧接着 | `build/build_hu_combined.py`，再 `build/upload_prices_to_r2.py` |
 | 全量核对 | —— | 服务器本地全部文件 ↔ R2 | 全部文件（含 `generation/*/15min`） | 每天 03:30 UTC 后一次 | `tools/sync_to_r2.py` |
 
 - 每个 ENTSO-E 目录下另有 `manifest.json` 和 `wide/` 宽表缓存，每个周期更新。
 - `generation/*/15min`（分技术发电，每国家每年约 30 MB）平时不同步，只在每天的全量核对里上传。
 - 每次都重抓最近几天并覆盖，事后修正的数值也会更新；服务器停机超过回看天数要手动补（第 3 节）。
 - `fx/MNB.csv`（MNB 汇率，RO 的 aFRR 价格 RON → EUR 用）只在 R2 / 服务器上读取，没有自动抓取。
-
-### 还在 GitHub Actions 里的数据源
-
-| 数据 | 数据源 | 存储 | 更新范围 | 频率 | 脚本 |
-|---|---|---|---|---|---|
-| HUPX IDA1/2/3、ID3 | EnAppSys（Montel） | 仓库 `data/enappsys/{IDA,ID3}/HU_<年>.csv`（不在 R2） | 最近 3 天 → 明天 | 每天 07:40 UTC | `enappsys/fetch_enappsys_ida.py`、`fetch_enappsys_id3.py` |
-| MAVIR 不平衡价 | MAVIR | 仓库 `data/mavir/imbalance/HU_<年>.csv`（不在 R2） | 最近 30 天内尚未入库的数据日 | 每天 09:20 UTC | `mavir/fetch_mavir_imbalance.py` |
 
 ## 2. 配置（服务器 `deploy/.env`）
 
@@ -39,7 +35,8 @@ R2 的对象键 = 服务器 `data/` 下的相对路径（例如 `entsoe/price/HU
 | `ENTSOE_TOKEN` | 必填 | ENTSO-E token |
 | `R2_ACCOUNT_ID` / `R2_MARKET_ACCESS_KEY_ID` / `R2_MARKET_SECRET_ACCESS_KEY` / `R2_MARKET_BUCKET` | 必填 | R2 读写 |
 | `DATA_DIR` | `/srv/entsoe-data` | 服务器上的数据目录 |
-| `POLL_IMBALANCE_MIN` / `POLL_GEN_LOAD_MIN` / `POLL_AFRR_MIN` / `POLL_WEATHER_MIN` | 15 / 30 / 60 / 360 | 各任务间隔（分钟） |
+| `POLL_IMBALANCE_MIN` / `POLL_GEN_LOAD_MIN` / `POLL_AFRR_MIN` / `POLL_WEATHER_MIN` / `POLL_ENAPPSYS_MIN` / `POLL_MAVIR_MIN` | 15 / 30 / 60 / 360 / 360 / 360 | 各任务间隔（分钟） |
+| `ENAPPSYS_USER` / `ENAPPSYS_PASS` | 必填（`enappsys` 任务用） | EnAppSys 账号 |
 | `POLL_PRICE_WINDOW_MIN` / `POLL_PRICE_IDLE_MIN` | 10 / 60 | 日前价在 / 不在 12:00–15:00（布鲁塞尔）的间隔 |
 | `ENTSOE_COUNTRY_WORKERS` / `ENTSOE_GEN_WORKERS` | 2 / 5 | ENTSO-E 并行数（被限流时调小） |
 | `OPEN_METEO_API_KEY` | 空 | 有 Open-Meteo 付费 key 才填；留空走免费接口 |
@@ -56,7 +53,7 @@ R2 的对象键 = 服务器 `data/` 下的相对路径（例如 `entsoe/price/HU
 docker compose -p market-poller -f deploy/docker-compose.yml logs -f --tail 50
 # 各任务上次运行（last_run）和上次完全成功（last_ok）；只有 last_run 没有 last_ok 说明在失败
 cat /srv/entsoe-data/poller_status.json
-# 手动跑指定任务并同步（任务：imbalance gen_load price afrr capacity weather full_sync）
+# 手动跑指定任务并同步（任务：imbalance gen_load price afrr capacity weather enappsys mavir full_sync）
 docker compose -p market-poller -f deploy/docker-compose.yml run --rm entsoe-poller python py/poller/entsoe_poller.py --once weather --no-pull
 # 补一段 ENTSO-E 数据（--start 必须给，否则从 2024-01-01 全量拉）
 docker compose -p market-poller -f deploy/docker-compose.yml run --rm entsoe-poller python py/fetch/entsoe/fetch_entsoe.py --mode gen_load --start 2026-12-07

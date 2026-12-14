@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "poller"))
 import entsoe_poller as P  # noqa: E402
 
-IV = {"imbalance": 15, "gen_load": 30, "price_window": 10, "price_idle": 60, "afrr": 60, "weather": 360}
+IV = {"imbalance": 15, "gen_load": 30, "price_window": 10, "price_idle": 60, "afrr": 60, "weather": 360, "enappsys": 360, "mavir": 360}
 UTC = timezone.utc
 
 
@@ -14,7 +14,7 @@ def at(s):                       # 'YYYY-MM-DD HH:MM' 当 UTC
 
 
 def all_recent(now, **over):     # 所有周期性任务刚跑过，每月 / 每天的任务今天也已经跑过
-    last = {k: now - timedelta(minutes=1) for k in ("imbalance", "gen_load", "price", "afrr", "weather")}
+    last = {k: now - timedelta(minutes=1) for k in ("imbalance", "gen_load", "price", "afrr", "weather", "enappsys", "mavir")}
     last["full_sync"] = now - timedelta(minutes=1)
     last["capacity"] = now - timedelta(minutes=1)
     last.update(over)
@@ -23,7 +23,7 @@ def all_recent(now, **over):     # 所有周期性任务刚跑过，每月 / 每
 
 def test_first_start_runs_everything_periodic():
     jobs = P.due_jobs(at("2026-12-09 10:00"), {}, IV)
-    assert {"imbalance", "gen_load", "price", "afrr", "weather", "full_sync"} <= set(jobs) and "capacity" not in jobs     # 9 号不跑装机容量
+    assert {"imbalance", "gen_load", "price", "afrr", "weather", "enappsys", "mavir", "full_sync"} <= set(jobs) and "capacity" not in jobs     # 9 号不跑装机容量
 
 
 def test_intervals_per_job():
@@ -64,14 +64,15 @@ def test_cycle_runs_jobs_then_syncs_only_changed_files(monkeypatch, tmp_path):
     monkeypatch.setattr(sync_to_r2, "sync", lambda s3, b, src, sub, **kw: (calls.append(("sync", kw["exclude"], kw["min_mtime"] is not None)), 0)[1])
     status = {}
     P.cycle(["imbalance", "afrr"], object(), "b", status)
-    assert [c for c in calls if c[0] == "job"] == [("job", "imbalance"), ("job", "afrr")]
+    assert [c for c in calls if c[0] == "job"] == [("job", "imbalance"), ("job", "afrr"), ("job", "combined")]     # 不平衡价成功 -> 紧接着重建整合表
     assert ("sync", P.BIG_EXCLUDE, True) in calls                  # 平时：排除大文件、只看刚改过的
-    assert ("sync", None, True) in calls                           # weather/ 目录也同步（没有大文件要排除）
+    assert ("sync", None, True) in calls                           # weather/ enappsys/ mavir/ combined/ 也同步（没有大文件要排除）
+    assert calls.count(("sync", None, True)) == len(P.SYNC_SUBDIRS) - 1
     assert status["imbalance"].get("last_ok") and "last_ok" not in status["afrr"] and status["afrr"]["last_run"]
     assert status["sync"]["last_ok"]
     calls.clear()
     P.cycle(["full_sync"], object(), "b", status)
-    assert calls == [("sync", None, False)] * 2                     # entsoe/ 和 weather/ 各一次；完整同步：不排除、核对全部文件；没有抓取任务就不更新清单
+    assert calls == [("sync", None, False)] * len(P.SYNC_SUBDIRS)    # 每个目录各一次；完整同步：不排除、核对全部文件；没有抓取任务就不更新清单
     assert status["full_sync"]["last_ok"]
 
 
@@ -114,3 +115,47 @@ def test_weather_every_six_hours():
 def test_weather_job_runs_fetch_script_and_is_synced_and_pulled():
     assert P.JOBS["weather"] == [[P.PY, "py/fetch/weather/fetch_cloud.py"]]
     assert "weather" in P.SYNC_SUBDIRS and "weather" in P.PULL_SUBDIRS
+
+
+def test_combined_follows_imbalance_enappsys_mavir_only_after_success(monkeypatch, tmp_path):
+    import entsoe_store, sync_to_r2
+    monkeypatch.setattr(P, "STATUS", tmp_path / "status.json")
+    monkeypatch.setattr(entsoe_store, "write_manifest", lambda root: None)
+    monkeypatch.setattr(sync_to_r2, "sync", lambda *a, **k: 0)
+    ran = []
+    monkeypatch.setattr(P, "run_job", lambda j: (ran.append(j), j != "mavir")[1])
+    P.cycle(["mavir"], object(), "b", {})                           # 唯一的触发任务失败：不重建
+    assert ran == ["mavir"]
+    ran.clear(); status = {}
+    P.cycle(["enappsys", "mavir", "imbalance"], object(), "b", status)
+    assert ran == ["enappsys", "mavir", "imbalance", "combined"]    # 只重建一次，在最后
+    assert status["combined"]["last_ok"]
+    ran.clear()
+    P.cycle(["gen_load", "afrr"], object(), "b", {})                # 和价格无关的任务不触发
+    assert "combined" not in ran
+    ran.clear()
+    P.cycle(["combined"], object(), "b", {})                        # 手动 --once combined 不会重复跑
+    assert ran == ["combined"]
+
+
+def test_new_jobs_scripts_and_dirs():
+    assert [c[1] for c in P.JOBS["enappsys"]] == ["py/fetch/enappsys/fetch_enappsys_ida.py", "py/fetch/enappsys/fetch_enappsys_id3.py"]
+    assert P.JOBS["mavir"] == [[P.PY, "py/fetch/mavir/fetch_mavir_imbalance.py"]]
+    assert [c[1] for c in P.JOBS["combined"]] == ["py/build/build_hu_combined.py", "py/build/upload_prices_to_r2.py"]
+    assert {"enappsys", "mavir", "combined", "market"} <= set(P.SYNC_SUBDIRS) and {"enappsys", "mavir"} <= set(P.PULL_SUBDIRS) and "combined" not in P.PULL_SUBDIRS
+
+
+def test_enappsys_needs_credentials(monkeypatch):
+    cmds = []
+    monkeypatch.setattr(P, "run_cmd", lambda c: (cmds.append(c[1]), True)[1])
+    for k in ("ENAPPSYS_USER", "ENAPPSYS_PASS", "ENAPPSYS_SECRET"):
+        monkeypatch.delenv(k, raising=False)
+    assert P.run_job("enappsys") is False and cmds == []              # 没配账号：跳过，不去抓
+    monkeypatch.setenv("ENAPPSYS_USER", "u"); monkeypatch.setenv("ENAPPSYS_PASS", "p")
+    assert P.run_job("enappsys") is True and len(cmds) == 2
+
+
+def test_page_price_table_is_written_locally_and_synced_like_entsoe():
+    up = P.JOBS["combined"][1]
+    assert up[1] == "py/build/upload_prices_to_r2.py" and up[up.index("--out-dir") + 1] == "data/market"    # 不连第二个桶：写本地，再同步
+    assert "market" in P.SYNC_SUBDIRS

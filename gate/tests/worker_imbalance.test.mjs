@@ -20,10 +20,7 @@ const cols = ["Date", ...H.map((h) => `POA h${h} [W/m²]`), ...H.map((h) => `kWh
 const view = "﻿" + [cols.join(","), ...fx.index.map((t, i) => [t, ...H.map(() => ""), ...H.map((h) => num(fx.leads[h][i])), ...H.map(() => "")].join(","))].join("\n") + "\n";
 const theo = "Date,POA avg [W/m²],Theoretical production [MWh],Theoretical production [kWh]\n" + fx.index.map((t, i) => (fx.AH[i] === null ? null : `${t},0,0,${fx.AH[i]}`)).filter(Boolean).join("\n") + "\n";
 const da = "Date,I,J,K,L,M,N\n" + fx.index.map((t, i) => (fx.I[i] === null ? null : `${t},${fx.I[i]},,,,,`)).filter(Boolean).join("\n") + "\n";
-// hu-market-data 的整合表：Date 没有秒，列很多，按列名取；故意把三列打乱顺序并混入其它列
-const price = "Date,IDA1 Price (HUPX) (EUR/MWh),Imbalance Price (EUR/MWh),DA Price (EUR/MWh),System direction (MWh),ID3 Price (EUR/MWh)\n"
-  + fx.index.map((t, i) => `${t.slice(0, 16)},1,${num(fx.PI[i])},${num(fx.P[i])},9,${num(fx.AA[i])}`).join("\n") + "\n";
-// R2 里的价格表（build_combined.yml 上传的三列瘦身版，Worker 按列名取）
+// R2（eu-market-data）里的价格表（服务器抓取程序 combined 任务写的瘦身版，Worker 按列名取）
 const slimPrice = "Date,DA Price (EUR/MWh),ID3 Price (EUR/MWh),Imbalance Price (EUR/MWh)\n"
   + fx.index.map((t, i) => `${t.slice(0, 16)},${num(fx.P[i])},${num(fx.AA[i])},${num(fx.PI[i])}`).join("\n") + "\n";
 const sdOf = (i) => (i % 3 === 0 ? "" : String(i % 2 ? -12.5 - i : 8.25 + i));          // 系统方向：有正、有负，每隔 3 行为空
@@ -32,17 +29,16 @@ const slimPriceSd = "Date,DA Price (EUR/MWh),ID3 Price (EUR/MWh),Imbalance Price
 let r2Prices = true, r2WithSd = false;
 const GH = {
   "hanyu-jian/vcom/data/production forecast/2026/15min/Putnok.csv": da,
-  "hanyu-jian/hu-market-data/HU_2026.csv": price,
 };
 const theoR2 = { "theoretical-production/putnok/15min/2026.csv": theo };            // 理论发电量来自 R2，不再读 vcom 仓库
-const env = { UST: { get: async (k) => (theoR2[k] !== undefined ? { text: async () => theoR2[k] } : k === "ust/view/2026-11/Putnok.csv" ? { text: async () => view } : k === "market/prices_HU_2025.csv" ? { text: async () => slimPrice } : k === "market/prices_HU_2026.csv" && r2Prices ? { text: async () => (r2WithSd ? slimPriceSd : slimPrice) } : null) }, GITHUB_TOKEN: "x" };
+const env = { UST: { get: async (k) => (theoR2[k] !== undefined ? { text: async () => theoR2[k] } : k === "ust/view/2026-11/Putnok.csv" ? { text: async () => view } : null) },
+  MARKET: { get: async (k) => (k === "market/prices_HU_2025.csv" ? { text: async () => slimPrice } : k === "market/prices_HU_2026.csv" && r2Prices ? { text: async () => (r2WithSd ? slimPriceSd : slimPrice) } : null) }, GITHUB_TOKEN: "x" };
 const okFetch = async (u) => {
   const m = String(u).match(/repos\/(.+?)\/contents\/(.+)$/);
   const p = decodeURIComponent(m[1] + "/" + m[2]);
   return GH[p] !== undefined ? { ok: true, status: 200, text: async () => GH[p] } : { ok: false, status: 404, text: async () => "" };
 };
-const priceRepoCalls = [];
-globalThis.fetch = async (u, init) => { if (String(u).includes("hu-market-data")) priceRepoCalls.push(String(u)); return okFetch(u, init); };
+globalThis.fetch = okFetch;
 const call = async (qs) => handleImbalance(new URL("https://x/ops/api/imbalance?" + qs), env);
 
 const TOL = 0.0101;
@@ -124,7 +120,6 @@ for (const L of H) {
     assert.ok(Math.abs(got - want) < 1e-9, `${mode} ${pct} ${d}`); checks++;
   }
 }
-assert.equal(priceRepoCalls.length, 0, "prices come from R2, the price repository is not touched");
 const okFetch2 = globalThis.fetch;
 const fromR2 = await (await call("site=Putnok&start=2026-11-02&end=2026-11-04&lead=60")).json();
 
@@ -137,29 +132,14 @@ const idxOf = new Map(fx.index.map((t, i) => [t.slice(0, 16), i]));
 withSd.t.forEach((t, k) => { const i = idxOf.get(t); const want = sdOf(i) === "" ? null : Number(sdOf(i)); assert.equal(withSd.SD[k], want, `SD at ${t}`); checks++; });
 assert.ok(withSd.SD.some((v) => v !== null && v > 0) && withSd.SD.some((v) => v !== null && v < 0), "the fixture has both signs");
 r2WithSd = false;
-// R2 里没有价格表 -> 退回 hu-market-data 仓库，结果和读 R2 完全一样
+// R2 里没有这一年的价格表 -> 502，提示由服务器抓取程序写；不退回任何旧来源（poa-forecast 的 market/、hu-market-data 仓库都不再更新）
 r2Prices = false;
-const fromRepo = await (await call("site=Putnok&start=2026-11-02&end=2026-11-04&lead=60")).json();
-assert.ok(priceRepoCalls.length > 0, "fallback reads the price repository");
-for (const k of ["t", "P", "AA", "PI", "H", "AH", "F"]) assert.deepEqual(fromRepo[k], fromR2[k], `R2 vs repository: ${k}`);
-assert.ok(fromRepo.SD.every((v) => v === 9), "the combined table in the repository has System direction (9 in the fixture)");
-
-// 两边都读不到 -> 502，提示两条路。GitHub 对没有权限的私有仓库返回 404，不能当成「没有数据」静默跳过
-for (const status of [403, 404]) {
-  globalThis.fetch = async (u, init) => (String(u).includes("hu-market-data") ? { ok: false, status, text: async () => "" } : okFetch2(u, init));
-  const r2 = await call("site=Putnok&start=2026-11-02&end=2026-11-04");
-  assert.equal(r2.status, 502, `price table ${status}`);
-  const msg = (await r2.json()).error; assert.match(msg, /market\/prices_HU_2026\.csv/); assert.match(msg, /hu-market-data/);
-}
-// PRICE_TOKEN 优先于 GITHUB_TOKEN，只用于价格仓库
-const auth = [];
-globalThis.fetch = async (u, init) => { auth.push([String(u).includes("hu-market-data"), init.headers.Authorization]); return okFetch2(u, init); };
-env.PRICE_TOKEN = "price-token";
-assert.equal((await call("site=Putnok&start=2026-11-02&end=2026-11-04")).status, 200);
-assert.ok(auth.filter(([isPrice]) => isPrice).every(([, h]) => h === "Bearer price-token"), "price repo uses PRICE_TOKEN");
-assert.ok(auth.filter(([isPrice]) => !isPrice).every(([, h]) => h === "Bearer x"), "other repos keep GITHUB_TOKEN");
-delete env.PRICE_TOKEN;
-globalThis.fetch = okFetch2; r2Prices = true;
+const missing = await call("site=Putnok&start=2026-11-02&end=2026-11-04");
+assert.equal(missing.status, 502);
+assert.match((await missing.json()).error, /market\/prices_HU_2026\.csv/);
+const noMarket = { ...env, MARKET: undefined };
+assert.equal((await handleImbalance(new URL("https://x/ops/api/imbalance?site=Putnok&start=2026-11-02&end=2026-11-04"), noMarket)).status, 502, "no MARKET binding -> 502, UST is not used for prices");
+r2Prices = true;
 // 有理论发电量、没有 DA 预测（2025 年：乙方的预测从 2026-01-02 才有）-> 没有时段（页面显示没有数据）
 theoR2["theoretical-production/putnok/15min/2025.csv"] = "Date,POA avg [W/m²],Theoretical production [MWh],Theoretical production [kWh]\n2025-06-15 12:00:00,0,0,500\n2025-06-15 12:15:00,0,0,520\n";
 const noDa = await (await call("site=Putnok&start=2025-06-15&end=2025-06-15&lead=60")).json();
@@ -168,4 +148,4 @@ delete theoR2["theoretical-production/putnok/15min/2025.csv"];
 // 校验
 for (const [qs, st] of [["site=Nope&start=2026-11-02", 400], ["site=Putnok&start=2026-01-01&end=2026-12-31", 400], ["site=Putnok&start=2026-11-05&end=2026-11-01", 400], ["site=Putnok&start=2026-11-02&lead=50", 400]])
   assert.equal((await call(qs)).status, st, qs);
-console.log(`全部通过（${checks} 项和 Python 结算脚本逐项一致：${slots} 个时段 × 16 档提前量 × {IDC 平仓, 留在不平衡} × 报量 100%/80%/50%；价格表优先读 R2、退回仓库结果一致、两边都读不到 -> 502、PRICE_TOKEN；参数校验）`);
+console.log(`全部通过（${checks} 项和 Python 结算脚本逐项一致：${slots} 个时段 × 16 档提前量 × {IDC 平仓, 留在不平衡} × 报量 100%/80%/50%；价格表只读 eu-market-data、没有时 502 且不退回旧来源；参数校验）`);

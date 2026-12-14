@@ -323,10 +323,10 @@ function getFilters() {
 
 async function loadData() {
     try {
-        // ID3 按年拆分：/data/enappsys/ID3/HU_<年>.csv，从 2024 起逐年读到今年，缺的年份跳过
+        // ID3 按年拆分：/r2/enappsys/ID3/HU_<年>.csv（R2，由 Worker 只读转发），从 2024 起逐年读到今年，缺的年份跳过
         const years = Array.from({ length: new Date().getFullYear() - 2023 }, (_, i) => 2024 + i);
         const texts = await Promise.all(years.map(y =>
-            fetch(`/data/enappsys/ID3/HU_${y}.csv`)
+            fetch(`/r2/enappsys/ID3/HU_${y}.csv`)
                 .then(r => r.ok ? r.text() : null)
                 .catch(() => null)
         ));
@@ -905,7 +905,7 @@ function idaPeriodKey(r, freq) {
 async function loadIdaData() {
     const years = Array.from({ length: new Date().getFullYear() - 2023 }, (_, i) => 2024 + i);
     const texts = await Promise.all(years.map(y =>
-        fetch(`/data/enappsys/IDA/HU_${y}.csv`).then(r => r.ok ? r.text() : null).catch(() => null)));
+        fetch(`/r2/enappsys/IDA/HU_${y}.csv`).then(r => r.ok ? r.text() : null).catch(() => null)));
     idaRows = [];
     texts.filter(Boolean).forEach(t => {
         const lines = t.trim().split(/\r?\n/);

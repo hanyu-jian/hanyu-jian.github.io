@@ -44,7 +44,7 @@ data/          仓库里只有 enappsys、fx、mavir；entsoe/ 和 weather/ 只�
   fx/MNB.csv  匈牙利央行汇率（HUF per EUR / RON / PLN，工作日）
   weather/   云量预报（Open-Meteo，Budapest 本地时间，每小时一行）：cloud_<模型>_<day1|hist>.csv（模型 = ifs025 / arpege_europe / icon_eu / avg），models.json 列出模型、云层和日期范围；列 <层>_<west|east>
   mavir/imbalance/HU_<年>.csv  MAVIR System direction（及 10 月起的 preliminary 全部列），15 分钟；由服务器抓取程序的 `mavir` 任务更新（服务器 `data/mavir/` 和 R2 `mavir/`）；文件按天从 MAVIR 的 Liferay 目录取（`Pos_ImbalancePrice_ENG_preliminary_<数据日>_<发布日>.xlsx`），目录号会换（10 月的在 `358398864`，11 月起在 `360748237`），脚本依次试 `fetch_mavir_imbalance.py` 里 `FOLDERS` 列表里的目录（最新的在前），MAVIR 再换目录时在列表最前面加一个目录号即可
-  （HU 整合表不放在本仓库：由服务器抓取程序的 `combined` 任务用 `py/build/build_hu_combined.py` 生成，写 R2 `eu-market-data` 的 `combined/HU_<年>.csv`；同事用只授权 `eu-market-data` 的 R2 只读令牌读取，见「服务器抓取程序」一节。旧的 `build_combined.yml` 和私有仓库 `hu-market-data` 不再更新。）
+  （HU 整合表不放在本仓库：由服务器抓取程序的 `combined` 任务用 `py/build/build_hu_combined.py` 生成，写 R2 `eu-market-data` 的 `combined/HU_<年>.csv`；同事可以用只授权 `eu-market-data` 的 R2 只读令牌读取，见「服务器抓取程序」一节；也可以继续用 GitHub contents API 读私有仓库 `hu-market-data` 的 `HU_<年>.csv`（文件名不变）：`.github/workflows/publish_hu_combined.yml` 每天 10:30 UTC 把 R2 里最新的整合表原样复制过去（需要 Actions 密钥 `DATA_REPO_TOKEN` 和 `R2_*`，手动 Run workflow 可立刻更新；整合表本身仍由服务器计算，这个 workflow 不计算）。）
 ```
 
 | 目录 | 内容 | 单位 |

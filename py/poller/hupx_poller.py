@@ -38,7 +38,7 @@ def one_round(s3, bucket: str, user: str, secret: str, now: datetime | None = No
     """更新一轮：抓窗口开着的产品，有变化就把刚改过的文件同步到 R2。返回变化的产品数。"""
     now = now or datetime.now(timezone.utc)
     started = time.time()
-    n = F.update_products(F.open_products(now), now, user, secret, F.OUT_DIR, log=log)
+    n = F.update_products(F.open_products(now), now, user, secret, F.OUT_DIR, log=log, trades_dir=F.TRADES_DIR)
     if n:
         sync = sync or T.sync
         try:

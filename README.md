@@ -100,10 +100,11 @@ docker compose -p market-poller -f deploy/docker-compose.yml logs -f
 #### HUPX 日内连续（QH）成交：交割前 90~60 分钟的成交量加权均价
 
 独立的常驻容器 `hupx-poller`（`py/poller/hupx_poller.py`，和 ENTSO-E 抓取程序分开，免得被它里面几分钟的发电 / 不平衡价任务拖慢）。
-每分钟用 EnAppSys 的成交下载接口（`apxdownload`，`code=hu/elec/hupx/tradeevo/download`，`start=end=<交割开始 YYYYMMDDHHMM 当地时间>`）更新**窗口正在进行**的产品（任何时刻约 2~3 个），窗口结束后再抓一轮定稿，之后不再请求。
+每分钟用 EnAppSys 的成交下载接口（`apxdownload`，`code=hu/elec/hupx/tradeevo/download`，`start=end=<交割开始 YYYYMMDDHHMM 当地时间>`）更新**还没定稿**的产品（窗口开始 D−90 到交割开始后 2 分钟，任何时刻约 7 个），之后不再请求。
 
 - 规则：产品开始时间 D（当地时间，如 16:00 = settlement period 65）→ 窗口 `[D−90 分钟, D−60 分钟)`，左闭右开；VWAP = Σ(价格 × 每笔量) / Σ(每笔量)。**QH VOLUME 是累计量**，每笔量 = 相邻两行之差；窗口内没有成交则 VWAP 留空。只用 QH PRICE / QH VOLUME，HR（小时产品）列丢掉。
-- 输出：`data/hupx_id/vwap/<交割日年>/<交割日>.csv`，同步到 R2 `eu-market-data` 的 `hupx_id/`；每个产品一行，列见脚本文件头；`Final = true` 表示这个产品已定稿。
+- 输出：`data/hupx_id/vwap/<交割日年>/<交割日>.csv`，同步到 R2 `eu-market-data` 的 `hupx_id/`；每个产品一行，列见脚本文件头；`Final = true` 表示这个产品已定稿（交割开始后 2 分钟，逐笔成交已完整）。
+- 逐笔成交：`data/hupx_id/trades/<交割日年>/<交割日>.csv.gz`（gzip，一天约 100~300 KB，全年压缩后约 60~100 MB），列 `Delivery start, Trade time (UTC), Price [EUR/MWh], Volume [MW]`。以后要换窗口（如 135~75 分钟）直接用它重算，不用再请求接口；换窗口只需改脚本里的 `WIN_FROM` / `WIN_TO`。
 - 夏令时：春季 92 个产品、秋季 100 个；秋季回拨那天 02:00~02:59 重复的一小时，接口按当地时间查询分不出是哪一遍，这 8 个产品跳过（日志里有说明）。
 - 凭证用 `.env` 里已有的 `ENAPPSYS_USER` / `ENAPPSYS_PASS`；下载地址里带密码，所以日志和报错里**不输出地址**，只记异常类型。
 - 启动：`docker compose -p market-poller up -d --build`（会同时起 `hupx-poller`）；补历史：`docker compose -p market-poller run --rm hupx-poller python py/fetch/enappsys/fetch_hupx_trades.py --start 2026-12-01 --end 2026-12-03`（每个产品一次请求，默认每次间隔 0.3 秒；先小范围试）。

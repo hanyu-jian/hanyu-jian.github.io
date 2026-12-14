@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """
-把匈牙利（HU）15 分钟数据整合成一张表，供同事通过 GitHub contents API 取用。
-  表放在只含这一个文件的私有仓库 hanyu-jian/hu-market-data（由 build_combined.yml 推送），同事的
-  token 只授权那个仓库：
-  GET https://api.github.com/repos/hanyu-jian/hu-market-data/contents/HU_2026.csv
-  头：Authorization: Bearer <token>、Accept: application/vnd.github.raw+json
+把匈牙利（HU）15 分钟数据整合成一张表，供同事从 R2 取用。
+  由服务器抓取程序（py/poller/entsoe_poller.py 的 combined 任务）重建，同步到 R2 桶 eu-market-data 的 combined/HU_<年>.csv，
+  同事用只授权该桶的只读令牌读取。
 来源（都是已有文件，本脚本只读不抓）：
   data/enappsys/IDA/HU_<年>.csv   日前价、IDA1/2/3 价格与成交量、连续交易 QH 指标（原列名）
   data/enappsys/ID3/HU_<年>.csv   ID3 价格、成交量

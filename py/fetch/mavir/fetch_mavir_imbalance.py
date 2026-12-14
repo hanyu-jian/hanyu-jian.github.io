@@ -7,7 +7,7 @@ MAVIR 不平衡价格下载脚本 — Pos_ImbalancePrice_ENG_preliminary_<数据
     其余列保持 xlsx 原列名（Pos 与 Neg 价格相同，只取这一个文件）
 - 文件名里的发布日不固定（如 18 日 → 22 日，19 日 → 23 日），所以对每个缺失的数据日
   依次试 数据日+1 … +MAX_LAG 的发布日；拿不到就跳过，下次再试。
-- MAVIR 的文件放在 Liferay 的目录里，目录号会换（2026-10 的文件在 358398864，11 月起在 360748237），换了以后旧目录里就再也没有新文件。
+- MAVIR 的文件放在 Liferay 的目录里，目录号会换（2026-10 的文件在 358398864，11 月在 360748237，12 月起在 363908449），换了以后旧目录里就再也没有新文件。
   所以目录是一个列表（FOLDERS，最新的排前面），每个文件依次试每个目录；以后再换目录，在 FOLDERS 最前面加一行目录号即可。
   （临时试一个新目录也可以不改代码：运行时设环境变量 MAVIR_BASES，逗号分隔，目录号或完整地址都行，排在内置目录前面。）
 - 2026-01-01 … 09-30 只有 System direction [MWh] 一列（手工提供的数据），其余列留空；10-01 起为 preliminary 全部列
@@ -34,7 +34,7 @@ import pandas as pd
 import requests
 
 ROOT = "https://www.mavir.hu/documents/187408084/"
-FOLDERS = ["360748237", "358398864"]        # 最新的排前面：11 月起 → 10 月
+FOLDERS = ["363908449", "360748237", "358398864"]        # 最新的排前面：12 月起 → 11 月 → 10 月
 NAME = "Pos_ImbalancePrice_ENG_preliminary_{d}_{p}.xlsx"
 OUT_DIR = Path("data/mavir/imbalance")
 DATE_FMT = "%d/%m/%Y %H:%M"

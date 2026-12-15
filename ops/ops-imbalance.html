@@ -166,8 +166,8 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
           <div class="control-group" id="gMode"><label>Rest (not bid in DA)</label>
             <select id="mode" title="Close out in IDC: the rest is traded in the IDC with the rolling (UST) forecast. Leave in imbalance: the rest stays in imbalance."><option value="idc">Close out in IDC</option><option value="imb">Leave in imbalance</option></select></div>
           <div class="control-group"><label>IDC lead time</label><select id="lead"></select></div>
-          <div class="control-group"><label>IDC price: from (min ahead)</label><input type="text" inputmode="numeric" id="idcFrom" value="90" autocomplete="off" title="The IDC price of a product = volume-weighted average price of the HUPX continuous intraday trades made from this many to the next field's many minutes before the product starts (multiples of 5, up to 360)"></div>
-          <div class="control-group"><label>IDC price: to (min ahead)</label><input type="text" inputmode="numeric" id="idcTo" value="60" autocomplete="off"></div>
+          <div class="control-group"><label>IDC VWAP: from (min ahead)</label><input type="text" inputmode="numeric" id="idcFrom" value="90" autocomplete="off" title="The IDC VWAP of a product = volume-weighted average price of the HUPX continuous intraday trades made from this many to the next field's many minutes before the product starts (multiples of 5, up to 360)"></div>
+          <div class="control-group"><label>IDC VWAP: to (min ahead)</label><input type="text" inputmode="numeric" id="idcTo" value="60" autocomplete="off"></div>
           <div class="sec">Curtailment</div>
           <div class="control-group span2"><label>Curtail when DA price &le; (EUR/MWh)</label><input type="text" inputmode="decimal" id="thr" placeholder="off" autocomplete="off"></div>
         </div>
@@ -387,7 +387,7 @@ function init() {
   $("sumTo").onchange = () => { if (+$("sumFrom").value > +$("sumTo").value) $("sumFrom").value = $("sumTo").value; redrawSummary(); };
   $("pct").oninput = paint;
   $("idcFrom").onchange = $("idcTo").onchange = () => {
-    if (!idcWindowOk(+$("idcFrom").value, +$("idcTo").value)) { setStatus(`IDC price window: "from" and "to" must be multiples of 5 minutes, 0 ≤ to < from ≤ 360.`, true); return; }
+    if (!idcWindowOk(+$("idcFrom").value, +$("idcTo").value)) { setStatus(`IDC VWAP window: "from" and "to" must be multiples of 5 minutes, 0 ≤ to < from ≤ 360.`, true); return; }
     reloadIdc();
   };
   $("ddDay").onchange = () => pickDay($("ddDay").value || null);
@@ -489,7 +489,7 @@ async function loadIdc(year) {
       const r = await fetch(`/ops/api/idc-price?start=${a}&end=${b}&from=${from}&to=${to}`, { credentials: "same-origin" });
       if (r.status === 401) { location.href = "/ops/login?next=" + encodeURIComponent(location.pathname + location.search); throw new Error("Session expired"); }
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(`IDC price: ${j.error || r.status}`);
+      if (!r.ok) throw new Error(`IDC VWAP: ${j.error || r.status}`);
       j.t.forEach((t, i) => map.set(t, j.p[i]));
     }
   }));
@@ -501,7 +501,7 @@ const applyIdc = o => { o.AA = o.t.map(t => { const v = idcMap.get(t); return v 
 async function reloadIdc() {
   if (!dataYear) return;
   const seq = ++idcSeq, year = dataYear;
-  setStatus(`Loading IDC prices (${$("idcFrom").value}–${$("idcTo").value} min ahead)…`);
+  setStatus(`Loading IDC VWAP (${$("idcFrom").value}–${$("idcTo").value} min ahead)…`);
   try {
     await loadIdc(year);
     if (seq !== idcSeq) return;
@@ -563,7 +563,7 @@ function strategyText(p, mode, lead) {
   const on = cloudOn(), P = pc0(p), q = idPosVal(), dacc = daCcVal(), idcc = idCcVal(), dabc = pctOrNull("dabc"), ibc = pctOrNull("ibc");
   const src = $("ids").value === "hist" ? "latest" : "day-ahead";
   const rest = mode === "idc" ? `rest closed out in IDC (lead ${lead} min)` : "rest left in imbalance";
-  const win = idcWin(), idcP = `IDC price = HUPX trades ${win.from}–${win.to} min ahead`;
+  const win = idcWin(), idcP = `IDC VWAP = HUPX trades ${win.from}–${win.to} min ahead`;
   const idcN = (q == null ? rest : `IDC bid ${pc0(q)}% of the IDC volume (lead ${lead} min), the rest stays in imbalance`) + ` (${idcP})`;
   const parts = [`${P}% DA bid`, idcN];
   if (on && dacc != null && dabc != null) parts.push(`DA bid ${pc0(dabc)}% when day-ahead total cloud cover > ${dacc}% (${modelLabel()})`);

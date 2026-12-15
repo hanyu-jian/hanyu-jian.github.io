@@ -74,10 +74,8 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
 .term tbody tr.sel td { background: #f1f4ff; }
 .term tbody tr.now td { background: #fff4e0; }
 .term tbody tr.now td:first-child { box-shadow: inset 3px 0 0 #e67e22; }
-.term td.gc, .term th.gch { text-align: left; white-space: nowrap; }
-.term td.gc .gt { color: #888; margin-right: 10px; }
-.term .gcd { font-weight: 600; color: #2c3e50; font-variant-numeric: tabular-nums; }
-.term .gcd.soon { color: #e67e22; } .term .gcd.closed { color: #aaa; font-weight: 400; }
+.term .gcd { margin-left: 12px; font-size: 12px; font-weight: 500; color: #7b8794; font-variant-numeric: tabular-nums; }
+.term .gcd.soon { color: #e67e22; font-weight: 600; } .term .gcd.closed { color: #b8bec6; font-weight: 400; }
 .term .code { color: #2c3e50; font-weight: 600; }
 .g { color: #1e8449; } .r { color: #c0392b; } .m { color: #aaa; }
 .empty { padding: 18px; text-align: center; color: #888; }
@@ -301,20 +299,20 @@ function tickGate() {
     const left = (minutes(e.dataset.t) - 15) * 60 - nowS;
     if (left <= 0) { e.textContent = "closed"; e.className = "gcd closed"; return; }
     const h = Math.floor(left / 3600), m = Math.floor(left % 3600 / 60), sec = left % 60, p2 = n => String(n).padStart(2, "0");
-    e.textContent = h ? `${h}h ${p2(m)}m ${p2(sec)}s` : m ? `${m}m ${p2(sec)}s` : `${sec}s`;
+    e.textContent = "closes in " + (h ? `${h}h ${p2(m)}m ${p2(sec)}s` : m ? `${m}m ${p2(sec)}s` : `${sec}s`);
     e.className = "gcd" + (left <= 300 ? " soon" : "");
   });
 }
 function paintTable(rows) {
   const L = $("ahead").value;
   const body = rows.map(x => `<tr data-t="${x.t}" class="${x.now ? "now" : ""} ${x.t === pick ? "sel" : ""}">
-    <td class="code">${code(x.t)}</td><td class="gc"><span class="gt">${gateClose(x.t)}</span><b class="gcd" data-t="${x.t}"></b></td>
+    <td class="code">${code(x.t)}<span class="gcd" data-t="${x.t}" title="Gate closes at ${gateClose(x.t).replace(/<[^>]*>/g, "")} (15 min before delivery)"></span></td>
     <td>${nf(x.da)}</td><td>${nf(x.id)}</td><td class="g">${x.sell ? "+" + nf(x.sell) : x.sell === 0 ? "" : "–"}</td><td class="r">${x.buy ? "−" + nf(x.buy) : x.buy === 0 ? "" : "–"}</td>
     <td class="sep">${nf(x.pda)}</td><td><b>${nf(x.vwap)}</b></td><td>${nf(x.last)}</td><td>${nf(x.high)}</td><td>${nf(x.low)}</td></tr>`).join("");
   const keepTop = $("tbl").parentElement.scrollTop;
-  $("tbl").innerHTML = `<thead><tr><th rowspan="2">Contract</th><th rowspan="2" class="gch" title="Gate closure = 15 min before the quarter starts (Budapest time)">Gate close · countdown</th><th class="grp" colspan="4">Volume, MW</th><th class="grp" colspan="5">Price, EUR/MWh</th></tr>
+  $("tbl").innerHTML = `<thead><tr><th rowspan="2">Contract</th><th class="grp" colspan="4">Volume, MW</th><th class="grp" colspan="5">Price, EUR/MWh</th></tr>
     <tr><th class="sub">DA bid</th><th class="sub">Intraday (${L} min ahead)</th><th class="sub">Sell</th><th class="sub">Buy</th><th class="sub sep">DA</th><th class="sub">Intraday VWAP ${IDC_FROM}–${IDC_TO} min</th><th class="sub">Last</th><th class="sub">High</th><th class="sub">Low</th></tr></thead>
-    <tbody>${body || `<tr><td colspan="11" class="empty">No contracts to show.</td></tr>`}</tbody>`;
+    <tbody>${body || `<tr><td colspan="10" class="empty">No contracts to show.</td></tr>`}</tbody>`;
   tickGate();
   const box = $("tbl").parentElement, tr = $("tbl").querySelector("tr.sel");
   if (scrolledFor !== $("date").value + selected && tr) { box.scrollTop = Math.max(0, tr.offsetTop - 140); scrolledFor = $("date").value + selected; }

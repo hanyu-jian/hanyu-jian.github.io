@@ -36,7 +36,7 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
 .chart-card-header h3 { font-size: 18px; font-weight: 500; color: #2c3e50; border-left: 4px solid #2c3e50; padding-left: 12px; margin: 0; line-height: 1.3; }
 .chart-card-header .subtitle { font-size: 12px; color: #888; margin-top: 4px; padding-left: 16px; }
 .pgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
-#chVol, #chPrice, #chVolDiff, #chDiff { height: 320px; }
+#chVol, #chPrice, #chVolDiff, #chDiff, #chRes, #chResDiff { height: 320px; }
 @media (max-width: 1000px) { .pgrid { grid-template-columns: minmax(0, 1fr); } }
 
 /* ── live clock (same as Overview) ── */
@@ -120,12 +120,23 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
 
     <div class="chart-card">
       <div class="chart-card-header">
-        <div><h3>Intraday vs DA</h3>
-          <div class="subtitle" id="chSub">Volume: MW per 15-min contract · Price: EUR/MWh · dashed = day average · click a chart to select a contract</div></div>
+        <div><h3>System and price</h3>
+          <div class="subtitle">Hungary residual load = load − solar − wind (ENTSO-E, MW) · price: DA vs intraday VWAP (EUR/MWh) · dashed = day average · click a chart to select a contract</div></div>
+        <div class="control-group"><label>Wind &amp; solar forecast</label><select id="fcsrc"><option value="da">Day-ahead</option><option value="id">Intraday</option><option value="cur">Current</option></select></div>
       </div>
       <div class="pgrid">
-        <div id="chVol"></div><div id="chPrice"></div>
-        <div id="chVolDiff"></div><div id="chDiff"></div>
+        <div id="chRes"></div><div id="chPrice"></div>
+        <div id="chResDiff"></div><div id="chDiff"></div>
+      </div>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-card-header">
+        <div><h3>Putnok: DA bid vs intraday</h3>
+          <div class="subtitle" id="chSub">MW per 15-min contract · intraday = forecast issued N min ahead · dashed = day average</div></div>
+      </div>
+      <div class="pgrid">
+        <div id="chVol"></div><div id="chVolDiff"></div>
       </div>
     </div>
   </div>
@@ -142,11 +153,11 @@ const URLQ = new URLSearchParams(location.search);
 const qget = (k, ok) => { const v = URLQ.get(k); return v != null && ok(v) ? v : null; };
 const isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && new Date(v + "T00:00:00Z").toISOString().slice(0, 10) === v;
 function syncUrl() {
-  try { const p = new URLSearchParams({ site: selected, date: $("date").value, ahead: $("ahead").value });
+  try { const p = new URLSearchParams({ site: selected, date: $("date").value, ahead: $("ahead").value, fc: $("fcsrc").value });
     history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* only a convenience */ }
 }
 
-let scrolledFor = null, selected = SITES[0], store = {}, prices = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
+let scrolledFor = null, selected = SITES[0], store = {}, prices = {}, resid = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
 
 // Budapest wall clock as "YYYY-MM-DD HH:MM:SS" (data timestamps are Budapest local time, so "now" must be too)
 function budapestNow() {
@@ -185,6 +196,21 @@ async function fetchPrices(date) {
   return m;
 }
 
+async function fetchResidual(date) {
+  const r = await getJson(`/ops/api/residual?date=${date}`);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`residual load: ${j.error || r.status}`);
+  const m = {};
+  j.t.forEach((t, i) => { const o = {}; Object.keys(j).forEach(k => { if (Array.isArray(j[k]) && k !== "t") o[k] = j[k][i]; }); m[t] = o; });
+  return m;
+}
+// Residual load = load - solar - wind (MW). Forecast: day-ahead load forecast - the chosen wind & solar forecast (day-ahead / intraday / current); actual: realised values.
+function residual(t) {
+  const o = resid[t]; if (!o) return { f: null, a: null };
+  const k = $("fcsrc").value, sub = (l, s, w) => l == null || s == null || w == null ? null : l - s - w;
+  return { f: sub(o.load_da, o["solar_" + k], o["wind_" + k]), a: sub(o.load, o.solar, o.wind) };
+}
+
 // One site -> the 96 quarters [{t, da, id, sell, buy, price...}] in MW (HUPX local quarterly product, volume = average power of the quarter; MWh = MW x 0.25).
 // The data are kWh per 15 min, so MW = kWh / 250. Intraday = the forecast of the quarter issued L min before it starts (null until that issue exists).
 // Sell = the intraday volume above the DA bid, Buy (back) = the part of the DA bid that the intraday forecast no longer covers.
@@ -214,6 +240,7 @@ function series() {
     x.sell = x.da != null && x.id != null ? Math.max(x.id - x.da, 0) : null;
     x.buy = x.da != null && x.id != null ? Math.max(x.da - x.id, 0) : null;
     x.diff = x.da != null && x.id != null ? x.id - x.da : null;
+    const rs = residual(x.t); x.resF = rs.f; x.resA = rs.a;
     x.pda = p.da ?? null; x.vwap = p.vwap ?? null; x.last = p.last ?? null; x.high = p.high ?? null; x.low = p.low ?? null;
     x.now = $("date").value === budapestToday() && minutes(x.t) <= minutes(budapestNow()) && minutes(budapestNow()) < minutes(x.t) + 15;
     return x;
@@ -272,7 +299,17 @@ function paintCharts(rows) {
   const line = (name, vals, color, extra = {}) => ({ name, type: "line", showSymbol: false, data: vals, lineStyle: { color, width: 2 }, itemStyle: { color }, ...extra });
   const tip = x => `<b>${code(x.t)}</b><br>DA bid ${nf(x.da)} MW · intraday ${nf(x.id)} MW (${L} min ahead)<br>DA price ${nf(x.pda)} · VWAP ${nf(x.vwap)} EUR/MWh<br>Last ${nf(x.last)} · high ${nf(x.high)} · low ${nf(x.low)}`;
   const base = { animation: false, grid, xAxis, dataZoom: [{ type: "inside" }] };
-  const [cVol, cPrice, cVolDiff, cDiff] = charts;
+  const [cVol, cPrice, cVolDiff, cDiff, cRes, cResDiff] = charts;
+  const dR = rows.map(x => x.resF != null && x.resA != null ? x.resA - x.resF : null);
+  const fcName = { da: "day-ahead", id: "intraday", cur: "current" }[$("fcsrc").value];
+  cRes.setOption({ ...base, title: title("Residual load: forecast vs actual (MW)"), legend: { top: 6, right: 10, data: [`Forecast (${fcName})`, "Actual"] },
+    tooltip: { trigger: "axis", valueFormatter: v => v == null ? "–" : nf(v, 0) + " MW" }, yAxis: yAxis({ scale: true }),
+    series: [line(`Forecast (${fcName})`, rows.map(x => x.resF), "#5470c6", { areaStyle: { color: "rgba(84,112,198,.08)" }, markLine: { silent: true, symbol: "none", data: [...dash(avg(rows.map(x => x.resF)), "#5470c6"), ...nowLine] }, markArea: pickArea }),
+             line("Actual", rows.map(x => x.resA), "#e6a817", { markLine: { silent: true, symbol: "none", data: dash(avg(rows.map(x => x.resA)), "#e6a817") } })] }, true);
+  cResDiff.setOption({ ...base, title: title("Residual load deviation (actual − forecast, MW)"), yAxis: yAxis(),
+    tooltip: { trigger: "axis", axisPointer: { type: "line" }, formatter: ps => { const x = rows[ps[0].dataIndex], d = dR[ps[0].dataIndex];
+      return `<b>${x.t.slice(11, 16)}</b><br>Actual − forecast: <b>${d == null ? "–" : (d > 0 ? "+" : "") + nf(d, 0) + " MW"}</b><br>Forecast ${nf(x.resF, 0)} · actual ${nf(x.resA, 0)} MW`; } },
+    series: [bar("Actual − forecast", dR)] }, true);
   cVol.setOption({ ...base, title: title("DA bid vs intraday (MW)"), legend: { top: 6, right: 10, data: ["DA bid", `Intraday (${L} min ahead)`] },
     tooltip: { trigger: "axis", formatter: ps => tip(rows[ps[0].dataIndex]) }, yAxis: yAxis({ scale: true }),
     series: [line("DA bid", rows.map(x => x.da), "#5470c6", { markLine: { silent: true, symbol: "none", data: [...dash(avg(rows.map(x => x.da)), "#5470c6"), ...nowLine] }, markArea: pickArea }),
@@ -298,15 +335,16 @@ async function load(silent = false) {
   if (!isDate(date)) return setStatus("Pick a delivery day.", true);
   if (!silent) setStatus("Loading…");
   try {
-    const [out, pr] = await Promise.all([
+    const [out, pr, rs] = await Promise.all([
       Promise.all(SITES.map(async s => [s, await fetchDay(s, date)])),
       fetchPrices(date).then(v => ({ v }), e => ({ e })),
+      fetchResidual(date).then(v => ({ v }), e => ({ e })),
     ]);
     if (seq !== loadSeq) return;
     store = Object.fromEntries(out.filter(([, j]) => j));
-    prices = pr.v || {};
+    prices = pr.v || {}; resid = rs.v || {};
     if (!Object.keys(store).length) setStatus("No data for this day.", true);
-    else if (pr.e) setStatus("Prices are not available: " + pr.e.message, true);
+    else if (pr.e || rs.e) setStatus(((pr.e && "Prices are not available: " + pr.e.message) || "") + (pr.e && rs.e ? " · " : "") + ((rs.e && "Residual load is not available: " + rs.e.message) || ""), true);
     else setStatus("");
     paint();
   } catch (e) {
@@ -325,15 +363,16 @@ function init() {
   const qs = qget("site", v => (SITES.length > 1 && v === "ALL") || SITES.includes(v)); if (qs) selected = qs; markSite();
   $("ahead").innerHTML = HORIZONS.map(h => `<option value="${h}"${h === DEFAULT_AHEAD ? " selected" : ""}>${h} min ahead${h === DEFAULT_AHEAD ? " (default)" : ""}</option>`).join("");
   const qa = qget("ahead", v => HORIZONS.includes(+v)); if (qa) $("ahead").value = qa;
+  const qf = qget("fc", v => ["da", "id", "cur"].includes(v)); if (qf) $("fcsrc").value = qf;
   $("date").value = qget("date", isDate) || budapestToday();
   const newDay = () => { pick = null; userPicked = false; schedule(0); };
   $("date").onchange = () => { pick = null; userPicked = false; schedule(); };
   $("prev").onclick = () => { $("date").value = addDays($("date").value, -1); newDay(); };
   $("next").onclick = () => { $("date").value = addDays($("date").value, 1); newDay(); };
   $("today").onclick = () => { $("date").value = budapestToday(); newDay(); };
-  $("ahead").onchange = repaint;
+  $("ahead").onchange = repaint; $("fcsrc").onchange = repaint;
   $("tbl").onclick = e => { const tr = e.target.closest("tr[data-t]"); if (tr) choose(tr.dataset.t); };
-  charts = ["chVol", "chPrice", "chVolDiff", "chDiff"].map(id => echarts.init($(id)));
+  charts = ["chVol", "chPrice", "chVolDiff", "chDiff", "chRes", "chResDiff"].map(id => echarts.init($(id)));
   charts.forEach(c => c.getZr().on("click", e => {                 // clicking anywhere in a chart selects the contract under the pointer
     const p = [e.offsetX, e.offsetY];
     if (!c.containPixel("grid", p)) return;

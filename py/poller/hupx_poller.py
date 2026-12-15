@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """HUPX 日内连续交易（QH）成交的窗口 VWAP：每分钟更新「窗口正在进行」的产品（约两三个），有变化就同步到 R2。
 单独一个常驻进程（不放进 entsoe_poller 的大循环里）：那个循环里的发电 / 不平衡价任务一跑就是几分钟，会让这里的更新晚。
-数据流：EnAppSys 成交 ──每分钟增量──▶ 本地 data/hupx_id/vwap/<年>/<交割日>.csv ──只传变化的文件──▶ R2（eu-market-data）hupx_id/
+数据流：EnAppSys 成交 ──每分钟增量──▶ 本地 data/enappsys/hupx_id/vwap/<年>/<交割日>.csv ──只传变化的文件──▶ R2（eu-market-data）hupx_id/
 （计算规则、输出格式见 py/fetch/enappsys/fetch_hupx_trades.py）。
 
 环境变量：ENAPPSYS_USER / ENAPPSYS_PASS；R2_ACCOUNT_ID、R2_MARKET_ACCESS_KEY_ID、R2_MARKET_SECRET_ACCESS_KEY、R2_MARKET_BUCKET（同 sync_to_r2.py）；
-可选 HUPX_POLL_SEC（默认 60）。第一次启动会从 R2 拉 hupx_id/ 接着往后写。
+可选 HUPX_POLL_SEC（默认 60）。第一次启动会从 R2 拉 enappsys/hupx_id/ 接着往后写。
 用法：
     python py/poller/hupx_poller.py                 # 常驻
     python py/poller/hupx_poller.py --once          # 只更新一轮就退出（测试用）
@@ -27,7 +27,7 @@ import fetch_hupx_trades as F  # noqa: E402
 import sync_to_r2 as T  # noqa: E402
 
 DATA = Path("data")
-SUBDIR = "hupx_id"
+SUBDIR = "enappsys/hupx_id"
 
 
 def log(msg: str) -> None:
@@ -57,7 +57,7 @@ def main() -> int:
     user, secret = F.credentials()
     s3, bucket = T.make_s3()
     os.chdir(ROOT)
-    log("从 R2 拉取 hupx_id/ ...")
+    log("从 R2 拉取 enappsys/hupx_id/ ...")
     T.pull(s3, bucket, DATA, SUBDIR)
     if a.once:
         one_round(s3, bucket, user, secret)

@@ -14,7 +14,7 @@ def test_sync_only_when_something_changed(monkeypatch):
     assert H.one_round(object(), "b", "u", "p", NOW, sync=lambda *a, **k: calls.append(a)) == 0 and calls == []
     monkeypatch.setattr(H.F, "update_products", lambda *a, **k: 2)
     assert H.one_round(object(), "b", "u", "p", NOW, sync=lambda s3, b, src, sub, **k: calls.append((sub, k["min_mtime"] is not None))) == 2
-    assert calls == [("hupx_id", True)]                                  # 只同步 hupx_id/，且只看刚改过的文件
+    assert calls == [("enappsys/hupx_id", True)]                                  # 只同步 hupx_id/，且只看刚改过的文件
 
 
 def test_failed_sync_does_not_stop_the_loop_and_never_logs_exception_text(monkeypatch, capsys):

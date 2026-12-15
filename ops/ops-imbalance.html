@@ -164,6 +164,8 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
           <div class="control-group span2" id="gMode"><label>Rest (not bid in DA)</label>
             <select id="mode"><option value="idc">Close out in IDC (rolling forecast)</option><option value="imb">Leave in imbalance</option></select></div>
           <div class="control-group span2"><label>IDC lead time</label><select id="lead"></select></div>
+          <div class="control-group"><label>IDC price: from (min ahead)</label><input type="text" inputmode="numeric" id="idcFrom" value="90" autocomplete="off" title="The IDC price of a product = volume-weighted average price of the HUPX continuous intraday trades made from this many to the next field's many minutes before the product starts (multiples of 5, up to 360)"></div>
+          <div class="control-group"><label>IDC price: to (min ahead)</label><input type="text" inputmode="numeric" id="idcTo" value="60" autocomplete="off"></div>
           <div class="sec">Curtailment</div>
           <div class="control-group span2"><label>Curtail when DA price &le; (EUR/MWh)</label><input type="text" inputmode="decimal" id="thr" placeholder="off" autocomplete="off"></div>
         </div>
@@ -220,12 +222,12 @@ function syncUrl(o) {
   try { const p = new URLSearchParams(); for (const [k, v] of Object.entries(o)) if (v != null && v !== "") p.set(k, v);
     const q = p.toString(); history.replaceState(null, "", location.pathname + (q ? "?" + q : "") + location.hash); } catch (e) { /* the address bar is only a convenience */ }
 }
-const syncImb = () => syncUrl({ site: selected, start: $("start").value, end: $("end").value, freq, lead: $("lead").value, pct: $("pct").value.trim(), mode: $("mode").value, thr: $("thr").value.trim(), cloud: $("cloudOn").checked ? "1" : "", cm: $("cmodel").value, dacc: $("dacc").value.trim(), dabc: $("dabc").value.trim(), ibc: $("ibc").value.trim(), dd: ddPickedByUser ? ddDay : "", isrc: $("ids").value, il: $("idl").value.replace("cloud_cover", "").replace(/^_/, "") || "total", icc: $("idcc").value.trim(), ibid: $("idbid").value.trim(), from: $("sumFrom").value, to: $("sumTo").value });
+const syncImb = () => syncUrl({ site: selected, start: $("start").value, end: $("end").value, freq, lead: $("lead").value, pct: $("pct").value.trim(), mode: $("mode").value, thr: $("thr").value.trim(), cloud: $("cloudOn").checked ? "1" : "", cm: $("cmodel").value, dacc: $("dacc").value.trim(), dabc: $("dabc").value.trim(), ibc: $("ibc").value.trim(), dd: ddPickedByUser ? ddDay : "", isrc: $("ids").value, il: $("idl").value.replace("cloud_cover", "").replace(/^_/, "") || "total", icc: $("idcc").value.trim(), ibid: $("idbid").value.trim(), iw1: $("idcFrom").value.trim(), iw0: $("idcTo").value.trim(), from: $("sumFrom").value, to: $("sumTo").value });
 let freq = "15min";
 
 // <core>
 // Settles one 15-minute interval. H = DA forecast, AH = theoretical production (kWh), F = UST forecast at the chosen lead (kWh or null),
-// P / AA / PI = day-ahead / ID3 / imbalance price (EUR/MWh, null counts as 0), p = DA bid share (1 = 100%), mode = "idc" | "imb",
+// P / AA / PI = day-ahead / IDC (HUPX trade VWAP; the page fills it, the Worker still sends ID3) / imbalance price (EUR/MWh, null counts as 0), p = DA bid share (1 = 100%), mode = "idc" | "imb",
 // thr = "no generation" price (EUR/MWh; null / undefined = off): when the DA price is below it nothing is generated, so there is no revenue,
 // no imbalance cost and no payment to the PV plant for that interval.
 // Fills out = [D, position, idc, daRevenue, idcRevenue, imbalanceRevenue, result, daOnlyRef, paymentToPlant, daOnlyProfit, curtailed(0/1)].
@@ -382,6 +384,10 @@ function init() {
   $("sumFrom").onchange = () => { if (+$("sumTo").value < +$("sumFrom").value) $("sumTo").value = $("sumFrom").value; redrawSummary(); };
   $("sumTo").onchange = () => { if (+$("sumFrom").value > +$("sumTo").value) $("sumFrom").value = $("sumTo").value; redrawSummary(); };
   $("pct").oninput = paint;
+  $("idcFrom").onchange = $("idcTo").onchange = () => {
+    if (!idcWindowOk(+$("idcFrom").value, +$("idcTo").value)) { setStatus(`IDC price window: "from" and "to" must be multiples of 5 minutes, 0 ≤ to < from ≤ 360.`, true); return; }
+    reloadIdc();
+  };
   $("ddDay").onchange = () => pickDay($("ddDay").value || null);
   $("ddPrev").onclick = () => { if (ddDay) pickDay(addDays(ddDay, -1)); };
   $("ddNext").onclick = () => { if (ddDay) pickDay(addDays(ddDay, 1)); };
@@ -402,6 +408,8 @@ function init() {
   const qis = qget("isrc", v => v === "hist" || v === "day1"); if (qis) urlPick.isrc = qis;
   const qil = qget("il", v => ["total", "low", "mid", "high"].includes(v)); if (qil) urlPick.il = qil === "total" ? "cloud_cover" : "cloud_cover_" + qil;
   const qic = qget("icc", v => v.trim() !== "" && isFinite(+v)); if (qic) $("idcc").value = qic;
+  const qw1 = qget("iw1", v => /^\d+$/.test(v)), qw0 = qget("iw0", v => /^\d+$/.test(v));
+  if (qw1 && qw0 && idcWindowOk(+qw1, +qw0)) { $("idcFrom").value = qw1; $("idcTo").value = qw0; }
   const qib = qget("ibid", v => v.trim() !== "" && isFinite(+v)); if (qib) $("idbid").value = qib;
   const qdd = qget("dd", isDate); if (qdd) { ddDay = qdd; ddPickedByUser = true; }
   const qa = qget("from", v => /^\d{1,2}$/.test(v) && +v >= 1 && +v <= 12), qb = qget("to", v => /^\d{1,2}$/.test(v) && +v >= 1 && +v <= 12);
@@ -434,6 +442,7 @@ async function load() {
   jobs.sort((x, y) => (near(y) - near(x)) || (x.a < y.a ? -1 : x.a > y.a ? 1 : 0));
   const firstBatch = jobs.filter(near).length;
   dataYear = null; loading = `Loading ${year}: 0 / ${jobs.length}…`; setStatus(loading);
+  const idcP = loadIdc(year);                                  // the IDC prices of the year, fetched in parallel with the site data
   let next = 0, done = 0; const results = [];
   const build = () => {
     store = {};
@@ -441,7 +450,7 @@ async function load() {
       const o = store[job.site] || (store[job.site] = { t: [], H: [], AH: [], F: [], P: [], AA: [], PI: [], SD: [] });
       Object.keys(o).forEach(k => o[k].push(...(j[k] || new Array(j.t.length).fill(null))));          // SD: null when the Worker / price table has no system direction yet
     });
-    Object.values(store).forEach(markSkipped);
+    Object.values(store).forEach(o => { applyIdc(o); markSkipped(o); });
   };
   try {
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, jobs.length) }, async () => {
@@ -450,15 +459,53 @@ async function load() {
         if (seq !== loadSeq) return;
         results.push({ job, j }); done++;
         loading = `Loading ${year}: ${done} / ${jobs.length}…`;
-        if (done === firstBatch && done < jobs.length) { build(); paint(); }       // the selected period is complete: draw it now
+        if (done === firstBatch && done < jobs.length) { await idcP; if (seq !== loadSeq) return; build(); paint(); }       // the selected period is complete: draw it now
         else if (done < jobs.length) setStatus(loading + " (the rest of the year is still loading)");
       }
     }));
+    await idcP;
     if (seq !== loadSeq) return;
     build(); dataYear = year; loading = ""; paint();
   } catch (err) {
     if (seq === loadSeq) { loading = ""; setStatus("Failed to load: " + err.message, true); }
   }
+}
+// ───────────── IDC price: volume-weighted average price of the HUPX continuous intraday trades from "from" to "to" minutes before the product starts ─────────────
+// The Worker computes it from the stored trades (/ops/api/idc-price); it replaces the ID3 index as the IDC price (AA) of every site.
+let idcMap = new Map(), idcKey = "", idcSeq = 0;
+const idcWindowOk = (a, b) => Number.isInteger(a) && Number.isInteger(b) && a % 5 === 0 && b % 5 === 0 && b >= 0 && a > b && a <= 360;
+const idcWin = () => ({ from: +$("idcFrom").value, to: +$("idcTo").value });
+async function loadIdc(year) {
+  const { from, to } = idcWin(), key = `${year}|${from}|${to}`;
+  if (key === idcKey) return idcMap;
+  const end = [year + "-12-31", budapestToday()].sort()[0], map = new Map(), jobs = [];
+  for (let a = year + "-01-01"; a <= end; a = addDays(a, CHUNK_DAYS)) { const b = addDays(a, CHUNK_DAYS - 1); jobs.push([a, b > end ? end : b]); }
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, jobs.length) }, async () => {
+    while (next < jobs.length) {
+      const [a, b] = jobs[next++];
+      const r = await fetch(`/ops/api/idc-price?start=${a}&end=${b}&from=${from}&to=${to}`, { credentials: "same-origin" });
+      if (r.status === 401) { location.href = "/ops/login?next=" + encodeURIComponent(location.pathname + location.search); throw new Error("Session expired"); }
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(`IDC price: ${j.error || r.status}`);
+      j.t.forEach((t, i) => map.set(t, j.p[i]));
+    }
+  }));
+  idcMap = map; idcKey = key;
+  return map;
+}
+const applyIdc = o => { o.AA = o.t.map(t => { const v = idcMap.get(t); return v == null ? null : v; }); };
+// The window was changed: fetch the IDC prices again (only them, not the site data) and repaint.
+async function reloadIdc() {
+  if (!dataYear) return;
+  const seq = ++idcSeq, year = dataYear;
+  setStatus(`Loading IDC prices (${$("idcFrom").value}–${$("idcTo").value} min ahead)…`);
+  try {
+    await loadIdc(year);
+    if (seq !== idcSeq) return;
+    Object.values(store).forEach(applyIdc);
+    paint();
+  } catch (err) { if (seq === idcSeq) setStatus("Failed to load: " + err.message, true); }
 }
 // Days without any DA price or without any imbalance price (usually the newest days) are left out of every figure.
 function markSkipped(o) {
@@ -514,7 +561,8 @@ function strategyText(p, mode, lead) {
   const on = cloudOn(), P = pc0(p), q = idPosVal(), dacc = daCcVal(), idcc = idCcVal(), dabc = pctOrNull("dabc"), ibc = pctOrNull("ibc");
   const src = $("ids").value === "hist" ? "latest" : "day-ahead";
   const rest = mode === "idc" ? `rest closed out in IDC (lead ${lead} min)` : "rest left in imbalance";
-  const idcN = q == null ? rest : `IDC bid ${pc0(q)}% of the IDC volume (lead ${lead} min), the rest stays in imbalance`;
+  const win = idcWin(), idcP = `IDC price = HUPX trades ${win.from}–${win.to} min ahead`;
+  const idcN = (q == null ? rest : `IDC bid ${pc0(q)}% of the IDC volume (lead ${lead} min), the rest stays in imbalance`) + ` (${idcP})`;
   const parts = [`${P}% DA bid`, idcN];
   if (on && dacc != null && dabc != null) parts.push(`DA bid ${pc0(dabc)}% when day-ahead total cloud cover > ${dacc}% (${modelLabel()})`);
   if (on && idcc != null && ibc != null) parts.push(`IDC bid ${pc0(ibc)}% of the IDC volume when ${src} ${layerName("idl")} cloud cover > ${idcc}% (${modelLabel()}; the rest stays in imbalance)`);
@@ -650,7 +698,7 @@ function paint() {
     .map(([, src, n, nm]) => cloudState[ckey(src)] === "error" ? `cloud forecast data unavailable (${nm}, ${modelLabel()})` : cloudState[ckey(src)] === "loading" || !cloud[ckey(src)] ? `loading cloud forecast (${nm})` : `${nf(n)} cloudy intervals (${nm})`).join(" · ");
   const modeTxt = strategyText(p, mode, lead) + thrTxt;
   setStatus(rows.length ? `${name} · ${modeTxt}` + (thr != null ? ` · ${nf(curt)} intervals (${nf(curtMWh, 0)} MWh) curtailed` : "") + (cloudNote ? ` · ${cloudNote}` : "") + (skipped ? ` · ${skipped} site-days left out (no DA / imbalance price yet)` : "") + (loading ? ` · ${loading} (the rest of the year is still loading)` : "")
-    : skipped ? `No data to show: all ${skipped} site-days in this period have no DA / imbalance price yet. Pick an earlier period, or check that the price table is up to date (the server poller rebuilds it whenever new imbalance, ID3 or MAVIR data arrives).`
+    : skipped ? `No data to show: all ${skipped} site-days in this period have no DA / imbalance price yet. Pick an earlier period, or check that the price table is up to date (the server poller rebuilds it whenever new imbalance, ID3 or MAVIR data arrives; the IDC price comes from the HUPX trades the server stores).`
     : "No data for this selection.", !rows.length);
   $("revTitle").textContent = `${name} · revenue and total revenue`;
   $("revSub").textContent = `EUR per ${({ "15min": "15 minutes", hour: "hour", day: "day", week: "week", month: "month", quarter: "quarter", year: "year" })[freq]} · ${modeTxt}`;

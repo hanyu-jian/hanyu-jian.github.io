@@ -153,3 +153,37 @@ def test_fall_back_hour_products_are_skipped_with_a_message(tmp_path):
     s, logs = Session(Resp(200, HEAD)), []
     assert F.update_products([local(2026, 10, 25, 2, 15)], datetime(2026, 10, 25, 0, 40, tzinfo=UTC), "u", "p", tmp_path, s, log=logs.append, trades_dir=tmp_path / "t") == 0
     assert s.calls == [] and "秋季回拨" in logs[0]
+
+
+def test_buckets_reproduce_the_window_vwap_for_any_window(tmp_path):
+    d = local(2026, 12, 4, 16, 0)
+    rows = [("04/12/2026 14:29:59", 100.0, 1.0), ("04/12/2026 14:30:00", 200.0, 3.0), ("04/12/2026 14:59:59", 300.0, 4.0),
+            ("04/12/2026 15:00:00", 900.0, 9.0), ("04/12/2026 13:00:00", 50.0, 10.0)]
+    raw = F.trade_rows(F.parse_qh_trades(table(rows)))
+    vol, pv = F.bucket_row(d, raw)
+
+    def vwap(frm, to):
+        a, b = to // 5, frm // 5
+        v = sum(vol[a:b])
+        return sum(pv[a:b]) / v if v else None
+    for frm, to in [(90, 60), (135, 75), (120, 30), (360, 0)]:
+        lo, hi = d - timedelta(minutes=frm), d - timedelta(minutes=to)
+        w = [t for t in F.parse_qh_trades(table(rows)) if lo <= t[0] < hi]
+        want = sum(t[1] * t[2] for t in w) / sum(t[2] for t in w) if sum(t[2] for t in w) else None
+        assert (vwap(frm, to) is None) == (want is None)
+        if want is not None:
+            assert vwap(frm, to) == pytest.approx(want)
+
+
+def test_update_also_writes_the_bucket_file_and_it_can_be_rebuilt_from_the_trades(tmp_path):
+    d = local(2026, 12, 4, 16, 0)
+    s = Session(Resp(200, table([("04/12/2026 14:40:00", 200.0, 2.0), ("04/12/2026 14:50:00", 300.0, 3.0)])))
+    tdir = tmp_path / "hupx_id" / "trades"
+    F.update_products([d], datetime(2026, 12, 4, 13, 50, tzinfo=UTC), "u", "p", tmp_path / "v", s, log=lambda m: None, trades_dir=tdir)
+    bf = tmp_path / "hupx_id" / "buckets" / "2026" / "2026-12-04.csv"
+    first = bf.read_text(encoding="utf-8")
+    line = first.splitlines()[1].split(",")
+    assert line[0] == "2026-12-04T16:00:00+01:00" and len(line[1].split(";")) == F.N_BUCKETS
+    bf.unlink()
+    assert F.rebuild_buckets(tdir, tmp_path / "hupx_id" / "buckets", log=lambda m: None) == 1
+    assert bf.read_text(encoding="utf-8") == first

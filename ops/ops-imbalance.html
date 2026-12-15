@@ -65,6 +65,8 @@ td.hl, tr.total td.hl, tr.sel td.hl, tr.out td.hl { background: #fff1d6; color: 
 }
 
 #chartRev { height: 540px; }
+.work > .chart-card:last-child { display: flex; flex-direction: column; }
+.work > .chart-card:last-child #chartRev { flex: 1 1 auto; min-height: 540px; height: auto; }          /* the chart card is as tall as the Strategy card next to it */
 .banner { margin: 14px 30px 0; padding: 10px 14px; background: #fff8e6; border: 1px solid #f3dfa2; border-radius: 6px; font-size: 12.5px; color: #7a5c00; line-height: 1.6; }
 td.dim { color: #aaa; }
 
@@ -73,7 +75,7 @@ tr.sel td { background: #f1f4ff; }
 tr.out td { color: #aaa; }
 .strategy { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-end; }
 /* Strategy on the left of the chart: the controls are stacked and fill the card */
-.work { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 24px; align-items: start; }
+.work { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 24px; align-items: stretch; }
 .work .strategy-card .chart-card-header { flex-direction: column; align-items: stretch; gap: 14px; margin-bottom: 0; }
 .work .strategy { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px 12px; align-items: end; }
 .work .strategy .span2 { grid-column: 1 / -1; }
@@ -93,7 +95,7 @@ tr.out td { color: #aaa; }
 .tog input:focus-visible + .track { outline: 2px solid #2c7fb8; outline-offset: 2px; }
 .work .strategy .control-group.off { opacity: .45; }
 .work .strategy .control-group select { padding: 0 8px; }
-@media (max-width: 1000px) { .work { grid-template-columns: minmax(0, 1fr); } #chartRev { height: 420px; } }
+@media (max-width: 1000px) { .work { grid-template-columns: minmax(0, 1fr); } #chartRev, .work > .chart-card:last-child #chartRev { height: 420px; min-height: 0; flex: none; } }
 /* drill-down */
 .dd-grid { display: grid; grid-template-columns: 470px minmax(0, 1fr); gap: 24px; align-items: start; }
 #chartDay { height: 820px; }
@@ -161,9 +163,9 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
           <div class="sec">Bid</div>
           <div class="control-group"><label>DA bid, % of DA forecast</label><input type="text" inputmode="decimal" id="pct" value="100" autocomplete="off"></div>
           <div class="control-group"><label>IDC bid, % of IDC volume</label><input type="text" inputmode="decimal" id="idbid" placeholder="off" autocomplete="off" title="IDC volume = IDC forecast − DA bid, what the IDC would trade to close out completely. 100% = trade all of it, 20% = trade a fifth of it; the rest stays in imbalance. Empty = not adjusted (Rest decides)"></div>
-          <div class="control-group span2" id="gMode"><label>Rest (not bid in DA)</label>
-            <select id="mode"><option value="idc">Close out in IDC (rolling forecast)</option><option value="imb">Leave in imbalance</option></select></div>
-          <div class="control-group span2"><label>IDC lead time</label><select id="lead"></select></div>
+          <div class="control-group" id="gMode"><label>Rest (not bid in DA)</label>
+            <select id="mode" title="Close out in IDC: the rest is traded in the IDC with the rolling (UST) forecast. Leave in imbalance: the rest stays in imbalance."><option value="idc">Close out in IDC</option><option value="imb">Leave in imbalance</option></select></div>
+          <div class="control-group"><label>IDC lead time</label><select id="lead"></select></div>
           <div class="control-group"><label>IDC price: from (min ahead)</label><input type="text" inputmode="numeric" id="idcFrom" value="90" autocomplete="off" title="The IDC price of a product = volume-weighted average price of the HUPX continuous intraday trades made from this many to the next field's many minutes before the product starts (multiples of 5, up to 360)"></div>
           <div class="control-group"><label>IDC price: to (min ahead)</label><input type="text" inputmode="numeric" id="idcTo" value="60" autocomplete="off"></div>
           <div class="sec">Curtailment</div>

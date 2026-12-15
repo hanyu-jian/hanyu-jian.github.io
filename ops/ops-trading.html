@@ -141,7 +141,7 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
     <div class="chart-card">
       <div class="chart-card-header">
         <div><h3>System and price</h3>
-          <div class="subtitle">Hungary residual load = load − solar − wind (ENTSO-E, MW) · price: DA vs intraday VWAP (EUR/MWh) · dashed = day average · click a chart to select a contract</div></div>
+          <div class="subtitle">Hungary residual load = load − solar − wind (ENTSO-E, MW) · price: DA vs intraday VWAP (EUR/MWh) · click a chart to select a contract</div></div>
         <div class="control-group"><label>Wind &amp; solar forecast</label><select id="fcsrc"><option value="da">Day-ahead</option><option value="id">Intraday</option></select></div>
       </div>
       <div class="pgrid">
@@ -153,7 +153,7 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
     <div class="chart-card">
       <div class="chart-card-header">
         <div><h3>Putnok: DA bid vs intraday</h3>
-          <div class="subtitle" id="chSub">MW per 15-min contract · intraday = forecast issued N min ahead · dashed = day average</div></div>
+          <div class="subtitle" id="chSub">MW per 15-min contract · intraday = forecast issued N min ahead</div></div>
       </div>
       <div class="pgrid">
         <div id="chVol"></div><div id="chVolDiff"></div>
@@ -322,12 +322,10 @@ function paintTable(rows) {
 // Bars: red = intraday above DA (volume to sell / price higher), green = below (volume to buy back / price lower). Dashed lines = average of the day.
 function paintCharts(rows) {
   const cat = rows.map(x => x.t.slice(11, 16)), L = $("ahead").value;
-  const avg = a => { const v = a.filter(z => z != null); return v.length ? v.reduce((p, q) => p + q, 0) / v.length : null; };
   const dV = rows.map(x => x.diff), dP = rows.map(x => x.vwap != null && x.pda != null ? x.vwap - x.pda : null);
   const nowHM = budapestNow().slice(11, 16), isToday = $("date").value === budapestToday();
   let nowIdx = -1; rows.forEach((x, i) => { if (x.t.slice(11, 16) <= nowHM) nowIdx = i; });
   const nowLine = isToday && nowIdx >= 0 ? [{ xAxis: nowIdx, lineStyle: { color: "#e67e22", type: "dotted", width: 2 }, label: { show: true, formatter: "now", color: "#e67e22" } }] : [];
-  const dash = (v, color) => v == null ? [] : [{ yAxis: v, lineStyle: { color, type: "dashed", width: 1.2 }, label: { show: false } }];
   const pickIdx = pick ? rows.findIndex(x => x.t === pick) : -1;
   const pickArea = pickIdx >= 0 ? { silent: true, itemStyle: { color: "rgba(44,62,80,.10)" }, data: [[{ xAxis: pickIdx }, { xAxis: pickIdx }]] } : undefined;
   const grid = { left: 56, right: 24, top: 44, bottom: 34 };
@@ -335,7 +333,7 @@ function paintCharts(rows) {
   const title = t => ({ text: t, left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: "#2c3e50" } });
   const yAxis = (extra = {}) => ({ type: "value", splitLine: { lineStyle: { color: "#eef0f3" } }, ...extra });
   const bar = (name, vals, fmt) => ({ name, type: "bar", barCategoryGap: "20%", data: vals.map(d => d == null ? null : { value: Math.round(d * 100) / 100, itemStyle: { color: d > 0 ? "#e84545" : d < 0 ? "#2fb36d" : "#c3c9d0" } }),
-    markArea: pickArea, markLine: { silent: true, symbol: "none", data: [{ yAxis: 0, lineStyle: { color: "#2c3e50", width: 1 }, label: { show: false } }, ...dash(avg(vals), "#7b8794"), ...nowLine] } });
+    markArea: pickArea, markLine: { silent: true, symbol: "none", data: [{ yAxis: 0, lineStyle: { color: "#2c3e50", width: 1 }, label: { show: false } }, ...nowLine] } });
   const line = (name, vals, color, extra = {}) => ({ name, type: "line", showSymbol: false, data: vals, lineStyle: { color, width: 2 }, itemStyle: { color }, ...extra });
   const tip = x => `<b>${code(x.t)}</b><br>DA bid ${nf(x.da)} MW · intraday ${nf(x.id)} MW (${L} min ahead)<br>DA price ${nf(x.pda)} · VWAP ${nf(x.vwap)} EUR/MWh<br>Last ${nf(x.last)} · high ${nf(x.high)} · low ${nf(x.low)}`;
   const base = { animation: false, grid, xAxis, dataZoom: [{ type: "inside" }] };
@@ -344,20 +342,20 @@ function paintCharts(rows) {
   const fcName = { da: "day-ahead", id: "intraday" }[$("fcsrc").value];
   cRes.setOption({ ...base, title: title("Residual load: forecast vs actual (MW)"), legend: { top: 6, right: 10, data: [`Forecast (${fcName})`, "Actual"] },
     tooltip: { trigger: "axis", valueFormatter: v => v == null ? "–" : nf(v, 0) + " MW" }, yAxis: yAxis({ scale: true }),
-    series: [line(`Forecast (${fcName})`, rows.map(x => x.resF), "#5470c6", { areaStyle: { color: "rgba(84,112,198,.08)" }, markLine: { silent: true, symbol: "none", data: [...dash(avg(rows.map(x => x.resF)), "#5470c6"), ...nowLine] }, markArea: pickArea }),
-             line("Actual", rows.map(x => x.resA), "#e6a817", { markLine: { silent: true, symbol: "none", data: dash(avg(rows.map(x => x.resA)), "#e6a817") } })] }, true);
+    series: [line(`Forecast (${fcName})`, rows.map(x => x.resF), "#5470c6", { areaStyle: { color: "rgba(84,112,198,.08)" }, markLine: { silent: true, symbol: "none", data: [...nowLine] }, markArea: pickArea }),
+             line("Actual", rows.map(x => x.resA), "#e6a817")] }, true);
   cResDiff.setOption({ ...base, title: title("Residual load deviation (actual − forecast, MW)"), yAxis: yAxis(),
     tooltip: { trigger: "axis", axisPointer: { type: "line" }, formatter: ps => { const x = rows[ps[0].dataIndex], d = dR[ps[0].dataIndex];
       return `<b>${x.t.slice(11, 16)}</b><br>Actual − forecast: <b>${d == null ? "–" : (d > 0 ? "+" : "") + nf(d, 0) + " MW"}</b><br>Forecast ${nf(x.resF, 0)} · actual ${nf(x.resA, 0)} MW`; } },
     series: [bar("Actual − forecast", dR)] }, true);
   cVol.setOption({ ...base, title: title("DA bid vs intraday (MW)"), legend: { top: 6, right: 10, data: ["DA bid", `Intraday (${L} min ahead)`] },
     tooltip: { trigger: "axis", formatter: ps => tip(rows[ps[0].dataIndex]) }, yAxis: yAxis({ scale: true }),
-    series: [line("DA bid", rows.map(x => x.da), "#5470c6", { markLine: { silent: true, symbol: "none", data: [...dash(avg(rows.map(x => x.da)), "#5470c6"), ...nowLine] }, markArea: pickArea }),
-             line(`Intraday (${L} min ahead)`, rows.map(x => x.id), "#e67e22", { markLine: { silent: true, symbol: "none", data: dash(avg(rows.map(x => x.id)), "#e67e22") }, areaStyle: { color: "rgba(230,126,34,.08)" } })] }, true);
+    series: [line("DA bid", rows.map(x => x.da), "#5470c6", { markLine: { silent: true, symbol: "none", data: [...nowLine] }, markArea: pickArea }),
+             line(`Intraday (${L} min ahead)`, rows.map(x => x.id), "#e67e22", { areaStyle: { color: "rgba(230,126,34,.08)" } })] }, true);
   cPrice.setOption({ ...base, title: title("DA price vs intraday VWAP (EUR/MWh)"), legend: { top: 6, right: 10, data: ["DA", "Intraday VWAP"] },
     tooltip: { trigger: "axis", formatter: ps => tip(rows[ps[0].dataIndex]) }, yAxis: yAxis({ scale: true }),
-    series: [line("DA", rows.map(x => x.pda), "#8e7cc3", { markLine: { silent: true, symbol: "none", data: [...dash(avg(rows.map(x => x.pda)), "#8e7cc3"), ...nowLine] }, markArea: pickArea }),
-             line("Intraday VWAP", rows.map(x => x.vwap), "#27ae60", { markLine: { silent: true, symbol: "none", data: dash(avg(rows.map(x => x.vwap)), "#27ae60") } })] }, true);
+    series: [line("DA", rows.map(x => x.pda), "#8e7cc3", { markLine: { silent: true, symbol: "none", data: [...nowLine] }, markArea: pickArea }),
+             line("Intraday VWAP", rows.map(x => x.vwap), "#27ae60")] }, true);
   cVolDiff.setOption({ ...base, title: title("Volume difference (intraday − DA bid, MW)"), yAxis: yAxis(),
     tooltip: { trigger: "axis", axisPointer: { type: "line" }, formatter: ps => { const x = rows[ps[0].dataIndex];
       const act = x.diff == null ? "Intraday not available yet" : x.diff > 0 ? `<b style="color:#e84545">Sell ${nf(x.diff)} MW</b>` : x.diff < 0 ? `<b style="color:#2fb36d">Buy ${nf(-x.diff)} MW</b>` : "No change";

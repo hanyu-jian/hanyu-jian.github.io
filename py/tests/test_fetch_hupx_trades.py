@@ -187,3 +187,20 @@ def test_update_also_writes_the_bucket_file_and_it_can_be_rebuilt_from_the_trade
     bf.unlink()
     assert F.rebuild_buckets(tdir, tmp_path / "hupx_id" / "buckets", log=lambda m: None) == 1
     assert bf.read_text(encoding="utf-8") == first
+
+
+def test_last_high_low_price_cover_all_trades_of_the_product_and_can_be_filled_in_afterwards(tmp_path):
+    d = local(2026, 12, 4, 16, 0)
+    rows = [("04/12/2026 09:00:00", 120.0, 1.0), ("04/12/2026 14:40:00", 90.0, 2.0), ("04/12/2026 15:30:00", 150.5, 3.0), ("04/12/2026 15:40:00", 100.0, 4.0)]
+    tr = F.parse_qh_trades(table(rows))
+    r = F.summarize(d, tr, datetime(2026, 12, 4, 14, 45, tzinfo=UTC))
+    assert (r["Last price [EUR/MWh]"], r["High price [EUR/MWh]"], r["Low price [EUR/MWh]"]) == ("100.00", "150.50", "90.00")
+    assert F.price_stats([]) == ("", "", "")
+    # a day written before these columns existed: rebuild fills them in from the stored trades
+    tdir, vdir = tmp_path / "t", tmp_path / "v"
+    key = d.astimezone(F.TZ).isoformat()
+    F.write_trades(F.trades_file(d, tdir), {key: F.trade_rows(tr)})
+    F.write_day(F.day_file(d, vdir), {key: {**{c: "" for c in F.COLUMNS}, "Delivery start": key, "Final": "true"}})
+    F.rebuild_buckets(tdir, tmp_path / "b", log=lambda m: None, out_dir=vdir)
+    got = F.read_day(F.day_file(d, vdir))[key]
+    assert (got["Last price [EUR/MWh]"], got["High price [EUR/MWh]"], got["Low price [EUR/MWh]"]) == ("100.00", "150.50", "90.00") and got["Final"] == "true"

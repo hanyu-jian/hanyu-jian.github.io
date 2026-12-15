@@ -625,6 +625,59 @@ async function handleIdcPrice(url, env) {
   return json({ start, end, from: w.from, to: w.to, unit: "EUR/MWh, volume-weighted average of the HUPX continuous intraday trades from `from` to `to` minutes before delivery start; t = Budapest local time, product start", t, p });
 }
 
+// ── /idc-market：Trading 页用，一个交割日每个 15 分钟产品的价格：日前价、IDC 加权平均价（窗口 from~to，默认 90~60）、最新 / 最高 / 最低成交价 ──────
+// 日前价读价格表（market/prices_HU_<年>.csv，和 /imbalance 同一份）；加权平均价读分桶文件（同 /idc-price）；最新 / 最高 / 最低价读 hupx-poller 每分钟更新的
+// R2 enappsys/hupx_id/vwap/<年>/<日期>.csv（列 Last / High / Low price [EUR/MWh]，这个产品到现在为止所有成交）。任何一份没有就是 null，不报错。
+// 返回列式 JSON：t（"YYYY-MM-DD HH:MM"，布达佩斯当地，产品开始）、da、vwap、last、high、low、trades（这个产品到现在的成交笔数）。
+async function handleIdcMarket(url, env) {
+  const q = url.searchParams;
+  const date = q.get("date");
+  const w = idcWindow(q);
+  if (w.error) return json({ error: w.error }, 400);
+  if (!DATE_RE.test(date || "") || Number.isNaN(Date.parse(date))) return json({ error: "date must be YYYY-MM-DD" }, 400);
+  if (!env.MARKET) return json({ error: "R2 binding MARKET is not configured" }, 500);
+  const y = date.slice(0, 4);
+  const [bk, vw, pt] = await Promise.all([
+    env.MARKET.get(`enappsys/hupx_id/buckets/${y}/${date}.csv`),
+    env.MARKET.get(`enappsys/hupx_id/vwap/${y}/${date}.csv`),
+    loadPriceTable(env, y),
+  ]);
+  const rows = new Map();                     // "YYYY-MM-DD HH:MM" -> { da, vwap, last, high, low, trades }
+  const row = (t) => { let r = rows.get(t); if (!r) { r = { da: null, vwap: null, last: null, high: null, low: null, trades: null }; rows.set(t, r); } return r; };
+  if (bk) {
+    const t = [], p = [];
+    let text = await bk.text();
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    idcVwapOfDay(text, w.from, w.to, t, p);
+    t.forEach((k, i) => { row(k).vwap = p[i]; });
+  }
+  if (vw) {
+    let text = await vw.text();
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    const lines = text.split("\n");
+    const h = lines[0].replace(/\r/g, "").split(",");
+    const ix = ["Delivery start", "Last price [EUR/MWh]", "High price [EUR/MWh]", "Low price [EUR/MWh]", "Product trades"].map((c) => h.indexOf(c));
+    const num = (f, i) => (i < 0 || f[i] === undefined || f[i] === "" ? null : Number(f[i]));
+    if (ix[0] >= 0) for (const line of lines.slice(1)) {
+      if (!line) continue;
+      const f = line.replace(/\r/g, "").split(",");
+      const r = row(f[ix[0]].slice(0, 10) + " " + f[ix[0]].slice(11, 16));
+      r.last = num(f, ix[1]); r.high = num(f, ix[2]); r.low = num(f, ix[3]); r.trades = num(f, ix[4]);
+    }
+  }
+  if (!pt.error) {
+    const prices = new Map();
+    sliceImbalancePrices(pt.text, `${date} 00:00:00`, `${nextDay(date)} 00:00:00`, prices);
+    for (const [k, v] of prices) row(k.slice(0, 16)).da = v[0];
+  }
+  const out = { t: [], da: [], vwap: [], last: [], high: [], low: [], trades: [] };
+  for (const k of [...rows.keys()].sort()) {
+    const r = rows.get(k);
+    out.t.push(k); out.da.push(r.da); out.vwap.push(r.vwap); out.last.push(r.last); out.high.push(r.high); out.low.push(r.low); out.trades.push(r.trades);
+  }
+  return json({ date, from: w.from, to: w.to, unit: "EUR/MWh; t = Budapest local time, product start; vwap = HUPX continuous trades from `from` to `to` minutes before delivery start; last / high / low = all trades of the product so far", ...out });
+}
+
 async function handleImbalance(url, env) {
   const q = url.searchParams;
   const site = q.get("site");
@@ -850,6 +903,16 @@ async function handleOps(request, env, url, path) {
     if (!env.GITHUB_TOKEN) return json({ error: "GITHUB_TOKEN is not configured" }, 500);
     try {
       return await handleProduction(url, env);
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
+    }
+  }
+
+  // Trading 页：每个产品的日前价、IDC 加权平均价、最新 / 最高 / 最低成交价
+  if (path === "/ops/api/idc-market") {
+    if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+    try {
+      return await handleIdcMarket(url, env);
     } catch (e) {
       return json({ error: String(e.message || e) }, 502);
     }

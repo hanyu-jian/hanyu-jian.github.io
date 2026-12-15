@@ -17,7 +17,8 @@ HUPX 日内连续交易（QH 产品）成交 → 每个产品「交割前 90~60 
 
 输出一：data/enappsys/hupx_id/vwap/<交割日年>/<交割日>.csv，每个交割日一个文件，每个产品一行（最多 100 行）。
   列：Delivery start（带偏移的 ISO 时间）、Settlement period、Window start、Window end、VWAP [EUR/MWh]、
-      Window volume [MW]、Window trades、Product volume [MW]、Product trades、Final、Updated (UTC)
+      Window volume [MW]、Window trades、Product volume [MW]、Product trades、Last / High / Low price [EUR/MWh]
+      （这个产品到现在为止所有成交的最新价 / 最高价 / 最低价）、Final、Updated (UTC)
 输出二：data/enappsys/hupx_id/trades/<交割日年>/<交割日>.csv.gz（gzip 压缩，一天约 100~300 KB），每笔成交一行：
   Delivery start、Trade time (UTC)、Price [EUR/MWh]、Volume [MW]（每笔量 = 累计量相邻两行之差）。
 输出三：data/enappsys/hupx_id/buckets/<交割日年>/<交割日>.csv —— 由逐笔成交汇总出来的「提前量分桶」表，给页面（Worker）按任意窗口现场算 VWAP：
@@ -60,7 +61,8 @@ TRADE_COLUMNS = ["Delivery start", "Trade time (UTC)", "Price [EUR/MWh]", "Volum
 WIN_FROM, WIN_TO = timedelta(minutes=90), timedelta(minutes=60)      # 窗口 = [D−90, D−60)
 GRACE = timedelta(minutes=2)                                         # 交割开始后再抓一轮（成交上报有延迟），然后定稿
 COLUMNS = ["Delivery start", "Settlement period", "Window start", "Window end", "VWAP [EUR/MWh]", "Window volume [MW]",
-           "Window trades", "Product volume [MW]", "Product trades", "Final", "Updated (UTC)"]
+           "Window trades", "Product volume [MW]", "Product trades", "Last price [EUR/MWh]", "High price [EUR/MWh]", "Low price [EUR/MWh]",
+           "Final", "Updated (UTC)"]
 
 
 class FetchError(RuntimeError):
@@ -146,6 +148,14 @@ def parse_qh_trades(text: str):
     return out
 
 
+def price_stats(trades) -> tuple[str, str, str]:
+    """(最新成交价, 最高价, 最低价)：这个产品到现在为止所有成交（量 > 0 的）。没有成交 -> 三个都是空。"""
+    prices = [t[1] for t in trades if t[2] > 0]
+    if not prices:
+        return "", "", ""
+    return f"{prices[-1]:.2f}", f"{max(prices):.2f}", f"{min(prices):.2f}"
+
+
 def summarize(d_utc: datetime, trades, now: datetime) -> dict:
     """一个产品的一行结果。"""
     lo, hi = d_utc - WIN_FROM, d_utc - WIN_TO
@@ -154,6 +164,7 @@ def summarize(d_utc: datetime, trades, now: datetime) -> dict:
     vwap = sum(t[1] * t[2] for t in w) / vol if vol > 0 else None
     now = now.astimezone(UTC)
     d_local = d_utc.astimezone(TZ)
+    last, high, low = price_stats(trades)
     return {
         "Delivery start": d_local.isoformat(),
         "Settlement period": settlement_period(d_utc),
@@ -161,6 +172,7 @@ def summarize(d_utc: datetime, trades, now: datetime) -> dict:
         "VWAP [EUR/MWh]": "" if vwap is None else f"{vwap:.4f}",
         "Window volume [MW]": f"{vol:.1f}", "Window trades": len(w),
         "Product volume [MW]": f"{sum(t[2] for t in trades):.1f}", "Product trades": len(trades),
+        "Last price [EUR/MWh]": last, "High price [EUR/MWh]": high, "Low price [EUR/MWh]": low,
         "Final": "true" if now >= d_utc + GRACE else "false",         # 交割开始后抓到的这一轮就是定稿（逐笔成交也已完整）
         "Updated (UTC)": now.strftime("%Y-%m-%d %H:%M:%S"),
     }
@@ -253,8 +265,9 @@ def write_buckets(path: Path, by_product: dict[str, list[list[str]]]) -> None:
     tmp.replace(path)
 
 
-def rebuild_buckets(trades_dir: Path, buckets_dir: Path, log=print) -> int:
-    """从已存的逐笔文件重新生成全部分桶文件（不请求接口）。"""
+def rebuild_buckets(trades_dir: Path, buckets_dir: Path, log=print, out_dir: Path | None = None) -> int:
+    """从已存的逐笔文件重新生成全部分桶文件，并把最新 / 最高 / 最低成交价补进 VWAP 文件（不请求接口）。"""
+    out_dir = out_dir if out_dir is not None else trades_dir.parent / "vwap"
     n = 0
     for tf in sorted(trades_dir.glob("*/*.csv.gz")):
         by_product = read_trades(tf)
@@ -262,8 +275,16 @@ def rebuild_buckets(trades_dir: Path, buckets_dir: Path, log=print) -> int:
             continue
         first = datetime.fromisoformat(next(iter(by_product))).astimezone(UTC)
         write_buckets(buckets_file(first, buckets_dir), by_product)
+        vp = day_file(first, out_dir)
+        rows = read_day(vp)
+        for k, raw in by_product.items():
+            if k in rows:
+                tr = [(None, float(r[1]), float(r[2])) for r in raw]
+                rows[k]["Last price [EUR/MWh]"], rows[k]["High price [EUR/MWh]"], rows[k]["Low price [EUR/MWh]"] = price_stats(tr)
+        if rows:
+            write_day(vp, rows)
         n += 1
-    log(f"重新生成 {n} 个分桶文件")
+    log(f"重新生成 {n} 个分桶文件，并补全 VWAP 文件里的最新 / 最高 / 最低价")
     return n
 
 

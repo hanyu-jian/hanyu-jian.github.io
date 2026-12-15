@@ -643,7 +643,7 @@ async function handleIdcMarket(url, env) {
     loadPriceTable(env, y),
   ]);
   const rows = new Map();                     // "YYYY-MM-DD HH:MM" -> { da, vwap, last, high, low, trades }
-  const row = (t) => { let r = rows.get(t); if (!r) { r = { da: null, vwap: null, last: null, high: null, low: null, trades: null }; rows.set(t, r); } return r; };
+  const row = (t) => { let r = rows.get(t); if (!r) { r = { da: null, pi: null, vwap: null, last: null, high: null, low: null, trades: null }; rows.set(t, r); } return r; };
   if (bk) {
     const t = [], p = [];
     let text = await bk.text();
@@ -668,14 +668,14 @@ async function handleIdcMarket(url, env) {
   if (!pt.error) {
     const prices = new Map();
     sliceImbalancePrices(pt.text, `${date} 00:00:00`, `${nextDay(date)} 00:00:00`, prices);
-    for (const [k, v] of prices) row(k.slice(0, 16)).da = v[0];
+    for (const [k, v] of prices) { const r = row(k.slice(0, 16)); r.da = v[0]; r.pi = v[2]; }
   }
-  const out = { t: [], da: [], vwap: [], last: [], high: [], low: [], trades: [] };
+  const out = { t: [], da: [], pi: [], vwap: [], last: [], high: [], low: [], trades: [] };
   for (const k of [...rows.keys()].sort()) {
     const r = rows.get(k);
-    out.t.push(k); out.da.push(r.da); out.vwap.push(r.vwap); out.last.push(r.last); out.high.push(r.high); out.low.push(r.low); out.trades.push(r.trades);
+    out.t.push(k); out.da.push(r.da); out.pi.push(r.pi); out.vwap.push(r.vwap); out.last.push(r.last); out.high.push(r.high); out.low.push(r.low); out.trades.push(r.trades);
   }
-  return json({ date, from: w.from, to: w.to, unit: "EUR/MWh; t = Budapest local time, product start; vwap = HUPX continuous trades from `from` to `to` minutes before delivery start; last / high / low = all trades of the product so far", ...out });
+  return json({ date, from: w.from, to: w.to, unit: "EUR/MWh; t = Budapest local time, product start; da = day-ahead price, pi = imbalance price; vwap = HUPX continuous trades from `from` to `to` minutes before delivery start; last / high / low = all trades of the product so far", ...out });
 }
 
 // ── /residual：Trading 页用，匈牙利一个交割日的系统剩余负荷（residual load = 负荷 − 光伏 − 风电）的原料：实际值 + 各种预测值（MW，15 分钟）──────────

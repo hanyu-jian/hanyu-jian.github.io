@@ -126,9 +126,10 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
         <span class="stat">Intraday<b id="sId">–</b></span>
         <span class="stat">Sold<b class="g" id="sSell">–</b></span>
         <span class="stat">Bought back<b class="r" id="sBuy">–</b></span>
-        <span class="stat" title="DA volume x DA price">DA revenue<b id="sRevDa">–</b></span>
+        <span class="stat" title="Settled contracts only (actual generation and imbalance price known): DA volume x DA price">DA revenue<b id="sRevDa">–</b></span>
         <span class="stat" title="(Intraday - DA volume) x intraday VWAP: sold = income, bought back = cost">Intraday result<b id="sRevId">–</b></span>
-        <span class="stat" title="DA revenue + intraday result, contracts with a known price only">Position revenue<b id="sRev">–</b></span>
+        <span class="stat" title="(Actual - position) x imbalance price, position = the intraday volume">Imbalance<b id="sRevImb">–</b></span>
+        <span class="stat" title="DA + intraday result + imbalance">Total revenue<b id="sRev">–</b></span>
       </div>
       <div class="tscroll"><table id="tbl"></table></div>
     </div>
@@ -197,7 +198,7 @@ async function fetchPrices(date) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`prices: ${j.error || r.status}`);
   const m = {};
-  j.t.forEach((t, i) => { m[t] = { da: j.da[i], vwap: j.vwap[i], last: j.last[i], high: j.high[i], low: j.low[i] }; });
+  j.t.forEach((t, i) => { m[t] = { da: j.da[i], pi: j.pi ? j.pi[i] : null, vwap: j.vwap[i], last: j.last[i], high: j.high[i], low: j.low[i] }; });
   return m;
 }
 
@@ -249,13 +250,16 @@ function series() {
     x.diff = x.da != null && x.id != null ? x.id - x.da : null;
     const rs = residual(x.t); x.resF = rs.f; x.resA = rs.a;
     x.dev = x.act != null && x.id != null ? x.act - x.id : null;
-    x.pda = p.da ?? null; x.vwap = p.vwap ?? null; x.last = p.last ?? null; x.high = p.high ?? null; x.low = p.low ?? null;
-    // Revenue of the position (EUR) = DA volume x DA price + (intraday volume - DA volume) x intraday VWAP; MWh = MW x 0.25.
-    // Intraday result = what the adjustment brings in (+) or costs (-); null while the VWAP of a changed contract is not known yet.
+    x.pda = p.da ?? null; x.pimb = p.pi ?? null; x.vwap = p.vwap ?? null; x.last = p.last ?? null; x.high = p.high ?? null; x.low = p.low ?? null;
+    // Revenue (EUR), MWh = MW x 0.25.  DA = DA volume x DA price.  Intraday result = (intraday - DA volume) x intraday VWAP (sold = income, bought back = cost;
+    // null while the VWAP of a changed contract is not known yet).  Imbalance = (actual - position) x imbalance price, the same formula as the Imbalance page
+    // with the actual generation (GenActivePW) as the produced volume and the intraday volume as the position; produced more than the position = income.
+    // Total = DA + intraday result + imbalance, only for contracts where all three are known.
     const dMWh = x.da != null && x.id != null ? (x.id - x.da) / 4 : null;
     x.revDa = x.da != null && x.pda != null ? x.da / 4 * x.pda : null;
     x.revId = dMWh == null ? null : dMWh === 0 ? 0 : x.vwap == null ? null : dMWh * x.vwap;
-    x.rev = x.revDa != null && x.revId != null ? x.revDa + x.revId : null;
+    x.revImb = x.act != null && x.id != null && x.pimb != null ? (x.act - x.id) / 4 * x.pimb : null;
+    x.rev = x.revDa != null && x.revId != null && x.revImb != null ? x.revDa + x.revId + x.revImb : null;
     x.now = false;
     return x;
   });
@@ -284,11 +288,8 @@ function paintHead(rows) {
   $("sSell").textContent = n ? `${nf(mwh(x => x.sell))} MWh` : "–";
   $("sBuy").textContent = n ? `${nf(mwh(x => x.buy))} MWh` : "–";
   const ok = rows.filter(x => x.rev != null), sum = f => ok.reduce((a, x) => a + f(x), 0), eur = v => `${v < 0 ? "−" : ""}€${nf(Math.abs(v), 0)}`;
-  $("sRevDa").textContent = ok.length ? eur(sum(x => x.revDa)) : "–";
-  $("sRevId").textContent = ok.length ? eur(sum(x => x.revId)) : "–";
-  $("sRev").textContent = ok.length ? eur(sum(x => x.rev)) : "–";
-  $("sRev").className = ok.length && sum(x => x.rev) < 0 ? "r" : "";
-  $("sRevId").className = ok.length ? (sum(x => x.revId) < 0 ? "r" : sum(x => x.revId) > 0 ? "g" : "") : "";
+  const put = (id, f, signed) => { const e = $(id); if (!ok.length) { e.textContent = "–"; e.className = ""; return; } const v = sum(f); e.textContent = eur(v); e.className = signed ? (v < 0 ? "r" : v > 0 ? "g" : "") : (v < 0 ? "r" : ""); };
+  put("sRevDa", x => x.revDa); put("sRevId", x => x.revId, true); put("sRevImb", x => x.revImb, true); put("sRev", x => x.rev);
 }
 // HUPX intraday gate closure: 15 min before the quarter starts (Budapest time; "-1d" = the evening before the delivery day)
 function gateClose(t) {
@@ -307,16 +308,18 @@ function tickGate() {
   });
 }
 function paintTable(rows) {
+  const sg = v => v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + nf(Math.abs(v), 0);
   const L = $("ahead").value;
   const body = rows.map(x => `<tr data-t="${x.t}" class="${x.now ? "now" : ""} ${x.t === pick ? "sel" : ""}">
     <td class="code">${code(x.t)}<span class="gcd" data-t="${x.t}" title="Gate closes at ${gateClose(x.t).replace(/<[^>]*>/g, "")} (15 min before delivery)"></span></td>
     <td>${nf(x.da)}</td><td>${nf(x.id)}</td><td class="g">${x.sell ? "+" + nf(x.sell) : x.sell === 0 ? "" : "–"}</td><td class="r">${x.buy ? "−" + nf(x.buy) : x.buy === 0 ? "" : "–"}</td>
     <td class="sep">${nf(x.pda)}</td><td><b>${nf(x.vwap)}</b></td><td>${nf(x.last)}</td><td>${nf(x.high)}</td><td>${nf(x.low)}</td>
-    <td class="sep ${x.revId > 0 ? "g" : x.revId < 0 ? "r" : ""}">${x.revId == null ? "–" : (x.revId > 0 ? "+" : x.revId < 0 ? "−" : "") + nf(Math.abs(x.revId), 0)}</td><td><b>${nf(x.rev, 0)}</b></td></tr>`).join("");
+    <td class="sep">${nf(x.revDa, 0)}</td>
+    <td class="${x.revId > 0 ? "g" : x.revId < 0 ? "r" : ""}">${sg(x.revId)}</td><td class="${x.revImb > 0 ? "g" : x.revImb < 0 ? "r" : ""}">${sg(x.revImb)}</td><td><b>${nf(x.rev, 0)}</b></td></tr>`).join("");
   const keepTop = $("tbl").parentElement.scrollTop;
-  $("tbl").innerHTML = `<thead><tr><th rowspan="2">Contract</th><th class="grp" colspan="4">Volume, MW</th><th class="grp" colspan="5">Price, EUR/MWh</th><th class="grp" colspan="2">Revenue, EUR</th></tr>
-    <tr><th class="sub">DA bid</th><th class="sub">Intraday (${L} min ahead)</th><th class="sub">Sell</th><th class="sub">Buy</th><th class="sub sep">DA</th><th class="sub">Intraday VWAP ${IDC_FROM}–${IDC_TO} min</th><th class="sub">Last</th><th class="sub">High</th><th class="sub">Low</th><th class="sub sep" title="(Intraday - DA volume) x intraday VWAP">Intraday result</th><th class="sub" title="DA volume x DA price + intraday result">Position</th></tr></thead>
-    <tbody>${body || `<tr><td colspan="12" class="empty">No contracts to show.</td></tr>`}</tbody>`;
+  $("tbl").innerHTML = `<thead><tr><th rowspan="2">Contract</th><th class="grp" colspan="4">Volume, MW</th><th class="grp" colspan="5">Price, EUR/MWh</th><th class="grp" colspan="4">Revenue, EUR</th></tr>
+    <tr><th class="sub">DA bid</th><th class="sub">Intraday (${L} min ahead)</th><th class="sub">Sell</th><th class="sub">Buy</th><th class="sub sep">DA</th><th class="sub">Intraday VWAP ${IDC_FROM}–${IDC_TO} min</th><th class="sub">Last</th><th class="sub">High</th><th class="sub">Low</th><th class="sub sep" title="DA volume x DA price">DA</th><th class="sub" title="(Intraday - DA volume) x intraday VWAP">Intraday</th><th class="sub" title="(Actual - position) x imbalance price">Imbalance</th><th class="sub" title="DA + intraday + imbalance">Total</th></tr></thead>
+    <tbody>${body || `<tr><td colspan="14" class="empty">No contracts to show.</td></tr>`}</tbody>`;
   tickGate();
   const box = $("tbl").parentElement, tr = $("tbl").querySelector("tr.sel");
   if (scrolledFor !== $("date").value + selected && tr) { box.scrollTop = Math.max(0, tr.offsetTop - 140); scrolledFor = $("date").value + selected; }

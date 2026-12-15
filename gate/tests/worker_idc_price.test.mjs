@@ -40,12 +40,13 @@ console.log("worker_idc_price: ok");
 const { handleIdcMarket } = await import(new URL("data:text/javascript;base64," + Buffer.from(src + "\nexport { handleIdcMarket };").toString("base64")));
 const vwapCsv = "Delivery start,Settlement period,Window start,Window end,VWAP [EUR/MWh],Window volume [MW],Window trades,Product volume [MW],Product trades,Last price [EUR/MWh],High price [EUR/MWh],Low price [EUR/MWh],Final,Updated (UTC)\n"
   + "2026-12-04T16:00:00+01:00,65,,,250,4,2,6,3,101.5,150,90,true,\n2026-12-04T16:15:00+01:00,66,,,,0,0,0,0,,,,false,\n";
-const priceCsv = "Date,DA Price (EUR/MWh),ID3 Price (EUR/MWh),Imbalance Price (EUR/MWh)\n2026-12-04 16:00,120.5,,\n2026-12-04 16:15,118,,\n2026-12-04 16:30,117,,\n";
+const priceCsv = "Date,DA Price (EUR/MWh),ID3 Price (EUR/MWh),Imbalance Price (EUR/MWh)\n2026-12-04 16:00,120.5,,300\n2026-12-04 16:15,118,,\n2026-12-04 16:30,117,,\n";
 const mktFiles = { "enappsys/hupx_id/buckets/2026/2026-12-04.csv": file, "enappsys/hupx_id/vwap/2026/2026-12-04.csv": vwapCsv, "market/prices_HU_2026.csv": priceCsv };
 const mkt = { MARKET: { get: async (k) => (mktFiles[k] === undefined ? null : { text: async () => mktFiles[k] }) } };
 let m = await (await handleIdcMarket(new URL("https://x/ops/api/idc-market?date=2026-12-04"), mkt)).json();
 assert.deepEqual(m.t, ["2026-12-04 16:00", "2026-12-04 16:15", "2026-12-04 16:30"]);
 assert.deepEqual(m.da, [120.5, 118, 117]);
+assert.deepEqual(m.pi, [300, null, null]);
 assert.deepEqual(m.vwap, [250, null, null]);
 assert.deepEqual([m.last, m.high, m.low, m.trades], [[101.5, null, null], [150, null, null], [90, null, null], [3, 0, null]]);
 m = await (await handleIdcMarket(new URL("https://x/ops/api/idc-market?date=2026-12-04&from=70&to=30"), mkt)).json();

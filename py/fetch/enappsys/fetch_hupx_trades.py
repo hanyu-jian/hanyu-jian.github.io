@@ -11,14 +11,14 @@ HUPX 日内连续交易（QH 产品）成交 → 每个产品「交割前 90~60 
 
 计算：产品 D（交割开始，当地时间，如 16:00）→ 窗口 [D−90 分钟, D−60 分钟)（左闭右开，按真实时间）：
     VWAP = Σ(成交价 × 每笔量) / Σ(每笔量)；窗口内没有成交 -> VWAP 留空。
-    窗口随时可以换（改 WIN_FROM / WIN_TO，或用 data/hupx_id/trades 里的逐笔成交重算，不用再请求接口）。
+    窗口随时可以换（改 WIN_FROM / WIN_TO，或用 data/enappsys/hupx_id/trades 里的逐笔成交重算，不用再请求接口）。
     同时把这个产品的**逐笔成交**原样存下来：从窗口开始（D−90）一直抓到交割开始后 2 分钟（成交已全部结束）才定稿
     （Final = true），之后不再请求；定稿前每轮覆盖。
 
-输出一：data/hupx_id/vwap/<交割日年>/<交割日>.csv，每个交割日一个文件，每个产品一行（最多 100 行）。
+输出一：data/enappsys/hupx_id/vwap/<交割日年>/<交割日>.csv，每个交割日一个文件，每个产品一行（最多 100 行）。
   列：Delivery start（带偏移的 ISO 时间）、Settlement period、Window start、Window end、VWAP [EUR/MWh]、
       Window volume [MW]、Window trades、Product volume [MW]、Product trades、Final、Updated (UTC)
-输出二：data/hupx_id/trades/<交割日年>/<交割日>.csv.gz（gzip 压缩，一天约 100~300 KB），每笔成交一行：
+输出二：data/enappsys/hupx_id/trades/<交割日年>/<交割日>.csv.gz（gzip 压缩，一天约 100~300 KB），每笔成交一行：
   Delivery start、Trade time (UTC)、Price [EUR/MWh]、Volume [MW]（每笔量 = 累计量相邻两行之差）。
   夏令时：春季那天只有 92 个产品，秋季回拨那天 100 个（02:00~02:59 出现两遍，接口按「当地时间」查询分不出是哪一遍，
   这 8 个产品跳过并在日志里说明）。成交时间戳是没有偏移的当地时间，回拨那天按行的先后顺序判定第一遍 / 第二遍。
@@ -46,8 +46,8 @@ URL = "https://app.enappsys.com/apxdownload"
 CODE = "hu/elec/hupx/tradeevo/download"
 TZ = ZoneInfo("Europe/Budapest")
 UTC = timezone.utc
-OUT_DIR = Path("data/hupx_id/vwap")
-TRADES_DIR = Path("data/hupx_id/trades")
+OUT_DIR = Path("data/enappsys/hupx_id/vwap")
+TRADES_DIR = Path("data/enappsys/hupx_id/trades")
 TRADE_COLUMNS = ["Delivery start", "Trade time (UTC)", "Price [EUR/MWh]", "Volume [MW]"]
 WIN_FROM, WIN_TO = timedelta(minutes=90), timedelta(minutes=60)      # 窗口 = [D−90, D−60)
 GRACE = timedelta(minutes=2)                                         # 交割开始后再抓一轮（成交上报有延迟），然后定稿

@@ -680,15 +680,15 @@ async function handleIdcMarket(url, env) {
 
 // ── /residual：Trading 页用，匈牙利一个交割日的系统剩余负荷（residual load = 负荷 − 光伏 − 风电）的原料：实际值 + 各种预测值（MW，15 分钟）──────────
 // 数据：R2（eu-market-data）entsoe/load|solar|wind/HU/15min/HU_<年>.csv（实际值，服务器 gen_load 任务写）和 entsoe/forecast/HU/HU_<年>.csv
-// （日前负荷预测、光伏 / 风电的日前 / 日内 / 最新预测，py/fetch/entsoe/fetch_hu_forecast.py 写）。时间标签是当地时间带偏移量；文件按时间排序，
+// （日前负荷预测、光伏 / 风电的日前 / 日内预测，py/fetch/entsoe/fetch_hu_forecast.py 写）。时间标签是当地时间带偏移量；文件按时间排序，
 // 直接在文本里找当天的第一行，不解析整年。缺的文件 / 列就是 null，不报错。剩余负荷在页面里算（可以选用哪一种风光预测）。
-// 返回列式 JSON：t（"YYYY-MM-DD HH:MM"，布达佩斯当地）、load / solar / wind（实际）、load_da、solar_da / solar_id / solar_cur、wind_da / wind_id / wind_cur（预测）。
+// 返回列式 JSON：t（"YYYY-MM-DD HH:MM"，布达佩斯当地）、load / solar / wind（实际）、load_da、solar_da / solar_id、wind_da / wind_id（预测）。
 const RESIDUAL_FILES = [
   ["entsoe/load/HU/15min/HU_{y}.csv", ["Load (MW)"], ["load"]],
   ["entsoe/solar/HU/15min/HU_{y}.csv", ["Solar (MW)"], ["solar"]],
   ["entsoe/wind/HU/15min/HU_{y}.csv", ["Wind (MW)"], ["wind"]],
-  ["entsoe/forecast/HU/HU_{y}.csv", ["Load day-ahead forecast (MW)", "Solar day-ahead forecast (MW)", "Solar intraday forecast (MW)", "Solar current forecast (MW)",
-    "Wind day-ahead forecast (MW)", "Wind intraday forecast (MW)", "Wind current forecast (MW)"], ["load_da", "solar_da", "solar_id", "solar_cur", "wind_da", "wind_id", "wind_cur"]],
+  ["entsoe/forecast/HU/HU_{y}.csv", ["Load day-ahead forecast (MW)", "Solar day-ahead forecast (MW)", "Solar intraday forecast (MW)",
+    "Wind day-ahead forecast (MW)", "Wind intraday forecast (MW)"], ["load_da", "solar_da", "solar_id", "wind_da", "wind_id"]],
 ];
 function entsoeDayRows(text, date, colNames) {
   const nl = text.indexOf("\n");

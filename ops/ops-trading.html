@@ -122,7 +122,7 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
       <div class="chart-card-header">
         <div><h3>System and price</h3>
           <div class="subtitle">Hungary residual load = load − solar − wind (ENTSO-E, MW) · price: DA vs intraday VWAP (EUR/MWh) · dashed = day average · click a chart to select a contract</div></div>
-        <div class="control-group"><label>Wind &amp; solar forecast</label><select id="fcsrc"><option value="da">Day-ahead</option><option value="id">Intraday</option><option value="cur">Current</option></select></div>
+        <div class="control-group"><label>Wind &amp; solar forecast</label><select id="fcsrc"><option value="da">Day-ahead</option><option value="id">Intraday</option></select></div>
       </div>
       <div class="pgrid">
         <div id="chRes"></div><div id="chPrice"></div>
@@ -204,7 +204,7 @@ async function fetchResidual(date) {
   j.t.forEach((t, i) => { const o = {}; Object.keys(j).forEach(k => { if (Array.isArray(j[k]) && k !== "t") o[k] = j[k][i]; }); m[t] = o; });
   return m;
 }
-// Residual load = load - solar - wind (MW). Forecast: day-ahead load forecast - the chosen wind & solar forecast (day-ahead / intraday / current); actual: realised values.
+// Residual load = load - solar - wind (MW). Forecast: day-ahead load forecast - the chosen wind & solar forecast (day-ahead / intraday); actual: realised values.
 function residual(t) {
   const o = resid[t]; if (!o) return { f: null, a: null };
   const k = $("fcsrc").value, sub = (l, s, w) => l == null || s == null || w == null ? null : l - s - w;
@@ -301,7 +301,7 @@ function paintCharts(rows) {
   const base = { animation: false, grid, xAxis, dataZoom: [{ type: "inside" }] };
   const [cVol, cPrice, cVolDiff, cDiff, cRes, cResDiff] = charts;
   const dR = rows.map(x => x.resF != null && x.resA != null ? x.resA - x.resF : null);
-  const fcName = { da: "day-ahead", id: "intraday", cur: "current" }[$("fcsrc").value];
+  const fcName = { da: "day-ahead", id: "intraday" }[$("fcsrc").value];
   cRes.setOption({ ...base, title: title("Residual load: forecast vs actual (MW)"), legend: { top: 6, right: 10, data: [`Forecast (${fcName})`, "Actual"] },
     tooltip: { trigger: "axis", valueFormatter: v => v == null ? "–" : nf(v, 0) + " MW" }, yAxis: yAxis({ scale: true }),
     series: [line(`Forecast (${fcName})`, rows.map(x => x.resF), "#5470c6", { areaStyle: { color: "rgba(84,112,198,.08)" }, markLine: { silent: true, symbol: "none", data: [...dash(avg(rows.map(x => x.resF)), "#5470c6"), ...nowLine] }, markArea: pickArea }),
@@ -363,7 +363,7 @@ function init() {
   const qs = qget("site", v => (SITES.length > 1 && v === "ALL") || SITES.includes(v)); if (qs) selected = qs; markSite();
   $("ahead").innerHTML = HORIZONS.map(h => `<option value="${h}"${h === DEFAULT_AHEAD ? " selected" : ""}>${h} min ahead${h === DEFAULT_AHEAD ? " (default)" : ""}</option>`).join("");
   const qa = qget("ahead", v => HORIZONS.includes(+v)); if (qa) $("ahead").value = qa;
-  const qf = qget("fc", v => ["da", "id", "cur"].includes(v)); if (qf) $("fcsrc").value = qf;
+  const qf = qget("fc", v => ["da", "id"].includes(v)); if (qf) $("fcsrc").value = qf;
   $("date").value = qget("date", isDate) || budapestToday();
   const newDay = () => { pick = null; userPicked = false; schedule(0); };
   $("date").onchange = () => { pick = null; userPicked = false; schedule(); };

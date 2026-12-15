@@ -507,7 +507,7 @@ token 只在服务端，不会发给浏览器；数据不会进入本仓库，�
 
 ### 匈牙利负荷 / 风光预测（ENTSO-E，`forecast` 任务）
 
-服务器抓取程序每 30 分钟（`POLL_FORECAST_MIN`）抓一次匈牙利的日前负荷预测，以及光伏 / 陆上风电的日前、日内、最新预测（`py/fetch/entsoe/fetch_hu_forecast.py`，抓昨天到明天），
+服务器抓取程序每 30 分钟（`POLL_FORECAST_MIN`）抓一次匈牙利的日前负荷预测，以及光伏 / 陆上风电的日前、日内预测（`py/fetch/entsoe/fetch_hu_forecast.py`，抓昨天到明天），
 写进 `data/entsoe/forecast/HU/HU_<年>.csv`（和 `load` / `solar` / `wind` 一样是当地时间带偏移量、15 分钟一行），跟着 `entsoe/` 一起同步到 R2。
 实际值（负荷、光伏、风电）仍由 `gen_load` 任务写在 `data/entsoe/load|solar|wind/HU/15min/`。补历史（一次性）：
 `docker compose -p market-poller run --rm -T entsoe-poller python py/fetch/entsoe/fetch_hu_forecast.py --start 2026-01-01 --end 2026-12-15`，再 `python py/tools/sync_to_r2.py --subdir entsoe`。

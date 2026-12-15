@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
-匈牙利的「预测」数据（ENTSO-E 透明度平台）：日前负荷预测、风电 / 光伏的日前 / 日内 / 最新预测。
+匈牙利的「预测」数据（ENTSO-E 透明度平台）：日前负荷预测、风电 / 光伏的日前 / 日内预测。
 Trading 页用它们和实际值（负荷、光伏、风电，已由 fetch_entsoe.py 的 gen_load 任务写在 load/solar/wind 目录里）算剩余负荷（residual load）：
     剩余负荷 = 负荷 − 光伏 − 风电，预测值和实际值各算一遍，偏差 = 实际 − 预测。
 
 接口（和 fetch_entsoe.py 同一个）：
     日前负荷预测   documentType=A65, processType=A01, outBiddingZone_Domain=10YHU-MAVIR----U
     光伏 / 风电    documentType=A69, in_Domain=10YHU-MAVIR----U, psrType=B16（光伏）/ B19（陆上风电）
-                   processType=A01 日前 | A40 日内 | A18 最新（网页上的 Day-ahead / Intraday / Current 三列）
+                   processType=A01 日前 | A40 日内（网页上的 Current 列和 Intraday 一样，不抓）
   匈牙利没有海上风电。某个序列取不到（接口没有这类数据）只在日志里说一声，其他照常写。
 
 输出：data/entsoe/forecast/HU/HU_<年>.csv（和 load / solar / wind 一样的时间标签：当地时间带偏移量，15 分钟一行）：
-    Date, Load day-ahead forecast (MW), Solar day-ahead / intraday / current forecast (MW), Wind day-ahead / intraday / current forecast (MW)
+    Date, Load day-ahead forecast (MW), Solar day-ahead / intraday forecast (MW), Wind day-ahead / intraday forecast (MW)
   同一时间点新值覆盖旧值，新值为空则保留旧值；一行里某几列为空也保留这一行。同步到 R2 的 entsoe/forecast/HU/（entsoe 目录整个都会同步）。
 
 用法（需要环境变量 ENTSOE_TOKEN）：
@@ -39,10 +39,8 @@ SERIES = {
     "Load day-ahead forecast (MW)":    ("A65", "A01", None),
     "Solar day-ahead forecast (MW)":   ("A69", "A01", "B16"),
     "Solar intraday forecast (MW)":    ("A69", "A40", "B16"),
-    "Solar current forecast (MW)":     ("A69", "A18", "B16"),
     "Wind day-ahead forecast (MW)":    ("A69", "A01", "B19"),
     "Wind intraday forecast (MW)":     ("A69", "A40", "B19"),
-    "Wind current forecast (MW)":      ("A69", "A18", "B19"),
 }
 COLUMNS = list(SERIES)
 

@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "poller"))
 import entsoe_poller as P  # noqa: E402
 
-IV = {"imbalance": 15, "gen_load": 30, "price_window": 10, "price_idle": 60, "afrr": 60, "weather": 360, "enappsys": 360, "mavir": 360}
+IV = {"imbalance": 15, "gen_load": 30, "price_window": 10, "price_idle": 60, "afrr": 60, "weather": 360, "enappsys": 360, "mavir": 360, "forecast": 30}
 UTC = timezone.utc
 
 
@@ -14,7 +14,7 @@ def at(s):                       # 'YYYY-MM-DD HH:MM' 当 UTC
 
 
 def all_recent(now, **over):     # 所有周期性任务刚跑过，每月 / 每天的任务今天也已经跑过
-    last = {k: now - timedelta(minutes=1) for k in ("imbalance", "gen_load", "price", "afrr", "weather", "enappsys", "mavir")}
+    last = {k: now - timedelta(minutes=1) for k in ("imbalance", "gen_load", "price", "afrr", "weather", "enappsys", "mavir", "forecast")}
     last["full_sync"] = now - timedelta(minutes=1)
     last["capacity"] = now - timedelta(minutes=1)
     last.update(over)
@@ -23,7 +23,7 @@ def all_recent(now, **over):     # 所有周期性任务刚跑过，每月 / 每
 
 def test_first_start_runs_everything_periodic():
     jobs = P.due_jobs(at("2026-12-09 10:00"), {}, IV)
-    assert {"imbalance", "gen_load", "price", "afrr", "weather", "enappsys", "mavir", "full_sync"} <= set(jobs) and "capacity" not in jobs     # 9 号不跑装机容量
+    assert {"imbalance", "gen_load", "price", "afrr", "weather", "enappsys", "mavir", "forecast", "full_sync"} <= set(jobs) and "capacity" not in jobs     # 9 号不跑装机容量
 
 
 def test_intervals_per_job():
@@ -159,3 +159,8 @@ def test_page_price_table_is_written_locally_and_synced_like_entsoe():
     up = P.JOBS["combined"][1]
     assert up[1] == "py/build/upload_prices_to_r2.py" and up[up.index("--out-dir") + 1] == "data/market"    # 不连第二个桶：写本地，再同步
     assert "market" in P.SYNC_SUBDIRS
+
+
+def test_forecast_job_covers_yesterday_to_tomorrow():
+    cmd = P.resolve(P.JOBS["forecast"][0], at("2026-12-09 10:00"))
+    assert cmd[1:] == ["py/fetch/entsoe/fetch_hu_forecast.py", "--start", "2026-12-08", "--end", "2026-12-10"]

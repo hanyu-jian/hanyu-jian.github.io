@@ -9,6 +9,7 @@
     imbalance   不平衡价          每 15 分钟                      POLL_IMBALANCE_MIN
     gen_load    发电 + 负荷       每 30 分钟（并重建 15 分钟的光伏 / 风电）   POLL_GEN_LOAD_MIN
     price       日前价            每天中午发布窗口（布鲁塞尔时间 12:00–15:00）每 10 分钟，其余时间每小时   POLL_PRICE_WINDOW_MIN / POLL_PRICE_IDLE_MIN
+    forecast    匈牙利负荷 / 风光预测（Trading 页的剩余负荷）  每 30 分钟    POLL_FORECAST_MIN（写 data/entsoe/forecast/HU/，跟着 entsoe/ 一起同步）
     afrr        aFRR 容量         每小时                          POLL_AFRR_MIN
     capacity    装机容量          每月 1 号 05:00 UTC 之后一次
     weather     云量预报（Open-Meteo，不需要 token）   每 6 小时    POLL_WEATHER_MIN（写 data/weather/，同步到 R2 的 weather/）
@@ -60,12 +61,13 @@ LOOKBACK_DAYS = 7              # 每次回看天数（和 fetch_entsoe 的增量
 # 抓取脚本的 --end 默认是"昨天"（沿用原来每天跑一次的设定），实时更新必须显式给：
 # 不平衡价 / 发电 / 负荷抓到今天（当天已发布的部分），日前价抓到明天（每天中午发布次日价格）。
 # price_only / gen_load 不带 --start 会从 2024-01-01 全量拉，所以也必须带 --start。
-START_TOKEN, TODAY, TOMORROW = "{START}", "{TODAY}", "{TOMORROW}"
+START_TOKEN, TODAY, TOMORROW, YESTERDAY = "{START}", "{TODAY}", "{TOMORROW}", "{YESTERDAY}"
 JOBS: dict[str, list[list[str]]] = {
     "imbalance": [[PY, "py/fetch/entsoe/fetch_imbalance.py", "--mode", "incremental", "--start", START_TOKEN, "--end", TODAY]],
     "gen_load": [[PY, "py/fetch/entsoe/fetch_entsoe.py", "--mode", "gen_load", "--start", START_TOKEN, "--end", TODAY],
                  [PY, "py/build/build_15min.py"]],
     "price": [[PY, "py/fetch/entsoe/fetch_entsoe.py", "--mode", "price_only", "--start", START_TOKEN, "--end", TOMORROW]],
+    "forecast": [[PY, "py/fetch/entsoe/fetch_hu_forecast.py", "--start", YESTERDAY, "--end", TOMORROW]],       # 匈牙利负荷 / 风光预测（Trading 页的剩余负荷），写 data/entsoe/forecast/HU/
     "afrr": [[PY, "py/fetch/entsoe/fetch_afrr_capacity.py", "--country", c] for c in AFRR_COUNTRIES],
     "capacity": [[PY, "py/fetch/entsoe/fetch_capacity.py"]],
     "weather": [[PY, "py/fetch/weather/fetch_cloud.py"]],
@@ -90,6 +92,7 @@ def intervals() -> dict[str, int]:
         "gen_load": env_int("POLL_GEN_LOAD_MIN", 30),
         "price_window": env_int("POLL_PRICE_WINDOW_MIN", 10),
         "price_idle": env_int("POLL_PRICE_IDLE_MIN", 60),
+        "forecast": env_int("POLL_FORECAST_MIN", 30),
         "afrr": env_int("POLL_AFRR_MIN", 60),
         "weather": env_int("POLL_WEATHER_MIN", 360),
         "enappsys": env_int("POLL_ENAPPSYS_MIN", 360),
@@ -114,6 +117,8 @@ def due_jobs(now: datetime, last: dict[str, datetime], iv: dict[str, int] | None
     in_window = 12 <= local.hour < 15                                  # 日前价一般在 CET 12:45 前后发布
     if older_than("price", iv["price_window"] if in_window else iv["price_idle"]):
         out.append("price")
+    if older_than("forecast", iv.get("forecast", 30)):
+        out.append("forecast")
     if older_than("afrr", iv["afrr"]):
         out.append("afrr")
     if older_than("weather", iv.get("weather", 360)):
@@ -143,7 +148,7 @@ def lookback_start(now: datetime | None = None) -> str:
 
 def resolve(cmd: list[str], now: datetime | None = None) -> list[str]:
     today = (now or datetime.now(BRUSSELS)).astimezone(BRUSSELS).date()
-    d = {START_TOKEN: lookback_start(now), TODAY: today.isoformat(), TOMORROW: (today + timedelta(days=1)).isoformat()}
+    d = {START_TOKEN: lookback_start(now), TODAY: today.isoformat(), TOMORROW: (today + timedelta(days=1)).isoformat(), YESTERDAY: (today - timedelta(days=1)).isoformat()}
     return [d.get(a, a) for a in cmd]
 
 

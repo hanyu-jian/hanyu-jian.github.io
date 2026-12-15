@@ -39,13 +39,6 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
 #chPrice, #chDiff, #chRes, #chResDiff { height: 320px; }
 #chPos, #chPosDiff { height: 300px; }
 .pos-card { border-color: #2c3e50; border-width: 1px 1px 1px 5px; }
-.kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
-.kpi { background: #f6f8fa; border-radius: 8px; padding: 10px 14px; }
-.kpi span { display: block; font-size: 12px; color: #888; }
-.kpi b { display: block; font-size: 24px; font-weight: 600; color: #2c3e50; font-variant-numeric: tabular-nums; margin-top: 2px; }
-.kpi b small { font-size: 12px; font-weight: 400; color: #888; margin-left: 3px; }
-.kpi.long b { color: #1e8449; } .kpi.short b { color: #c0392b; }
-@media (max-width: 1000px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 1000px) { .pgrid { grid-template-columns: minmax(0, 1fr); } }
 
 /* ── live clock (same as Overview) ── */
@@ -123,7 +116,6 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
         <div><h3>Position vs actual generation</h3>
           <div class="subtitle" id="posSub">Putnok · MW per 15-min contract · DA bid = what was sold day-ahead · position = intraday forecast (DA bid + intraday adjustment) · actual = generation (GenActivePW)</div></div>
       </div>
-      <div class="kpis" id="kpis"></div>
       <div class="pgrid"><div id="chPos"></div><div id="chPosDiff"></div></div>
     </div>
 
@@ -134,6 +126,9 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
         <span class="stat">Intraday<b id="sId">–</b></span>
         <span class="stat">Sold<b class="g" id="sSell">–</b></span>
         <span class="stat">Bought back<b class="r" id="sBuy">–</b></span>
+        <span class="stat" title="DA volume x DA price">DA revenue<b id="sRevDa">–</b></span>
+        <span class="stat" title="(Intraday - DA volume) x intraday VWAP: sold = income, bought back = cost">Intraday result<b id="sRevId">–</b></span>
+        <span class="stat" title="DA revenue + intraday result, contracts with a known price only">Position revenue<b id="sRev">–</b></span>
       </div>
       <div class="tscroll"><table id="tbl"></table></div>
     </div>
@@ -255,6 +250,12 @@ function series() {
     const rs = residual(x.t); x.resF = rs.f; x.resA = rs.a;
     x.dev = x.act != null && x.id != null ? x.act - x.id : null;
     x.pda = p.da ?? null; x.vwap = p.vwap ?? null; x.last = p.last ?? null; x.high = p.high ?? null; x.low = p.low ?? null;
+    // Revenue of the position (EUR) = DA volume x DA price + (intraday volume - DA volume) x intraday VWAP; MWh = MW x 0.25.
+    // Intraday result = what the adjustment brings in (+) or costs (-); null while the VWAP of a changed contract is not known yet.
+    const dMWh = x.da != null && x.id != null ? (x.id - x.da) / 4 : null;
+    x.revDa = x.da != null && x.pda != null ? x.da / 4 * x.pda : null;
+    x.revId = dMWh == null ? null : dMWh === 0 ? 0 : x.vwap == null ? null : dMWh * x.vwap;
+    x.rev = x.revDa != null && x.revId != null ? x.revDa + x.revId : null;
     x.now = false;
     return x;
   });
@@ -282,6 +283,12 @@ function paintHead(rows) {
   $("sId").textContent = n ? `${nf(mwh(x => x.id))} MWh` : "–";
   $("sSell").textContent = n ? `${nf(mwh(x => x.sell))} MWh` : "–";
   $("sBuy").textContent = n ? `${nf(mwh(x => x.buy))} MWh` : "–";
+  const ok = rows.filter(x => x.rev != null), sum = f => ok.reduce((a, x) => a + f(x), 0), eur = v => `${v < 0 ? "−" : ""}€${nf(Math.abs(v), 0)}`;
+  $("sRevDa").textContent = ok.length ? eur(sum(x => x.revDa)) : "–";
+  $("sRevId").textContent = ok.length ? eur(sum(x => x.revId)) : "–";
+  $("sRev").textContent = ok.length ? eur(sum(x => x.rev)) : "–";
+  $("sRev").className = ok.length && sum(x => x.rev) < 0 ? "r" : "";
+  $("sRevId").className = ok.length ? (sum(x => x.revId) < 0 ? "r" : sum(x => x.revId) > 0 ? "g" : "") : "";
 }
 // HUPX intraday gate closure: 15 min before the quarter starts (Budapest time; "-1d" = the evening before the delivery day)
 function gateClose(t) {
@@ -304,11 +311,12 @@ function paintTable(rows) {
   const body = rows.map(x => `<tr data-t="${x.t}" class="${x.now ? "now" : ""} ${x.t === pick ? "sel" : ""}">
     <td class="code">${code(x.t)}<span class="gcd" data-t="${x.t}" title="Gate closes at ${gateClose(x.t).replace(/<[^>]*>/g, "")} (15 min before delivery)"></span></td>
     <td>${nf(x.da)}</td><td>${nf(x.id)}</td><td class="g">${x.sell ? "+" + nf(x.sell) : x.sell === 0 ? "" : "–"}</td><td class="r">${x.buy ? "−" + nf(x.buy) : x.buy === 0 ? "" : "–"}</td>
-    <td class="sep">${nf(x.pda)}</td><td><b>${nf(x.vwap)}</b></td><td>${nf(x.last)}</td><td>${nf(x.high)}</td><td>${nf(x.low)}</td></tr>`).join("");
+    <td class="sep">${nf(x.pda)}</td><td><b>${nf(x.vwap)}</b></td><td>${nf(x.last)}</td><td>${nf(x.high)}</td><td>${nf(x.low)}</td>
+    <td class="sep ${x.revId > 0 ? "g" : x.revId < 0 ? "r" : ""}">${x.revId == null ? "–" : (x.revId > 0 ? "+" : x.revId < 0 ? "−" : "") + nf(Math.abs(x.revId), 0)}</td><td><b>${nf(x.rev, 0)}</b></td></tr>`).join("");
   const keepTop = $("tbl").parentElement.scrollTop;
-  $("tbl").innerHTML = `<thead><tr><th rowspan="2">Contract</th><th class="grp" colspan="4">Volume, MW</th><th class="grp" colspan="5">Price, EUR/MWh</th></tr>
-    <tr><th class="sub">DA bid</th><th class="sub">Intraday (${L} min ahead)</th><th class="sub">Sell</th><th class="sub">Buy</th><th class="sub sep">DA</th><th class="sub">Intraday VWAP ${IDC_FROM}–${IDC_TO} min</th><th class="sub">Last</th><th class="sub">High</th><th class="sub">Low</th></tr></thead>
-    <tbody>${body || `<tr><td colspan="10" class="empty">No contracts to show.</td></tr>`}</tbody>`;
+  $("tbl").innerHTML = `<thead><tr><th rowspan="2">Contract</th><th class="grp" colspan="4">Volume, MW</th><th class="grp" colspan="5">Price, EUR/MWh</th><th class="grp" colspan="2">Revenue, EUR</th></tr>
+    <tr><th class="sub">DA bid</th><th class="sub">Intraday (${L} min ahead)</th><th class="sub">Sell</th><th class="sub">Buy</th><th class="sub sep">DA</th><th class="sub">Intraday VWAP ${IDC_FROM}–${IDC_TO} min</th><th class="sub">Last</th><th class="sub">High</th><th class="sub">Low</th><th class="sub sep" title="(Intraday - DA volume) x intraday VWAP">Intraday result</th><th class="sub" title="DA volume x DA price + intraday result">Position</th></tr></thead>
+    <tbody>${body || `<tr><td colspan="12" class="empty">No contracts to show.</td></tr>`}</tbody>`;
   tickGate();
   const box = $("tbl").parentElement, tr = $("tbl").querySelector("tr.sel");
   if (scrolledFor !== $("date").value + selected && tr) { box.scrollTop = Math.max(0, tr.offsetTop - 140); scrolledFor = $("date").value + selected; }
@@ -356,14 +364,7 @@ function paintCharts(rows) {
 
 // Position (intraday forecast) vs what the plant really delivers. Red = delivering more than the position (long, sell it), green = less (short, buy it).
 function paintPos(rows) {
-  const L = $("ahead").value, done = rows.filter(x => x.dev != null), mwh = a => a.reduce((p, x) => p + x, 0) / 4;
-  const last = done[done.length - 1], sgn = v => (v > 0 ? "+" : "") + nf(v);
-  const cls = last ? (last.dev > 0 ? "long" : last.dev < 0 ? "short" : "") : "";
-  const k = (l, v, u, c = "") => `<div class="kpi ${c}"><span>${l}</span><b>${v}<small>${u}</small></b></div>`;
-  $("kpis").innerHTML = last
-    ? k("Position (intraday)", nf(last.id), "MW") + k("Actual generation", nf(last.act), "MW") + k("Deviation now", sgn(last.dev), "MW", cls)
-      + k("Deviation so far", sgn(mwh(done.map(x => x.dev))), "MWh", cls) + k("Absolute deviation so far", nf(mwh(done.map(x => Math.abs(x.dev)))), "MWh")
-    : k("Position (intraday)", "–", "MW") + k("Actual generation", "–", "MW") + k("Deviation now", "–", "MW") + k("Deviation so far", "–", "MWh") + k("Absolute deviation so far", "–", "MWh");
+  const L = $("ahead").value, sgn = v => (v > 0 ? "+" : "") + nf(v);
   const cat = rows.map(x => x.t.slice(11, 16));
   const title = t => ({ text: t, left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: "#2c3e50" } });
   const base = { animation: false, grid: { left: 56, right: 24, top: 44, bottom: 34 }, dataZoom: [{ type: "inside" }],

@@ -37,6 +37,15 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
 .chart-card-header .subtitle { font-size: 12px; color: #888; margin-top: 4px; padding-left: 16px; }
 .pgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
 #chVol, #chPrice, #chVolDiff, #chDiff, #chRes, #chResDiff { height: 320px; }
+#chPos, #chPosDiff { height: 300px; }
+.pos-card { border-color: #2c3e50; border-width: 1px 1px 1px 5px; }
+.kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.kpi { background: #f6f8fa; border-radius: 8px; padding: 10px 14px; }
+.kpi span { display: block; font-size: 12px; color: #888; }
+.kpi b { display: block; font-size: 24px; font-weight: 600; color: #2c3e50; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.kpi b small { font-size: 12px; font-weight: 400; color: #888; margin-left: 3px; }
+.kpi.long b { color: #1e8449; } .kpi.short b { color: #c0392b; }
+@media (max-width: 1000px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 1000px) { .pgrid { grid-template-columns: minmax(0, 1fr); } }
 
 /* ── live clock (same as Overview) ── */
@@ -107,6 +116,15 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
   <div class="status" id="status"></div>
 
   <div class="body">
+    <div class="chart-card pos-card">
+      <div class="chart-card-header">
+        <div><h3>Position vs actual generation</h3>
+          <div class="subtitle" id="posSub">Putnok · MW per 15-min contract · position = intraday forecast (DA bid + intraday adjustment) · actual = generation (genactvepower)</div></div>
+      </div>
+      <div class="kpis" id="kpis"></div>
+      <div class="pgrid"><div id="chPos"></div><div id="chPosDiff"></div></div>
+    </div>
+
     <div class="term">
       <div class="term-head">
         <span class="ttl" id="ttl">Putnok · intraday 15-min contracts <small>HUPX local quarterly product · MW per quarter</small></span>
@@ -157,7 +175,8 @@ function syncUrl() {
     history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* only a convenience */ }
 }
 
-let scrolledFor = null, selected = SITES[0], store = {}, prices = {}, resid = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
+const POS_SUB = "Putnok · MW per 15-min contract · position = intraday forecast (DA bid + intraday adjustment) · actual = generation (genactvepower)";
+let actual = {}, scrolledFor = null, selected = SITES[0], store = {}, prices = {}, resid = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
 
 // Budapest wall clock as "YYYY-MM-DD HH:MM:SS" (data timestamps are Budapest local time, so "now" must be too)
 function budapestNow() {
@@ -204,6 +223,13 @@ async function fetchResidual(date) {
   j.t.forEach((t, i) => { const o = {}; Object.keys(j).forEach(k => { if (Array.isArray(j[k]) && k !== "t") o[k] = j[k][i]; }); m[t] = o; });
   return m;
 }
+// Actual generation (MW, 15-min average) per quarter start: source = field genactvepower
+async function fetchActual(date, site) {
+  const r = await getJson(`/ops/api/actual?site=${encodeURIComponent(site)}&date=${date}`);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`actual generation: ${j.error || r.status}`);
+  const m = {}; j.t.forEach((t, i) => { m[t] = j.mw[i]; }); return m;
+}
 // Residual load = load - solar - wind (MW). Forecast: day-ahead load forecast - the chosen wind & solar forecast (day-ahead / intraday); actual: realised values.
 function residual(t) {
   const o = resid[t]; if (!o) return { f: null, a: null };
@@ -241,6 +267,7 @@ function series() {
     x.buy = x.da != null && x.id != null ? Math.max(x.da - x.id, 0) : null;
     x.diff = x.da != null && x.id != null ? x.id - x.da : null;
     const rs = residual(x.t); x.resF = rs.f; x.resA = rs.a;
+    x.act = actual[x.t] ?? null; x.dev = x.act != null && x.id != null ? x.act - x.id : null;
     x.pda = p.da ?? null; x.vwap = p.vwap ?? null; x.last = p.last ?? null; x.high = p.high ?? null; x.low = p.low ?? null;
     x.now = $("date").value === budapestToday() && minutes(x.t) <= minutes(budapestNow()) && minutes(budapestNow()) < minutes(x.t) + 15;
     return x;
@@ -253,7 +280,7 @@ function paint() {
   if (!Object.keys(store).length) { $("tbl").innerHTML = ""; charts.forEach(c => c.clear()); return; }
   if (!view.some(x => x.t === pick)) { pick = null; userPicked = false; }
   if (!pick) { const n = view.find(x => x.now); pick = n ? n.t : null; }
-  tick(); paintHead(view); paintTable(view); paintCharts(view);
+  tick(); paintHead(view); paintPos(view); paintTable(view); paintCharts(view);
 }
 function paintHead(rows) {
   const both = rows.filter(x => x.da != null && x.id != null);
@@ -329,20 +356,51 @@ function paintCharts(rows) {
     series: [bar("Intraday VWAP − DA", dP)] }, true);
 }
 
+// Position (intraday forecast) vs what the plant really delivers. Red = delivering more than the position (long, sell it), green = less (short, buy it).
+function paintPos(rows) {
+  const L = $("ahead").value, done = rows.filter(x => x.dev != null), mwh = a => a.reduce((p, x) => p + x, 0) / 4;
+  const last = done[done.length - 1], sgn = v => (v > 0 ? "+" : "") + nf(v);
+  const cls = last ? (last.dev > 0 ? "long" : last.dev < 0 ? "short" : "") : "";
+  const k = (l, v, u, c = "") => `<div class="kpi ${c}"><span>${l}</span><b>${v}<small>${u}</small></b></div>`;
+  $("kpis").innerHTML = last
+    ? k("Position (intraday)", nf(last.id), "MW") + k("Actual generation", nf(last.act), "MW") + k("Deviation now", sgn(last.dev), "MW", cls)
+      + k("Deviation so far", sgn(mwh(done.map(x => x.dev))), "MWh", cls) + k("Absolute deviation so far", nf(mwh(done.map(x => Math.abs(x.dev)))), "MWh")
+    : k("Position (intraday)", "–", "MW") + k("Actual generation", "–", "MW") + k("Deviation now", "–", "MW") + k("Deviation so far", "–", "MWh") + k("Absolute deviation so far", "–", "MWh");
+  const cat = rows.map(x => x.t.slice(11, 16));
+  const title = t => ({ text: t, left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: "#2c3e50" } });
+  const base = { animation: false, grid: { left: 56, right: 24, top: 44, bottom: 34 }, dataZoom: [{ type: "inside" }],
+    xAxis: { type: "category", data: cat, axisLabel: { interval: 7 }, axisTick: { alignWithLabel: true } },
+    yAxis: { type: "value", splitLine: { lineStyle: { color: "#eef0f3" } } } };
+  const nowHM = budapestNow().slice(11, 16); let ni = -1; rows.forEach((x, i) => { if (x.t.slice(11, 16) <= nowHM) ni = i; });
+  const nowLine = $("date").value === budapestToday() && ni >= 0 ? [{ xAxis: ni, lineStyle: { color: "#e67e22", type: "dotted", width: 2 }, label: { show: true, formatter: "now", color: "#e67e22" } }] : [];
+  const line = (name, vals, color, extra = {}) => ({ name, type: "line", showSymbol: false, data: vals, lineStyle: { color, width: 2.5 }, itemStyle: { color }, ...extra });
+  charts[6].setOption({ ...base, title: title(`Position vs actual generation (MW)`), legend: { top: 6, right: 10, data: [`Position (intraday, ${L} min ahead)`, "Actual"] },
+    tooltip: { trigger: "axis", valueFormatter: v => v == null ? "–" : nf(v) + " MW" },
+    series: [line(`Position (intraday, ${L} min ahead)`, rows.map(x => x.id), "#e67e22", { areaStyle: { color: "rgba(230,126,34,.10)" }, markLine: { silent: true, symbol: "none", data: nowLine } }),
+             line("Actual", rows.map(x => x.act), "#2c3e50")] }, true);
+  charts[7].setOption({ ...base, title: title("Deviation (actual − position, MW)"),
+    tooltip: { trigger: "axis", axisPointer: { type: "line" }, formatter: ps => { const x = rows[ps[0].dataIndex];
+      return `<b>${code(x.t)}</b><br>Actual − position: <b>${x.dev == null ? "–" : sgn(x.dev) + " MW"}</b><br>Position ${nf(x.id)} · actual ${nf(x.act)} MW`; } },
+    series: [{ name: "Actual − position", type: "bar", barCategoryGap: "20%", data: rows.map(x => x.dev == null ? null : { value: Math.round(x.dev * 100) / 100, itemStyle: { color: x.dev > 0 ? "#e84545" : x.dev < 0 ? "#2fb36d" : "#c3c9d0" } }),
+      markLine: { silent: true, symbol: "none", data: [{ yAxis: 0, lineStyle: { color: "#2c3e50", width: 1 }, label: { show: false } }, ...nowLine] } }] }, true);
+}
+
 // ───────────── load ─────────────
 async function load(silent = false) {
   const seq = ++loadSeq, date = $("date").value;
   if (!isDate(date)) return setStatus("Pick a delivery day.", true);
   if (!silent) setStatus("Loading…");
   try {
-    const [out, pr, rs] = await Promise.all([
+    const [out, pr, rs, ac] = await Promise.all([
       Promise.all(SITES.map(async s => [s, await fetchDay(s, date)])),
       fetchPrices(date).then(v => ({ v }), e => ({ e })),
       fetchResidual(date).then(v => ({ v }), e => ({ e })),
+      fetchActual(date, selected === "ALL" ? SITES[0] : selected).then(v => ({ v }), e => ({ e })),
     ]);
     if (seq !== loadSeq) return;
     store = Object.fromEntries(out.filter(([, j]) => j));
-    prices = pr.v || {}; resid = rs.v || {};
+    prices = pr.v || {}; resid = rs.v || {}; actual = ac.v || {};
+    $("posSub").textContent = ac.e ? "Actual generation is not available: " + ac.e.message : POS_SUB;
     if (!Object.keys(store).length) setStatus("No data for this day.", true);
     else if (pr.e || rs.e) setStatus(((pr.e && "Prices are not available: " + pr.e.message) || "") + (pr.e && rs.e ? " · " : "") + ((rs.e && "Residual load is not available: " + rs.e.message) || ""), true);
     else setStatus("");
@@ -372,7 +430,7 @@ function init() {
   $("today").onclick = () => { $("date").value = budapestToday(); newDay(); };
   $("ahead").onchange = repaint; $("fcsrc").onchange = repaint;
   $("tbl").onclick = e => { const tr = e.target.closest("tr[data-t]"); if (tr) choose(tr.dataset.t); };
-  charts = ["chVol", "chPrice", "chVolDiff", "chDiff", "chRes", "chResDiff"].map(id => echarts.init($(id)));
+  charts = ["chVol", "chPrice", "chVolDiff", "chDiff", "chRes", "chResDiff", "chPos", "chPosDiff"].map(id => echarts.init($(id)));
   charts.forEach(c => c.getZr().on("click", e => {                 // clicking anywhere in a chart selects the contract under the pointer
     const p = [e.offsetX, e.offsetY];
     if (!c.containPixel("grid", p)) return;

@@ -577,6 +577,54 @@ async function loadPriceTable(env, y) {
   return { text };
 }
 
+// ── /idc-price：HUPX 日内连续（IDC）成交的加权平均价，窗口 = 交割开始前 from 到 to 分钟（逐 15 分钟产品）────────────
+// 数据：R2（eu-market-data）enappsys/hupx_id/buckets/<年>/<日期>.csv（服务器 hupx-poller 写，py/fetch/enappsys/fetch_hupx_trades.py）。
+// 每个产品一行：Delivery start、Volume [MW]、Price x Volume，后两列各是 72 个用 ; 隔开的数，第 j 个 = 成交时间在交割开始前 (5j, 5j+5] 分钟里
+// 的 Σ每笔量 / Σ(价格×每笔量)。窗口 (to, from] 就是第 to/5 到 from/5-1 个桶：VWAP = ΣPV / ΣV，没有成交则为 null。
+// 返回 { t: ["YYYY-MM-DD HH:MM"（布达佩斯当地，产品开始）], p: [EUR/MWh 或 null] }，一次最多 62 天。
+const IDC_BUCKET_MIN = 5, IDC_N_BUCKETS = 72;
+function idcWindow(q) {
+  const from = Number(q.get("from") ?? 90), to = Number(q.get("to") ?? 60);
+  const ok = (x) => Number.isInteger(x) && x % IDC_BUCKET_MIN === 0;
+  if (!ok(from) || !ok(to) || to < 0 || from > IDC_BUCKET_MIN * IDC_N_BUCKETS || from <= to)
+    return { error: `from / to must be multiples of ${IDC_BUCKET_MIN} minutes with 0 <= to < from <= ${IDC_BUCKET_MIN * IDC_N_BUCKETS}` };
+  return { from, to };
+}
+function idcVwapOfDay(text, from, to, t, p) {
+  const a = to / IDC_BUCKET_MIN, b = from / IDC_BUCKET_MIN;
+  for (const line of text.split("\n").slice(1)) {
+    if (!line) continue;
+    const f = line.replace(/\r/g, "").split(",");
+    if (f.length < 3) continue;
+    const vol = f[1].split(";"), pv = f[2].split(";");
+    let v = 0, s = 0;
+    for (let j = a; j < b; j++) { v += Number(vol[j]) || 0; s += Number(pv[j]) || 0; }
+    t.push(f[0].slice(0, 10) + " " + f[0].slice(11, 16));
+    p.push(v > 0 ? Math.round((s / v) * 10000) / 10000 : null);
+  }
+}
+async function handleIdcPrice(url, env) {
+  const q = url.searchParams;
+  const start = q.get("start");
+  const end = q.get("end") || start;
+  const w = idcWindow(q);
+  if (w.error) return json({ error: w.error }, 400);
+  if (!DATE_RE.test(start || "") || !DATE_RE.test(end) || Number.isNaN(Date.parse(start)) || Number.isNaN(Date.parse(end)))
+    return json({ error: "start / end must be YYYY-MM-DD" }, 400);
+  if (end < start) return json({ error: "end must not be before start" }, 400);
+  if (daysBetween(start, end) + 1 > IMB_MAX_DAYS) return json({ error: `at most ${IMB_MAX_DAYS} days per request` }, 400);
+  if (!env.MARKET) return json({ error: "R2 binding MARKET is not configured" }, 500);
+  const days = [];
+  for (let d = start; d <= end; d = nextDay(d)) days.push(d);
+  const texts = await Promise.all(days.map(async (d) => {
+    const obj = await env.MARKET.get(`enappsys/hupx_id/buckets/${d.slice(0, 4)}/${d}.csv`);
+    return obj ? obj.text() : null;
+  }));
+  const t = [], p = [];
+  texts.forEach((x) => { if (x) idcVwapOfDay(x.charCodeAt(0) === 0xfeff ? x.slice(1) : x, w.from, w.to, t, p); });
+  return json({ start, end, from: w.from, to: w.to, unit: "EUR/MWh, volume-weighted average of the HUPX continuous intraday trades from `from` to `to` minutes before delivery start; t = Budapest local time, product start", t, p });
+}
+
 async function handleImbalance(url, env) {
   const q = url.searchParams;
   const site = q.get("site");
@@ -802,6 +850,16 @@ async function handleOps(request, env, url, path) {
     if (!env.GITHUB_TOKEN) return json({ error: "GITHUB_TOKEN is not configured" }, 500);
     try {
       return await handleProduction(url, env);
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
+    }
+  }
+
+  // HUPX IDC 成交加权平均价（窗口可调）
+  if (path === "/ops/api/idc-price") {
+    if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+    try {
+      return await handleIdcPrice(url, env);
     } catch (e) {
       return json({ error: String(e.message || e) }, 502);
     }

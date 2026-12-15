@@ -20,6 +20,11 @@ HUPX 日内连续交易（QH 产品）成交 → 每个产品「交割前 90~60 
       Window volume [MW]、Window trades、Product volume [MW]、Product trades、Final、Updated (UTC)
 输出二：data/enappsys/hupx_id/trades/<交割日年>/<交割日>.csv.gz（gzip 压缩，一天约 100~300 KB），每笔成交一行：
   Delivery start、Trade time (UTC)、Price [EUR/MWh]、Volume [MW]（每笔量 = 累计量相邻两行之差）。
+输出三：data/enappsys/hupx_id/buckets/<交割日年>/<交割日>.csv —— 由逐笔成交汇总出来的「提前量分桶」表，给页面（Worker）按任意窗口现场算 VWAP：
+  每个产品一行：Delivery start；Volume [MW]、Price x Volume 两列各是 72 个用 ; 隔开的数，第 j 个（j=0..71）= 成交时间落在
+  交割开始前 (5j, 5j+5] 分钟里的 Σ每笔量、Σ(价格×每笔量)。提前 from 到 to 分钟（to < 提前量 <= from，5 的倍数）的 VWAP
+  = 第 to/5 到 from/5−1 个桶的 ΣPV / ΣV，和 summarize 的左闭右开窗口完全一致。逐笔文件每写一次就重新汇总；
+  旧数据用 --rebuild-buckets 从逐笔文件重新生成（不请求接口）。
   夏令时：春季那天只有 92 个产品，秋季回拨那天 100 个（02:00~02:59 出现两遍，接口按「当地时间」查询分不出是哪一遍，
   这 8 个产品跳过并在日志里说明）。成交时间戳是没有偏移的当地时间，回拨那天按行的先后顺序判定第一遍 / 第二遍。
 
@@ -48,6 +53,9 @@ TZ = ZoneInfo("Europe/Budapest")
 UTC = timezone.utc
 OUT_DIR = Path("data/enappsys/hupx_id/vwap")
 TRADES_DIR = Path("data/enappsys/hupx_id/trades")
+BUCKETS_DIR = Path("data/enappsys/hupx_id/buckets")
+BUCKET_MIN, N_BUCKETS = 5, 72                                         # 每桶 5 分钟，覆盖交割前 0~360 分钟
+BUCKET_COLUMNS = ["Delivery start", "Volume [MW]", "Price x Volume"]
 TRADE_COLUMNS = ["Delivery start", "Trade time (UTC)", "Price [EUR/MWh]", "Volume [MW]"]
 WIN_FROM, WIN_TO = timedelta(minutes=90), timedelta(minutes=60)      # 窗口 = [D−90, D−60)
 GRACE = timedelta(minutes=2)                                         # 交割开始后再抓一轮（成交上报有延迟），然后定稿
@@ -214,11 +222,56 @@ def trade_rows(trades) -> list[list[str]]:
     return [[t[0].strftime("%Y-%m-%dT%H:%M:%SZ"), f"{t[1]:g}", f"{t[2]:g}"] for t in trades]
 
 
+def bucket_row(d_utc: datetime, raw: list[list[str]]) -> tuple[list[float], list[float]]:
+    """一个产品的 72 个桶：(Σ每笔量, Σ价格×每笔量)。桶 j = 成交时间在交割开始前 (5j, 5j+5] 分钟。"""
+    vol, pv = [0.0] * N_BUCKETS, [0.0] * N_BUCKETS
+    for ts, price, v in raw:
+        a = (d_utc - datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)).total_seconds()
+        if a <= 0 or a > N_BUCKETS * BUCKET_MIN * 60:
+            continue
+        j = int(-(-a // (BUCKET_MIN * 60))) - 1
+        vol[j] += float(v)
+        pv[j] += float(price) * float(v)
+    return vol, pv
+
+
+def buckets_file(d_utc: datetime, buckets_dir: Path = BUCKETS_DIR) -> Path:
+    d = d_utc.astimezone(TZ).date()
+    return buckets_dir / str(d.year) / f"{d.isoformat()}.csv"
+
+
+def write_buckets(path: Path, by_product: dict[str, list[list[str]]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".part")
+    with open(tmp, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f, lineterminator="\n")
+        w.writerow(BUCKET_COLUMNS)
+        for k in sorted(by_product, key=lambda k: datetime.fromisoformat(k).astimezone(UTC)):
+            vol, pv = bucket_row(datetime.fromisoformat(k).astimezone(UTC), by_product[k])
+            w.writerow([k, ";".join(f"{x:.3f}".rstrip("0").rstrip(".") or "0" for x in vol),
+                        ";".join(f"{x:.3f}".rstrip("0").rstrip(".") or "0" for x in pv)])
+    tmp.replace(path)
+
+
+def rebuild_buckets(trades_dir: Path, buckets_dir: Path, log=print) -> int:
+    """从已存的逐笔文件重新生成全部分桶文件（不请求接口）。"""
+    n = 0
+    for tf in sorted(trades_dir.glob("*/*.csv.gz")):
+        by_product = read_trades(tf)
+        if not by_product:
+            continue
+        first = datetime.fromisoformat(next(iter(by_product))).astimezone(UTC)
+        write_buckets(buckets_file(first, buckets_dir), by_product)
+        n += 1
+    log(f"重新生成 {n} 个分桶文件")
+    return n
+
+
 class DayBuffer:
     """同一个交割日的 VWAP 行和逐笔成交先攒在内存里，换天 / 结束时一起写盘（补历史时避免每个产品都重写整天的压缩文件）。"""
 
-    def __init__(self, out_dir: Path, trades_dir: Path):
-        self.out_dir, self.trades_dir = out_dir, trades_dir
+    def __init__(self, out_dir: Path, trades_dir: Path, buckets_dir: Path):
+        self.out_dir, self.trades_dir, self.buckets_dir = out_dir, trades_dir, buckets_dir
         self.cur = None            # (vwap_path, trades_path, rows, trades)
         self.dirty = False
 
@@ -226,13 +279,14 @@ class DayBuffer:
         vp, tp = day_file(d_utc, self.out_dir), trades_file(d_utc, self.trades_dir)
         if self.cur is None or self.cur[0] != vp:
             self.flush()
-            self.cur = (vp, tp, read_day(vp), read_trades(tp))
+            self.cur = (vp, tp, read_day(vp), read_trades(tp), buckets_file(d_utc, self.buckets_dir))
         return self.cur[2], self.cur[3]
 
     def flush(self):
         if self.cur and self.dirty:
-            vp, tp, rows, trades = self.cur
-            write_trades(tp, trades)                         # 先写逐笔，再写 VWAP 行：中途断了，没写 VWAP 行的产品下次会重抓
+            vp, tp, rows, trades, bp = self.cur
+            write_trades(tp, trades)                         # 先写逐笔，再写分桶，最后写 VWAP 行：中途断了，没写 VWAP 行的产品下次会重抓
+            write_buckets(bp, trades)
             write_day(vp, rows)
         self.dirty = False
 
@@ -246,10 +300,10 @@ def credentials():
 
 
 def update_products(products, now: datetime, user: str, secret: str, out_dir: Path = OUT_DIR, session=requests,
-                    pause: float = 0.0, log=print, trades_dir: Path = TRADES_DIR) -> int:
+                    pause: float = 0.0, log=print, trades_dir: Path = TRADES_DIR, buckets_dir: Path | None = None) -> int:
     """抓这些产品、算窗口 VWAP、存逐笔成交、写进各交割日文件；返回新增或变化的产品数。已定稿的跳过。"""
     changed = 0
-    buf = DayBuffer(out_dir, trades_dir)
+    buf = DayBuffer(out_dir, trades_dir, buckets_dir if buckets_dir is not None else trades_dir.parent / "buckets")
     try:
         for d in products:
             if is_ambiguous(d.astimezone(TZ).replace(tzinfo=None)):
@@ -288,8 +342,12 @@ def main(argv=None):
     ap.add_argument("--end", help="补历史：最后一个交割日（含），缺省 = --start")
     ap.add_argument("--out-dir", type=Path, default=OUT_DIR)
     ap.add_argument("--trades-dir", type=Path, default=TRADES_DIR)
+    ap.add_argument("--rebuild-buckets", action="store_true", help="不请求接口：从已存的逐笔文件重新生成全部分桶文件")
     ap.add_argument("--pause", type=float, default=0.3, help="补历史时每个请求之间等几秒（默认 %(default)s）")
     a = ap.parse_args(argv)
+    if a.rebuild_buckets:
+        rebuild_buckets(a.trades_dir, a.trades_dir.parent / "buckets")
+        return 0
     user, secret = credentials()
     now = datetime.now(UTC)
     if a.start:

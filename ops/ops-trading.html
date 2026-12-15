@@ -119,7 +119,7 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
     <div class="chart-card pos-card">
       <div class="chart-card-header">
         <div><h3>Position vs actual generation</h3>
-          <div class="subtitle" id="posSub">Putnok · MW per 15-min contract · position = intraday forecast (DA bid + intraday adjustment) · actual = generation (genactvepower)</div></div>
+          <div class="subtitle" id="posSub">Putnok · MW per 15-min contract · position = intraday forecast (DA bid + intraday adjustment) · actual = generation (GenActivePW)</div></div>
       </div>
       <div class="kpis" id="kpis"></div>
       <div class="pgrid"><div id="chPos"></div><div id="chPosDiff"></div></div>
@@ -175,8 +175,7 @@ function syncUrl() {
     history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* only a convenience */ }
 }
 
-const POS_SUB = "Putnok · MW per 15-min contract · position = intraday forecast (DA bid + intraday adjustment) · actual = generation (genactvepower)";
-let actual = {}, scrolledFor = null, selected = SITES[0], store = {}, prices = {}, resid = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
+let scrolledFor = null, selected = SITES[0], store = {}, prices = {}, resid = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
 
 // Budapest wall clock as "YYYY-MM-DD HH:MM:SS" (data timestamps are Budapest local time, so "now" must be too)
 function budapestNow() {
@@ -223,13 +222,6 @@ async function fetchResidual(date) {
   j.t.forEach((t, i) => { const o = {}; Object.keys(j).forEach(k => { if (Array.isArray(j[k]) && k !== "t") o[k] = j[k][i]; }); m[t] = o; });
   return m;
 }
-// Actual generation (MW, 15-min average) per quarter start: source = field genactvepower
-async function fetchActual(date, site) {
-  const r = await getJson(`/ops/api/actual?site=${encodeURIComponent(site)}&date=${date}`);
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(`actual generation: ${j.error || r.status}`);
-  const m = {}; j.t.forEach((t, i) => { m[t] = j.mw[i]; }); return m;
-}
 // Residual load = load - solar - wind (MW). Forecast: day-ahead load forecast - the chosen wind & solar forecast (day-ahead / intraday); actual: realised values.
 function residual(t) {
   const o = resid[t]; if (!o) return { f: null, a: null };
@@ -246,7 +238,8 @@ function siteSeries(payload, L) {
     const t = r[0].slice(0, 16);
     const da = r[2] == null ? null : r[2] / 250;
     const id = j < 0 || r[3 + j] == null ? null : r[3 + j] / 250;
-    return { t, da, id };
+    const act = r[r.length - 1] == null ? null : r[r.length - 1] / 250;   // last column = actual_kwh (GenActivePW)
+    return { t, da, id, act };
   });
 }
 // All sites: sum per quarter; a value counts only if every site has it.
@@ -255,19 +248,20 @@ function series() {
   if (sites.some(s => !store[s])) return null;
   const L = +$("ahead").value, m = new Map();
   sites.forEach(s => siteSeries(store[s], L).forEach(x => {
-    let o = m.get(x.t); if (!o) { o = { t: x.t, da: 0, id: 0, nd: 0, ni: 0 }; m.set(x.t, o); }
+    let o = m.get(x.t); if (!o) { o = { t: x.t, da: 0, id: 0, act: 0, nd: 0, ni: 0, na: 0 }; m.set(x.t, o); }
     if (x.da != null) { o.da += x.da; o.nd++; }
     if (x.id != null) { o.id += x.id; o.ni++; }
+    if (x.act != null) { o.act += x.act; o.na++; }
   }));
   const need = sites.length;
   return [...m.values()].sort((a, b) => a.t < b.t ? -1 : 1).map(o => {
-    const x = { t: o.t, da: o.nd === need ? o.da : null, id: o.ni === need ? o.id : null };
+    const x = { t: o.t, da: o.nd === need ? o.da : null, id: o.ni === need ? o.id : null, act: o.na === need ? o.act : null };
     const p = prices[x.t] || {};
     x.sell = x.da != null && x.id != null ? Math.max(x.id - x.da, 0) : null;
     x.buy = x.da != null && x.id != null ? Math.max(x.da - x.id, 0) : null;
     x.diff = x.da != null && x.id != null ? x.id - x.da : null;
     const rs = residual(x.t); x.resF = rs.f; x.resA = rs.a;
-    x.act = actual[x.t] ?? null; x.dev = x.act != null && x.id != null ? x.act - x.id : null;
+    x.dev = x.act != null && x.id != null ? x.act - x.id : null;
     x.pda = p.da ?? null; x.vwap = p.vwap ?? null; x.last = p.last ?? null; x.high = p.high ?? null; x.low = p.low ?? null;
     x.now = $("date").value === budapestToday() && minutes(x.t) <= minutes(budapestNow()) && minutes(budapestNow()) < minutes(x.t) + 15;
     return x;
@@ -391,16 +385,14 @@ async function load(silent = false) {
   if (!isDate(date)) return setStatus("Pick a delivery day.", true);
   if (!silent) setStatus("Loading…");
   try {
-    const [out, pr, rs, ac] = await Promise.all([
+    const [out, pr, rs] = await Promise.all([
       Promise.all(SITES.map(async s => [s, await fetchDay(s, date)])),
       fetchPrices(date).then(v => ({ v }), e => ({ e })),
       fetchResidual(date).then(v => ({ v }), e => ({ e })),
-      fetchActual(date, selected === "ALL" ? SITES[0] : selected).then(v => ({ v }), e => ({ e })),
     ]);
     if (seq !== loadSeq) return;
     store = Object.fromEntries(out.filter(([, j]) => j));
-    prices = pr.v || {}; resid = rs.v || {}; actual = ac.v || {};
-    $("posSub").textContent = ac.e ? "Actual generation is not available: " + ac.e.message : POS_SUB;
+    prices = pr.v || {}; resid = rs.v || {};
     if (!Object.keys(store).length) setStatus("No data for this day.", true);
     else if (pr.e || rs.e) setStatus(((pr.e && "Prices are not available: " + pr.e.message) || "") + (pr.e && rs.e ? " · " : "") + ((rs.e && "Residual load is not available: " + rs.e.message) || ""), true);
     else setStatus("");

@@ -193,7 +193,7 @@ def read_day(path: Path) -> dict[str, dict]:
 
 def write_day(path: Path, rows: dict[str, dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".part")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.part")   # per-process name: the poller and a manual rebuild may write the same file at once
     with open(tmp, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=COLUMNS, lineterminator="\n")
         w.writeheader()
@@ -220,7 +220,7 @@ def read_trades(path: Path) -> dict[str, list[list[str]]]:
 
 def write_trades(path: Path, by_product: dict[str, list[list[str]]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".part")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.part")   # per-process name: the poller and a manual rebuild may write the same file at once
     with gzip.open(tmp, "wt", newline="", encoding="utf-8", compresslevel=6) as f:
         w = csv.writer(f, lineterminator="\n")
         w.writerow(TRADE_COLUMNS)
@@ -254,7 +254,7 @@ def buckets_file(d_utc: datetime, buckets_dir: Path = BUCKETS_DIR) -> Path:
 
 def write_buckets(path: Path, by_product: dict[str, list[list[str]]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".part")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.part")   # per-process name: the poller and a manual rebuild may write the same file at once
     with open(tmp, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f, lineterminator="\n")
         w.writerow(BUCKET_COLUMNS)

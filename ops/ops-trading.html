@@ -74,6 +74,7 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
 .term tbody tr.sel td { background: #f1f4ff; }
 .term tbody tr.now td { background: #fff4e0; }
 .term tbody tr.now td:first-child { box-shadow: inset 3px 0 0 #e67e22; }
+.term td.gc { text-align: left; color: #4a5560; }
 .term .code { color: #2c3e50; font-weight: 600; }
 .g { color: #1e8449; } .r { color: #c0392b; } .m { color: #aaa; }
 .empty { padding: 18px; text-align: center; color: #888; }
@@ -285,16 +286,21 @@ function paintHead(rows) {
   $("sSell").textContent = n ? `${nf(mwh(x => x.sell))} MWh` : "–";
   $("sBuy").textContent = n ? `${nf(mwh(x => x.buy))} MWh` : "–";
 }
+// HUPX intraday gate closure: 15 min before the quarter starts (Budapest time; "-1d" = the evening before the delivery day)
+function gateClose(t) {
+  const m = +t.slice(11, 13) * 60 + +t.slice(14, 16) - 15, d = m < 0 ? m + 1440 : m;
+  return `${String(Math.floor(d / 60)).padStart(2, "0")}:${String(d % 60).padStart(2, "0")}${m < 0 ? ' <small class="m">-1d</small>' : ""}`;
+}
 function paintTable(rows) {
   const L = $("ahead").value;
   const body = rows.map(x => `<tr data-t="${x.t}" class="${x.now ? "now" : ""} ${x.t === pick ? "sel" : ""}">
-    <td class="code">${code(x.t)}</td>
+    <td class="code">${code(x.t)}</td><td class="gc">${gateClose(x.t)}</td>
     <td>${nf(x.da)}</td><td>${nf(x.id)}</td><td class="g">${x.sell ? "+" + nf(x.sell) : x.sell === 0 ? "" : "–"}</td><td class="r">${x.buy ? "−" + nf(x.buy) : x.buy === 0 ? "" : "–"}</td>
     <td class="sep">${nf(x.pda)}</td><td><b>${nf(x.vwap)}</b></td><td>${nf(x.last)}</td><td>${nf(x.high)}</td><td>${nf(x.low)}</td></tr>`).join("");
   const keepTop = $("tbl").parentElement.scrollTop;
-  $("tbl").innerHTML = `<thead><tr><th rowspan="2">Contract</th><th class="grp" colspan="4">Volume, MW</th><th class="grp" colspan="5">Price, EUR/MWh</th></tr>
+  $("tbl").innerHTML = `<thead><tr><th rowspan="2">Contract</th><th rowspan="2" title="Gate closure = 15 min before the quarter starts">Gate close</th><th class="grp" colspan="4">Volume, MW</th><th class="grp" colspan="5">Price, EUR/MWh</th></tr>
     <tr><th class="sub">DA bid</th><th class="sub">Intraday (${L} min ahead)</th><th class="sub">Sell</th><th class="sub">Buy</th><th class="sub sep">DA</th><th class="sub">Intraday VWAP ${IDC_FROM}–${IDC_TO} min</th><th class="sub">Last</th><th class="sub">High</th><th class="sub">Low</th></tr></thead>
-    <tbody>${body || `<tr><td colspan="10" class="empty">No contracts to show.</td></tr>`}</tbody>`;
+    <tbody>${body || `<tr><td colspan="11" class="empty">No contracts to show.</td></tr>`}</tbody>`;
   const box = $("tbl").parentElement, tr = $("tbl").querySelector("tr.sel");
   if (scrolledFor !== $("date").value + selected && tr) { box.scrollTop = Math.max(0, tr.offsetTop - 140); scrolledFor = $("date").value + selected; }
   else box.scrollTop = keepTop;

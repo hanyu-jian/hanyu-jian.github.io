@@ -54,3 +54,22 @@ m = await (await handleIdcMarket(new URL("https://x/ops/api/idc-market?date=2026
 assert.deepEqual(m.t, []);
 assert.equal((await handleIdcMarket(new URL("https://x/ops/api/idc-market?date=nope"), mkt)).status, 400);
 console.log("worker_idc_market: ok");
+
+// ── /residual（Trading 页）：实际 + 预测的负荷 / 光伏 / 风电 ──
+const { handleResidual } = await import(new URL("data:text/javascript;base64," + Buffer.from(src + "\nexport { handleResidual };").toString("base64")));
+const resFiles = {
+  "entsoe/load/HU/15min/HU_2026.csv": "Date,Load (MW)\n2026-12-03T23:45+01:00,5000\n2026-12-04T00:00+01:00,5789.72\n2026-12-04T00:15+01:00,5648.05\n2026-12-05T00:00+01:00,1\n",
+  "entsoe/solar/HU/15min/HU_2026.csv": "Date,Solar (MW)\n2026-12-04T00:00+01:00,13.04\n2026-12-04T00:15+01:00,\n",
+  "entsoe/forecast/HU/HU_2026.csv": "Date,Load day-ahead forecast (MW),Solar day-ahead forecast (MW),Wind day-ahead forecast (MW)\n2026-12-04T00:00+01:00,5643.2,0,100.5\n2026-12-04T00:15+01:00,5562.39,0,\n",
+};
+const resEnv = { MARKET: { get: async (k) => (resFiles[k] === undefined ? null : { text: async () => resFiles[k] }) } };
+let rs = await (await handleResidual(new URL("https://x/ops/api/residual?date=2026-12-04"), resEnv)).json();
+assert.deepEqual(rs.t, ["2026-12-04 00:00", "2026-12-04 00:15"]);                // 只取这一天，别的天不要
+assert.deepEqual(rs.load, [5789.72, 5648.05]);
+assert.deepEqual(rs.solar, [13.04, null]);
+assert.deepEqual(rs.wind, [null, null]);                                          // 没有这个文件：null
+assert.deepEqual([rs.load_da, rs.solar_da, rs.wind_da, rs.solar_id], [[5643.2, 5562.39], [0, 0], [100.5, null], [null, null]]);
+rs = await (await handleResidual(new URL("https://x/ops/api/residual?date=2026-12-07"), resEnv)).json();
+assert.deepEqual(rs.t, []);
+assert.equal((await handleResidual(new URL("https://x/ops/api/residual?date=x"), resEnv)).status, 400);
+console.log("worker_residual: ok");

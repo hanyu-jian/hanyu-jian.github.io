@@ -678,6 +678,61 @@ async function handleIdcMarket(url, env) {
   return json({ date, from: w.from, to: w.to, unit: "EUR/MWh; t = Budapest local time, product start; vwap = HUPX continuous trades from `from` to `to` minutes before delivery start; last / high / low = all trades of the product so far", ...out });
 }
 
+// ── /residual：Trading 页用，匈牙利一个交割日的系统剩余负荷（residual load = 负荷 − 光伏 − 风电）的原料：实际值 + 各种预测值（MW，15 分钟）──────────
+// 数据：R2（eu-market-data）entsoe/load|solar|wind/HU/15min/HU_<年>.csv（实际值，服务器 gen_load 任务写）和 entsoe/forecast/HU/HU_<年>.csv
+// （日前负荷预测、光伏 / 风电的日前 / 日内 / 最新预测，py/fetch/entsoe/fetch_hu_forecast.py 写）。时间标签是当地时间带偏移量；文件按时间排序，
+// 直接在文本里找当天的第一行，不解析整年。缺的文件 / 列就是 null，不报错。剩余负荷在页面里算（可以选用哪一种风光预测）。
+// 返回列式 JSON：t（"YYYY-MM-DD HH:MM"，布达佩斯当地）、load / solar / wind（实际）、load_da、solar_da / solar_id / solar_cur、wind_da / wind_id / wind_cur（预测）。
+const RESIDUAL_FILES = [
+  ["entsoe/load/HU/15min/HU_{y}.csv", ["Load (MW)"], ["load"]],
+  ["entsoe/solar/HU/15min/HU_{y}.csv", ["Solar (MW)"], ["solar"]],
+  ["entsoe/wind/HU/15min/HU_{y}.csv", ["Wind (MW)"], ["wind"]],
+  ["entsoe/forecast/HU/HU_{y}.csv", ["Load day-ahead forecast (MW)", "Solar day-ahead forecast (MW)", "Solar intraday forecast (MW)", "Solar current forecast (MW)",
+    "Wind day-ahead forecast (MW)", "Wind intraday forecast (MW)", "Wind current forecast (MW)"], ["load_da", "solar_da", "solar_id", "solar_cur", "wind_da", "wind_id", "wind_cur"]],
+];
+function entsoeDayRows(text, date, colNames) {
+  const nl = text.indexOf("\n");
+  const header = text.slice(0, nl < 0 ? text.length : nl).replace(/\r/g, "").replace(/^\ufeff/, "").split(",");
+  const cols = colNames.map((c) => header.indexOf(c));
+  const out = new Map();
+  let i = text.indexOf("\n" + date + "T");
+  if (i < 0) return out;
+  i += 1;
+  while (i < text.length && text.startsWith(date + "T", i)) {
+    let e = text.indexOf("\n", i);
+    if (e < 0) e = text.length;
+    const f = text.slice(i, e).replace(/\r/g, "").split(",");
+    out.set(f[0].slice(0, 10) + " " + f[0].slice(11, 16), cols.map((c) => (c < 0 || f[c] === undefined || f[c] === "" ? null : Number(f[c]))));
+    i = e + 1;
+  }
+  return out;
+}
+async function handleResidual(url, env) {
+  const date = url.searchParams.get("date");
+  if (!DATE_RE.test(date || "") || Number.isNaN(Date.parse(date))) return json({ error: "date must be YYYY-MM-DD" }, 400);
+  if (!env.MARKET) return json({ error: "R2 binding MARKET is not configured" }, 500);
+  const y = date.slice(0, 4);
+  const names = RESIDUAL_FILES.flatMap((f) => f[2]);
+  const rows = new Map();
+  await Promise.all(RESIDUAL_FILES.map(async ([key, cols, out]) => {
+    const obj = await env.MARKET.get(key.replace("{y}", y));
+    if (!obj) return;
+    const got = entsoeDayRows(await obj.text(), date, cols);
+    for (const [t, v] of got) {
+      let r = rows.get(t);
+      if (!r) { r = {}; rows.set(t, r); }
+      out.forEach((n, i) => { r[n] = v[i]; });
+    }
+  }));
+  const res = { t: [] };
+  names.forEach((n) => { res[n] = []; });
+  for (const t of [...rows.keys()].sort()) {
+    res.t.push(t);
+    names.forEach((n) => res[n].push(rows.get(t)[n] ?? null));
+  }
+  return json({ date, unit: "MW per 15 min; t = Budapest local time, quarter start; residual load = load - solar - wind", ...res });
+}
+
 async function handleImbalance(url, env) {
   const q = url.searchParams;
   const site = q.get("site");
@@ -903,6 +958,16 @@ async function handleOps(request, env, url, path) {
     if (!env.GITHUB_TOKEN) return json({ error: "GITHUB_TOKEN is not configured" }, 500);
     try {
       return await handleProduction(url, env);
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
+    }
+  }
+
+  // Trading 页：系统剩余负荷（实际 + 预测的原料）
+  if (path === "/ops/api/residual") {
+    if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+    try {
+      return await handleResidual(url, env);
     } catch (e) {
       return json({ error: String(e.message || e) }, 502);
     }

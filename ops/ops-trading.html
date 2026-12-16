@@ -114,7 +114,7 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
     <div class="chart-card pos-card">
       <div class="chart-card-header">
         <div><h3>Position vs actual generation</h3>
-          <div class="subtitle" id="posSub">Putnok · MW per 15-min contract · DA bid = what was sold day-ahead · position = intraday forecast (DA bid + intraday adjustment) · actual = generation (GenActivePW)</div></div>
+          <div class="subtitle" id="posSub">Putnok · MWh per 15-min contract · DA bid = what was sold day-ahead · position = intraday forecast (DA bid + intraday adjustment) · actual = generation (GenActivePW)</div></div>
       </div>
       <div class="pgrid"><div id="chPos"></div><div id="chPosDiff"></div></div>
     </div>
@@ -367,7 +367,7 @@ function paintCharts(rows) {
 
 // Position (intraday forecast) vs what the plant really delivers. Red = delivering more than the position (long, sell it), green = less (short, buy it).
 function paintPos(rows) {
-  const L = $("ahead").value, sgn = (v, d = 2) => (v > 0 ? "+" : "") + nf(v, d);
+  const L = $("ahead").value, sgn = (v, d = 2) => (v > 0 ? "+" : "") + nf(v, d), q4 = v => v == null ? null : v / 4;   // MW per 15-min contract -> MWh
   const cat = rows.map(x => x.t.slice(11, 16));
   const title = t => ({ text: t, left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: "#2c3e50" } });
   const base = { animation: false, grid: { left: 56, right: 24, top: 44, bottom: 34 }, dataZoom: [{ type: "inside" }],
@@ -376,15 +376,15 @@ function paintPos(rows) {
   const nowHM = budapestNow().slice(11, 16); let ni = -1; rows.forEach((x, i) => { if (x.t.slice(11, 16) <= nowHM) ni = i; });
   const nowLine = $("date").value === budapestToday() && ni >= 0 ? [{ xAxis: ni, lineStyle: { color: "#e67e22", type: "dotted", width: 2 }, label: { show: true, formatter: "now", color: "#e67e22" } }] : [];
   const line = (name, vals, color, extra = {}) => ({ name, type: "line", showSymbol: false, data: vals, lineStyle: { color, width: 2.5 }, itemStyle: { color }, ...extra });
-  charts[4].setOption({ ...base, title: title(`DA bid, position and actual generation (MW)`), legend: { top: 6, right: 10, data: ["DA bid", `Position (intraday, ${L} min ahead)`, "Actual"] },
-    tooltip: { trigger: "axis", valueFormatter: v => v == null ? "–" : nf(v) + " MW" },
-    series: [line("DA bid", rows.map(x => x.da), "#5470c6", { lineStyle: { color: "#5470c6", width: 2, type: "dashed" } }),
-             line(`Position (intraday, ${L} min ahead)`, rows.map(x => x.id), "#e67e22", { areaStyle: { color: "rgba(230,126,34,.10)" }, markLine: { silent: true, symbol: "none", data: nowLine } }),
-             line("Actual", rows.map(x => x.act), "#2c3e50")] }, true);
-  charts[5].setOption({ ...base, title: title("Imbalance (actual − position, MW)"),
+  charts[4].setOption({ ...base, title: title(`DA bid, position and actual generation (MWh per 15 min)`), legend: { top: 6, right: 10, data: ["DA bid", `Position (intraday, ${L} min ahead)`, "Actual"] },
+    tooltip: { trigger: "axis", valueFormatter: v => v == null ? "–" : nf(v, 3) + " MWh" },
+    series: [line("DA bid", rows.map(x => q4(x.da)), "#5470c6", { lineStyle: { color: "#5470c6", width: 2, type: "dashed" } }),
+             line(`Position (intraday, ${L} min ahead)`, rows.map(x => q4(x.id)), "#e67e22", { areaStyle: { color: "rgba(230,126,34,.10)" }, markLine: { silent: true, symbol: "none", data: nowLine } }),
+             line("Actual", rows.map(x => q4(x.act)), "#2c3e50")] }, true);
+  charts[5].setOption({ ...base, title: title("Imbalance (actual − position, MWh per 15 min)"),
     tooltip: { trigger: "axis", axisPointer: { type: "line" }, formatter: ps => { const x = rows[ps[0].dataIndex];
-      return `<b>${code(x.t)}</b><br>Imbalance: <b>${x.dev == null ? "–" : sgn(x.dev) + " MW (" + sgn(x.dev / 4, 3) + " MWh)"}</b><br>Position ${nf(x.id)} · actual ${nf(x.act)} MW<br>Imbalance price ${nf(x.pimb)} EUR/MWh · <b>${x.revImb == null ? "–" : (x.revImb < 0 ? "−" : "+") + "€" + nf(Math.abs(x.revImb), 0)}</b>`; } },
-    series: [{ name: "Imbalance", type: "bar", barCategoryGap: "20%", data: rows.map(x => x.dev == null ? null : { value: Math.round(x.dev * 100) / 100, itemStyle: { color: x.dev > 0 ? "#e84545" : x.dev < 0 ? "#2fb36d" : "#c3c9d0" } }),
+      return `<b>${code(x.t)}</b><br>Imbalance: <b>${x.dev == null ? "–" : sgn(x.dev / 4, 3) + " MWh"}</b><br>Position ${nf(q4(x.id), 3)} · actual ${nf(q4(x.act), 3)} MWh<br>Imbalance price ${nf(x.pimb)} EUR/MWh · <b>${x.revImb == null ? "–" : (x.revImb < 0 ? "−" : "+") + "€" + nf(Math.abs(x.revImb), 0)}</b>`; } },
+    series: [{ name: "Imbalance", type: "bar", barCategoryGap: "20%", data: rows.map(x => x.dev == null ? null : { value: Math.round(x.dev / 4 * 1000) / 1000, itemStyle: { color: x.dev > 0 ? "#e84545" : x.dev < 0 ? "#2fb36d" : "#c3c9d0" } }),
       markLine: { silent: true, symbol: "none", data: [{ yAxis: 0, lineStyle: { color: "#2c3e50", width: 1 }, label: { show: false } }, ...nowLine] } }] }, true);
 }
 

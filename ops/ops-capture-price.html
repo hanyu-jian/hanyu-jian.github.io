@@ -170,8 +170,9 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
 const SITES = ["Putnok", "Serenyfalva", "Sajokaza", "Szuhakálló 1", "Szuhakálló 2"];
 // Theoretical production of the Capture Price page is recomputed here with the OLD monthly PR (the data in R2 already use the new PR).
 // To go back to the new PR set USE_OLD_PR = false. Same formula as vcom calc_theoretical_production.py:
-// MWh(15 min) = MIN(AC limit, MAX(0, POA avg / 1000 x DC capacity x PR of the month) / 4)
-const USE_OLD_PR = true;
+// MWh(15 min) = MAX(0, POA avg / 1000 x DC capacity x PR of the month) / 4
+// For the time being WITHOUT the AC limit (same as the tokaj workbook): set APPLY_AC_LIMIT = true to cap each 15 min at the AC limit again.
+const USE_OLD_PR = true, APPLY_AC_LIMIT = false;
 const DC_MWP = { "Putnok": 28.5948, "Serenyfalva": 36.8131, "Sajokaza": 51.0086, "Szuhakálló 1": 43.1257, "Szuhakálló 2": 36.8131 };
 const AC_LIMIT = { "Putnok": 5.35, "Serenyfalva": 6.85, "Sajokaza": 9.57, "Szuhakálló 1": 8.1, "Szuhakálló 2": 6.85 };
 const PR_OLD = {
@@ -233,7 +234,7 @@ function parseTheoryOldPR(text, into, site) {
     if (!lines[i]) continue;
     const f = lines[i].split(","), v = f[col];
     if (v === undefined || v === "") continue;
-    const mwh = Math.min(AC_LIMIT[site], Math.max(0, +v / 1000 * DC_MWP[site] * PR_OLD[site][+f[0].slice(5, 7) - 1]) / 4);
+    const raw = Math.max(0, +v / 1000 * DC_MWP[site] * PR_OLD[site][+f[0].slice(5, 7) - 1]) / 4, mwh = APPLY_AC_LIMIT ? Math.min(AC_LIMIT[site], raw) : raw;
     into.m.set(f[0].slice(0, 16), mwh * 1000);
   }
 }

@@ -168,6 +168,19 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
 
 <script>
 const SITES = ["Putnok", "Serenyfalva", "Sajokaza", "Szuhakálló 1", "Szuhakálló 2"];
+// Theoretical production of the Capture Price page is recomputed here with the OLD monthly PR (the data in R2 already use the new PR).
+// To go back to the new PR set USE_OLD_PR = false. Same formula as vcom calc_theoretical_production.py:
+// MWh(15 min) = MIN(AC limit, MAX(0, POA avg / 1000 x DC capacity x PR of the month) / 4)
+const USE_OLD_PR = true;
+const DC_MWP = { "Putnok": 28.5948, "Serenyfalva": 36.8131, "Sajokaza": 51.0086, "Szuhakálló 1": 43.1257, "Szuhakálló 2": 36.8131 };
+const AC_LIMIT = { "Putnok": 5.35, "Serenyfalva": 6.85, "Sajokaza": 9.57, "Szuhakálló 1": 8.1, "Szuhakálló 2": 6.85 };
+const PR_OLD = {
+  "Putnok": [0.9548, 0.9514, 0.922, 0.8906, 0.8536, 0.8417, 0.8431, 0.8555, 0.8811, 0.9101, 0.9291, 0.9462],
+  "Serenyfalva": [0.9362, 0.9362, 0.9073, 0.8792, 0.8412, 0.8351, 0.8232, 0.8417, 0.8683, 0.8902, 0.9106, 0.9234],
+  "Sajokaza": [0.9628, 0.9595, 0.9234, 0.8963, 0.8621, 0.8588, 0.8498, 0.8593, 0.8845, 0.9144, 0.9296, 0.9505],
+  "Szuhakálló 1": [0.9396, 0.9405, 0.8992, 0.8754, 0.8417, 0.8298, 0.8313, 0.8417, 0.8626, 0.8887, 0.9077, 0.9229],
+  "Szuhakálló 2": [0.9529, 0.9529, 0.9177, 0.8935, 0.8512, 0.856, 0.8346, 0.856, 0.8797, 0.9035, 0.9191, 0.9367],
+};
 const FIRST_YEAR = 2024, THIS_YEAR = new Date().getFullYear();
 const COLORS = { baseload: '#d0d4d8', solar: '#f39c12', post_s: '#e67e22', bar: '#e74c3c' };
 const INTERVAL_H = 0.25;
@@ -212,6 +225,18 @@ function parsePrice(text) {
   return { keys: [...m.keys()], pr: [...m.values()] };
 }
 // Theoretical production CSV: Date, POA, MWh, kWh. Returns Map(key -> kWh); blanks are left out.
+// theoretical production with the old PR, recomputed from the POA column (kWh per 15 min)
+function parseTheoryOldPR(text, into, site) {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/), col = lines[0].split(",").findIndex(h => h.startsWith("POA"));
+  if (col < 0) throw new Error("POA column not found in production data");
+  for (let i = 1; i < lines.length; i++) {
+    if (!lines[i]) continue;
+    const f = lines[i].split(","), v = f[col];
+    if (v === undefined || v === "") continue;
+    const mwh = Math.min(AC_LIMIT[site], Math.max(0, +v / 1000 * DC_MWP[site] * PR_OLD[site][+f[0].slice(5, 7) - 1]) / 4);
+    into.m.set(f[0].slice(0, 16), mwh * 1000);
+  }
+}
 function parseGen(text, into) {
   const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/), col = lines[0].split(",").findIndex(h => h.includes("[kWh]"));
   if (col < 0) throw new Error("kWh column not found in production data");
@@ -225,7 +250,7 @@ async function load() {
   const years = []; for (let y = FIRST_YEAR; y <= THIS_YEAR; y++) years.push(y);
   const jobs = [getText("/ops/api/price").then(t => { price = parsePrice(t); })];
   SITES.forEach(s => { gen[s] = { m: new Map() };
-    years.forEach(y => jobs.push(getText(`/ops/api/theoretical?site=${encodeURIComponent(s)}&year=${y}`).then(t => { if (t) parseGen(t, gen[s]); }))); });
+    years.forEach(y => jobs.push(getText(`/ops/api/theoretical?site=${encodeURIComponent(s)}&year=${y}`).then(t => { if (t) (USE_OLD_PR ? parseTheoryOldPR(t, gen[s], s) : parseGen(t, gen[s])); }))); });
   // Metered production (vcom data/meter): if it cannot be loaded the rest of the page still works.
   SITES.forEach(s => { met[s] = { m: new Map() };
     years.forEach(y => jobs.push(getText(`/ops/api/metered?site=${encodeURIComponent(s)}&year=${y}`).then(t => { if (t) parseGen(t, met[s]); })

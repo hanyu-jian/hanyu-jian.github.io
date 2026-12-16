@@ -124,6 +124,21 @@
         .annual-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 12px; }
         .annual-chart { height: 430px; }
 
+
+        .chart-card-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex-shrink: 0; }
+        .chart-card-controls label { font-size: 13px; font-weight: 600; color: #2c3e50; white-space: nowrap; }
+        .chart-card-controls select { min-width: 90px; }
+        .btn-group-inline { display: flex; border: 1px solid #ccc; border-radius: 6px; overflow: hidden; }
+        .btn-group-inline button {
+            padding: 6px 13px; font-size: 13px; font-family: inherit; font-weight: 500;
+            background: #fff; border: none; border-right: 1px solid #ccc; cursor: pointer; color: #555;
+            transition: background 0.15s, color 0.15s; white-space: nowrap;
+        }
+        .btn-group-inline button:last-child { border-right: none; }
+        .btn-group-inline button:hover { background: #f0f2f5; color: #2c3e50; }
+        .btn-group-inline button.active { background: #2c3e50; color: #fff; }
+        .trend-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+
         .loading { text-align: center; padding: 40px 20px; color: #666; font-size: 15px; }
 
         @media (max-width: 1100px) {
@@ -177,6 +192,30 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
     <div id="loadingMsg" class="loading">Loading generation data...</div>
 
     <div class="chart-grid" style="display:none;" id="chartGrid">
+        <div class="chart-card">
+            <div class="chart-card-header trend-header">
+                <div>
+                    <h3>Generation Trend</h3>
+                    <div class="subtitle" id="trendSubtitle">Stacked generation by technology (average MW per period) for selected countries, with Load.</div>
+                </div>
+                <div class="chart-card-controls">
+                    <label>Year</label>
+                    <select id="trendYear"></select>
+                    <label>Frequency</label>
+                    <div class="btn-group-inline" id="freqGroupTrend">
+                        <button data-freq="15min" class="active">15min</button>
+                        <button data-freq="hourly">Hourly</button>
+                        <button data-freq="daily">Daily</button>
+                        <button data-freq="weekly">Weekly</button>
+                        <button data-freq="monthly">Monthly</button>
+                    </div>
+                    <button class="export-btn" onclick="exportTrendCSV()"> Export CSV</button>
+                </div>
+            </div>
+            <div id="trendLoading" class="loading" style="display:none;padding:10px;">Loading 15-min data...</div>
+            <div id="trendChart" style="width:100%; height:480px;"></div>
+        </div>
+
         <div class="chart-card">
             <div class="chart-card-header">
                 <div style="display:flex; align-items:center; justify-content:space-between;">
@@ -430,7 +469,7 @@ function buildCountryCheckboxes() {
         const item = document.createElement('div');
         item.className = 'country-item';
         const cb = document.createElement('input');
-        cb.type = 'checkbox'; cb.value = c; cb.checked = c === 'CEE';
+        cb.type = 'checkbox'; cb.value = c; cb.checked = c === 'HU';
         cb.addEventListener('change', refresh);
         const span = document.createElement('span');
         span.textContent = c;
@@ -1011,6 +1050,7 @@ function refresh() {
     });
 
     buildHtmlLegend();
+    drawTrend();
 
     if (!selected.length) {
         charts.annualDetail.clear();
@@ -1041,6 +1081,8 @@ async function init() {
     charts.chart2026     = echarts.init(document.getElementById('chart2026'));
     charts.annualDetail  = echarts.init(document.getElementById('annualDetailChart'));
     charts.annualGroup   = echarts.init(document.getElementById('annualGroupChart'));
+    charts.trend         = echarts.init(document.getElementById('trendChart'));
+    initTrendControls();
 
     refresh();
 
@@ -1134,6 +1176,252 @@ function exportAnnualGenerationCSV() {
         ? lastAnnualData.selectedCountries.slice().sort().join('-')
         : 'none';
     downloadCSV(`annual_generation_${countryLabel}_${lastAnnualData.year}.csv`, toCSV(rows));
+}
+
+/* ============================================================
+   Generation Trend (15min precision, selectable frequency)
+   ============================================================ */
+const trendState = { freq: '15min' };
+const gen15Cache = {};      // cc -> { res, text }  (raw text, parsed lazily per year)
+const gen15Parsed = {};     // cc|year -> Map(tsKey -> {cat: value})
+const load15Cache = {};     // year -> { res, map: Map(tsKey -> {cc: value}) }
+let lastTrendData = null;
+let trendToken = 0;
+
+const TS_ISO = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)([+-]\d\d:\d\d)?/;
+const TS_LEG = /^(\d{4})\/(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d{2})/;
+function pad2(n) { return String(n).padStart(2, '0'); }
+// returns { key:'YYYY-MM-DD HH:MM'+offset, label:'YYYY-MM-DD HH:MM', year, month } or null
+function parseTs(s) {
+    let m = TS_ISO.exec(s);
+    if (m) {
+        const label = `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}`;
+        return { key: label + (m[6] || ''), label, year: +m[1], month: +m[2] };
+    }
+    m = TS_LEG.exec(s);
+    if (m) {
+        const label = `${m[1]}-${pad2(m[2])}-${pad2(m[3])} ${pad2(m[4])}:${m[5]}`;
+        return { key: label, label, year: +m[1], month: +m[2] };
+    }
+    return null;
+}
+
+async function getGen15(cc) {
+    if (gen15Cache[cc]) return gen15Cache[cc];
+    let res = '15min';
+    let r = await ENTSOE.fetchGeneration(cc, '15min');
+    if (!r.ok) { res = 'hourly'; r = await ENTSOE.fetchGeneration(cc, 'hourly'); }
+    if (!r.ok) throw new Error(`generation ${cc} HTTP ${r.status}`);
+    gen15Cache[cc] = { res, text: await r.text() };
+    return gen15Cache[cc];
+}
+
+function parseGenYear(cc, year) {
+    const ck = cc + '|' + year;
+    if (gen15Parsed[ck]) return gen15Parsed[ck];
+    const map = new Map();
+    const lines = gen15Cache[cc].text.split(/\r?\n/);
+    const prefix = String(year);
+    for (let i = 1; i < lines.length; i++) {
+        const line = lines[i];
+        if (!line || line.slice(0, 4) !== prefix) continue;
+        const a = line.indexOf(',');
+        const b = line.lastIndexOf(',');
+        if (a < 0 || b <= a) continue;
+        const v = parseFloat(line.slice(b + 1));
+        if (!Number.isFinite(v)) continue;
+        const ts = parseTs(line.slice(0, a));
+        if (!ts) continue;
+        const cat = normalizeCategory(line.slice(a + 1, b));
+        const ck2 = canonicalKey(cat);
+        if (ck2 === 'load' || ck2.includes('renewable share') || ck2.includes('cross')) continue;
+        let row = map.get(ts.key);
+        if (!row) { row = { label: ts.label, month: ts.month, tech: {} }; map.set(ts.key, row); }
+        row.tech[cat] = (row.tech[cat] || 0) + v;
+    }
+    gen15Parsed[ck] = map;
+    return map;
+}
+
+async function getLoad15(year) {
+    if (load15Cache[year]) return load15Cache[year];
+    let res = '15min';
+    let r = await ENTSOE.fetchWide('load', '15min', year);
+    if (!r.ok) { res = 'hourly'; r = await ENTSOE.fetchWide('load', 'hourly', year); }
+    const map = new Map();
+    if (r.ok) {
+        const lines = (await r.text()).split(/\r?\n/);
+        const headers = lines[0].split(',').map(h => h.trim());
+        for (let i = 1; i < lines.length; i++) {
+            if (!lines[i]) continue;
+            const cols = lines[i].split(',');
+            const ts = parseTs(cols[0]);
+            if (!ts || ts.year !== year) continue;
+            const vals = {};
+            for (let j = 1; j < headers.length; j++) {
+                const v = parseFloat(cols[j]);
+                if (Number.isFinite(v)) vals[headers[j]] = v;
+            }
+            map.set(ts.key, { label: ts.label, month: ts.month, vals });
+        }
+    }
+    load15Cache[year] = { res, map };
+    return load15Cache[year];
+}
+
+function trendBucket(label, freq) {
+    if (freq === '15min') return label;
+    if (freq === 'hourly') return label.slice(0, 13) + ':00';
+    if (freq === 'daily') return label.slice(0, 10);
+    if (freq === 'weekly') return isoWeekKey(label.slice(0, 10));
+    return label.slice(0, 7);
+}
+function isoWeekKey(dateStr) {
+    const d = new Date(dateStr + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() + 3 - (d.getUTCDay() + 6) % 7);
+    const week1 = new Date(Date.UTC(d.getUTCFullYear(), 0, 4));
+    const wk = 1 + Math.round(((d - week1) / 86400000 - 3 + (week1.getUTCDay() + 6) % 7) / 7);
+    return `${d.getUTCFullYear()}-W${pad2(wk)}`;
+}
+
+async function drawTrend() {
+    const chart = charts.trend;
+    if (!chart) return;
+    const token = ++trendToken;
+    const year = parseInt(document.getElementById('trendYear').value, 10);
+    const freq = trendState.freq;
+    const selected = getSelectedCountries();
+    const mFrom = parseInt(document.getElementById('monthFrom').value, 10);
+    const mTo = parseInt(document.getElementById('monthTo').value, 10);
+    const loadingEl = document.getElementById('trendLoading');
+    const subEl = document.getElementById('trendSubtitle');
+
+    if (!selected.length || mFrom > mTo || !year) { lastTrendData = null; chart.clear(); return; }
+
+    loadingEl.style.display = 'block';
+    try {
+        await Promise.all(selected.map(getGen15));
+        const loadInfo = await getLoad15(year);
+        if (token !== trendToken) return;
+
+        // sum technologies across countries per timestamp
+        const merged = new Map();
+        selected.forEach(cc => {
+            parseGenYear(cc, year).forEach((row, key) => {
+                if (row.month < mFrom || row.month > mTo) return;
+                let m = merged.get(key);
+                if (!m) { m = { label: row.label, tech: {} }; merged.set(key, m); }
+                for (const t in row.tech) m.tech[t] = (m.tech[t] || 0) + row.tech[t];
+            });
+        });
+
+        // bucket
+        const buckets = new Map(); // bucketKey -> { n, tech:{}, loadSum, loadN }
+        const getB = k => { let b = buckets.get(k); if (!b) { b = { n: 0, tech: {}, loadSum: 0, loadN: 0 }; buckets.set(k, b); } return b; };
+        merged.forEach(m => {
+            const b = getB(trendBucket(m.label, freq));
+            b.n++;
+            for (const t in m.tech) b.tech[t] = (b.tech[t] || 0) + m.tech[t];
+        });
+        loadInfo.map.forEach(r => {
+            if (r.month < mFrom || r.month > mTo) return;
+            let sum = 0, any = false;
+            selected.forEach(cc => { const v = r.vals[cc]; if (Number.isFinite(v)) { sum += v; any = true; } });
+            if (!any) return;
+            const b = getB(trendBucket(r.label, freq));
+            b.loadSum += sum; b.loadN++;
+        });
+
+        const keys = [...buckets.keys()].sort();
+        const techSet = new Set();
+        buckets.forEach(b => Object.keys(b.tech).forEach(t => techSet.add(t)));
+        const techs = [...techSet].sort((a, b) => a.localeCompare(b));
+        const techData = {};
+        techs.forEach(t => {
+            techData[t] = keys.map(k => { const b = buckets.get(k); return b.n ? +((b.tech[t] || 0) / b.n).toFixed(2) : null; });
+        });
+        const loadSeries = keys.map(k => { const b = buckets.get(k); return b.loadN ? +(b.loadSum / b.loadN).toFixed(2) : null; });
+
+        const usedRes = selected.some(cc => gen15Cache[cc].res !== '15min') ? 'hourly' : '15min';
+        subEl.textContent = 'Stacked generation by technology (average MW per period) for selected countries, with Load.' +
+            (usedRes === 'hourly' && freq === '15min' ? ' ⚠ 15-min generation data not available for all selected countries; showing hourly resolution.' : '');
+
+        lastTrendData = { year, freq, selected: selected.slice(), keys, techs, techData, loadSeries };
+
+        // initial zoom window: the last N points depending on frequency
+        const windowPts = { '15min': 96 * 3, hourly: 24 * 14 }[freq];
+        const startPct = windowPts && keys.length > windowPts ? (1 - windowPts / keys.length) * 100 : 0;
+        const rotate = (freq === '15min' || freq === 'hourly' || freq === 'daily') ? 30 : 0;
+
+        const series = techs.map(t => {
+            const col = typeToColor(t);
+            return {
+                name: t, type: 'line', stack: 'gen', smooth: false, symbol: 'none', sampling: 'lttb',
+                data: techData[t], itemStyle: { color: col },
+                lineStyle: { width: 0.8, color: col }, areaStyle: { opacity: 1, color: col }
+            };
+        });
+        series.push({
+            name: 'Load', type: 'line', smooth: false, symbol: 'none', data: loadSeries,
+            itemStyle: { color: '#111827' }, lineStyle: { width: 2, color: '#111827' }, z: 10
+        });
+
+        chart.setOption({
+            tooltip: {
+                trigger: 'axis', axisPointer: { type: 'cross', lineStyle: { color: '#bbb' } },
+                formatter: params => {
+                    let html = `<div style="font-size:13px;font-weight:600;margin-bottom:4px;">${params[0]?.axisValue}</div>`;
+                    params.slice().reverse().forEach(p => {
+                        if (p.value == null || isNaN(p.value)) return;
+                        html += `<div style="display:flex;align-items:center;gap:6px;margin:1px 0;">
+                            <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${p.color};flex-shrink:0;"></span>
+                            <span style="flex:1">${p.seriesName}</span>
+                            <span style="font-weight:600;margin-left:8px;">${Number(p.value).toFixed(1)} MW</span></div>`;
+                    });
+                    return html;
+                }
+            },
+            legend: { type: 'scroll', icon: 'circle', itemWidth: 10, itemHeight: 10, bottom: 0, textStyle: { color: '#2c3e50', fontSize: 12 } },
+            dataZoom: [
+                { type: 'slider', xAxisIndex: 0, bottom: 32, height: 22, start: startPct, end: 100,
+                  borderColor: '#e6e9ed', fillerColor: 'rgba(44,62,80,0.08)', handleStyle: { color: '#2c3e50' },
+                  textStyle: { color: '#6c757d', fontSize: 10 }, brushSelect: false },
+                { type: 'inside', xAxisIndex: 0, start: startPct, end: 100, zoomOnMouseWheel: true, moveOnMouseMove: true }
+            ],
+            grid: { left: 68, right: 24, top: 24, bottom: 96 },
+            xAxis: { type: 'category', data: keys, boundaryGap: false, axisLabel: { color: '#6c757d', fontSize: 11, rotate }, axisLine: { lineStyle: { color: '#ccc' } } },
+            yAxis: { type: 'value', name: 'MW', nameTextStyle: { color: '#555' }, axisLabel: { color: '#555' }, splitLine: { lineStyle: { color: '#e6e9ed' } } },
+            series
+        }, true);
+    } catch (e) {
+        subEl.textContent = 'Failed to load generation trend: ' + (e && e.message ? e.message : e);
+        chart.clear();
+    } finally {
+        if (token === trendToken) loadingEl.style.display = 'none';
+    }
+}
+
+function initTrendControls() {
+    const ys = document.getElementById('trendYear');
+    ys.innerHTML = [2026, 2025, 2024].map(y => `<option value="${y}">${y}</option>`).join('');
+    ys.value = String(new Date().getFullYear() >= 2026 ? Math.min(new Date().getFullYear(), 2026) : 2026);
+    ys.addEventListener('change', drawTrend);
+    document.getElementById('freqGroupTrend').addEventListener('click', e => {
+        const btn = e.target.closest('button[data-freq]');
+        if (!btn) return;
+        document.querySelectorAll('#freqGroupTrend button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        trendState.freq = btn.dataset.freq;
+        drawTrend();
+    });
+}
+
+function exportTrendCSV() {
+    if (!lastTrendData || !lastTrendData.keys.length) { alert('No data loaded yet.'); return; }
+    const d = lastTrendData;
+    const rows = [['Time', ...d.techs.map(t => t + ' (MW)'), 'Load (MW)']];
+    d.keys.forEach((k, i) => rows.push([k, ...d.techs.map(t => d.techData[t][i]), d.loadSeries[i]]));
+    downloadCSV(`generation_trend_${d.selected.slice().sort().join('-')}_${d.year}_${d.freq}.csv`, toCSV(rows));
 }
 
 init();

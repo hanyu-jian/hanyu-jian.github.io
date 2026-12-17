@@ -221,14 +221,14 @@ async function fetchPrices(date) {
   return m;
 }
 
-// Axpo deals of the day (the intraday trades through the Axpo DMA API): { deals: [{ t: "YYYY-MM-DD HH:MM" product start, volume (MW, + sell / - buy), price (EUR/MWh) }] }.
+// Axpo deals of the day (the intraday trades through the Axpo DMA API, written to R2 by the axpo-trader on the server): { deals: [{ t: "YYYY-MM-DD HH:MM" product start, volume (MW, Axpo sign: - sell / + buy), price (EUR/MWh), confirmed }] }.
 // The feed does not exist everywhere yet: a missing or unreadable one just leaves the Axpo column empty. Result: product start -> volume-weighted deal price.
 async function fetchAxpo(date) {
   const r = await getJson(`/ops/api/axpo-deals?date=${date}`);
   if (!r.ok) return {};
   const j = await r.json().catch(() => null);
   const w = {};
-  ((j && j.deals) || []).forEach(d => { if (d.t && isFinite(d.price) && isFinite(d.volume) && d.volume !== 0) { const o = w[d.t] || (w[d.t] = { v: 0, pv: 0 }); o.v += Math.abs(d.volume); o.pv += Math.abs(d.volume) * d.price; } });
+  ((j && j.deals) || []).forEach(d => { if (d.t && d.confirmed !== false && isFinite(d.price) && isFinite(d.volume) && d.volume !== 0) { const o = w[d.t] || (w[d.t] = { v: 0, pv: 0 }); o.v += Math.abs(d.volume); o.pv += Math.abs(d.volume) * d.price; } });
   return Object.fromEntries(Object.entries(w).map(([t, o]) => [t, o.pv / o.v]));
 }
 async function fetchResidual(date) {

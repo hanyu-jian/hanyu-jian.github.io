@@ -536,7 +536,7 @@ async function handleAxpoOverrides(request, url, env, who, now = new Date()) {
     doc.items = doc.items && typeof doc.items === "object" ? doc.items : {};
     const old = doc.items[t] && typeof doc.items[t] === "object" ? doc.items[t] : {};
     if (mode === "clear") delete doc.items[t];
-    else if (mode === "take") doc.items[t] = { ...old, take: { offer, by: who, at: now.toISOString() } };        // 点成交：和 skip / set 并存，trader 接受这一条报价
+    else if (mode === "take") doc.items[t] = { ...old, take: { offer, by: who, at: now.toISOString() } };        // 点成交：只告诉 trader 接受这一条报价，不改这个产品默认的计划量
     else doc.items[t] = { ...(old.take ? { take: old.take } : {}), ...(mode === "skip" ? { mode } : { mode, tr }), by: who, at: now.toISOString() };
     doc.updated = now.toISOString();
     const ok = await env.UST.put(key, JSON.stringify(doc), {

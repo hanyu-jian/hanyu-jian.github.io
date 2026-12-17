@@ -105,6 +105,8 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
 .qtab th, .qtab td { padding: 5px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid #f0f2f4; }
 .qtab th { position: sticky; top: 0; background: #f3f5f7; color: #4a5560; }
 .qtab th:first-child, .qtab td:first-child { text-align: left; }
+.tbtn { height: 24px; padding: 0 12px; border: 1px solid #c0392b; border-radius: 5px; background: #fff; color: #c0392b; font: 600 12px inherit; font-family: inherit; cursor: pointer; }
+.tbtn:hover { background: #c0392b; color: #fff; }
 .qtab tr.best td { background: #e8f8ef; font-weight: 700; }
 .qtab tr.chosen td { background: #fdebd0; font-weight: 700; }
 .qtab tr.exp td { color: #aaa; }
@@ -156,14 +158,15 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
   <div class="status" id="status"></div>
 
   <div class="body">
-    <div class="chart-card pos-card">
-      <div class="chart-card-header">
-        <div><h3>Position vs actual generation</h3>
-          <div class="subtitle" id="posSub">Putnok · MW per 15-min product · DA bid = what was sold day-ahead · position = DA bid + the intraday trades (the intraday forecast when the settlement is 100%) · actual = generation (GenActivePW)</div></div>
+    <div class="term" id="detCard" style="display:none">
+      <div class="term-head">
+        <span class="ttl" id="detTtl">Product</span>
+        <span class="stat" id="detStat"></span>
       </div>
-      <div class="pgrid"><div id="chPos"></div><div id="chPosDiff"></div></div>
-      <div class="pgrid" style="margin-top:16px"><div id="chPrice"></div><div id="chDiff"></div></div>
-      <div style="font-size:12px;color:#888;margin-top:6px">Prices in EUR/MWh · DA = day-ahead price · Intraday VWAP = HUPX volume-weighted price 90&ndash;60 min before the product · orange diamonds = Axpo deal price of the product (confirmed deals) · click a chart to select a product</div>
+      <div class="det-pad"><div class="det-h">Your decision for this product</div><div id="detCtl"></div></div>
+      <div class="det-pad"><div class="det-h">Rolling quotes</div><div id="detSum" class="det-note" style="margin:0 0 8px"></div>
+        <div class="pgrid"><div id="detChart"></div><div class="qtab" id="detQuotes"></div></div></div>
+      <div class="det-pad dealtab"><div class="det-h">Axpo deals of this product</div><div id="detDeals"></div></div>
     </div>
 
     <div class="term">
@@ -177,18 +180,6 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
       <div class="tscroll"><table id="tbl"></table></div>
     </div>
 
-    <div class="term" id="detCard" style="display:none">
-      <div class="term-head">
-        <span class="ttl" id="detTtl">Product</span>
-        <span class="stat" id="detStat"></span>
-      </div>
-      <div class="det-pad"><div class="det-h">Your decision for this product</div><div id="detCtl"></div></div>
-      <div class="det-pad"><div class="det-h">Rolling quotes</div><div id="detSum" class="det-note" style="margin:0 0 8px"></div>
-        <div class="det-row" id="detMode" style="margin-bottom:8px"><button data-m="line" class="on">Line</button><button data-m="candle">Candles (1 min)</button></div>
-        <div class="pgrid"><div id="detChart"></div><div class="qtab" id="detQuotes"></div></div></div>
-      <div class="det-pad dealtab"><div class="det-h">Axpo deals of this product</div><div id="detDeals"></div></div>
-    </div>
-
     <div class="term" id="revCard">
       <div class="term-head">
         <span class="ttl">Putnok &middot; revenue <small>EUR &middot; per product (15 min) &middot; settled products only in the totals</small></span>
@@ -200,6 +191,15 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
       <div class="tscroll"><table id="tblRev"></table></div>
     </div>
 
+    <div class="chart-card pos-card">
+      <div class="chart-card-header">
+        <div><h3>Position vs actual generation</h3>
+          <div class="subtitle" id="posSub">Putnok · MW per 15-min product · DA bid = what was sold day-ahead · position = DA bid + the intraday trades (the intraday forecast when the settlement is 100%) · actual = generation (GenActivePW)</div></div>
+      </div>
+      <div class="pgrid"><div id="chPos"></div><div id="chPosDiff"></div></div>
+      <div class="pgrid" style="margin-top:16px"><div id="chPrice"></div><div id="chDiff"></div></div>
+      <div style="font-size:12px;color:#888;margin-top:6px">Prices in EUR/MWh · DA = day-ahead price · Intraday VWAP = HUPX volume-weighted price 90&ndash;60 min before the product · orange diamonds = Axpo deal price of the product (confirmed deals) · click a chart to select a product</div>
+    </div>
   </div>
 </div>
 
@@ -218,7 +218,7 @@ function syncUrl() {
     history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* only a convenience */ }
 }
 
-let axpo = {}, axpoLive = false, dealRows = [], quotes = {}, ovr = {}, detChart = null, detMode = "line", detZoom = null, detZoomKey = "", detCtlKey = null, ovrMsg = "", scrolledFor = null, scrolledRevFor = null, selected = SITES[0], store = {}, prices = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
+let axpo = {}, axpoLive = false, dealRows = [], quotes = {}, ovr = {}, detChart = null, detZoom = null, detZoomKey = "", detCtlKey = null, ovrMsg = "", scrolledFor = null, scrolledRevFor = null, selected = SITES[0], store = {}, prices = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
 
 // Budapest wall clock as "YYYY-MM-DD HH:MM:SS" (data timestamps are Budapest local time, so "now" must be too)
 function budapestNow() {
@@ -287,9 +287,9 @@ async function fetchOverrides(date) {
   const j = r.ok ? await r.json().catch(() => null) : null;
   return (j && j.items) || {};
 }
-async function sendOverride(t, mode, tr) {
+async function sendOverride(t, mode, tr, offer) {
   const r = await fetch("/ops/api/axpo-overrides", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Requested-With": "ops-trading" },
-    body: JSON.stringify({ date: $("date").value, t, mode, tr }) });
+    body: JSON.stringify({ date: $("date").value, t, mode, tr, offer }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { ovrMsg = j.error || ("HTTP " + r.status); detCtlKey = null; paintDetail(); return; }
   ovrMsg = ""; ovr = j.items || {}; detCtlKey = null; paint();
@@ -529,10 +529,15 @@ function paintDetail() {
     $("detQuotes").innerHTML = "";
   } else {
     const prices = qs.map(q => q.price), minP = Math.min(...prices), maxP = Math.max(...prices);
-    $("detSum").innerHTML = `${qs.length} quotes · <b>${validN} valid now</b> · range ${nf(minP)}–${nf(maxP)} EUR/MWh` + (best ? ` · best valid quote now (${side === "sell" ? "highest" : "lowest"}): <b>${nf(best.price)}</b>, requested ${bpTime(best.t)}` : " · no valid quote right now") + (e.status === "collecting" ? "" : ` · ${esc(e.status)}`);
+    $("detSum").innerHTML = `${qs.length} quotes · <b>${validN} valid now</b> · range ${nf(minP)}–${nf(maxP)} EUR/MWh` + (best ? ` · best valid quote now (${side === "sell" ? "highest" : "lowest"}): <b>${nf(best.price)}</b>, requested ${bpTime(best.t)}` : " · no valid quote right now") + (e.status === "collecting" ? "" : ` · ${esc(e.status)}`) + (e.take_note ? ` · <span class="det-msg">${esc(e.take_note)}</span>` : "");
+    // a quote can be traded by hand while it is still valid (20 s margin), the product is not closed, nothing is accepted yet, and it is for the volume now used (Axpo UAT lifts volumes below 1 MW to 1 MW)
+    const tradable = minutes(x.t) - 61 > nowMin && !chosen && x.tr != null && x.tr !== 0;
+    const fits = q => tradable && q.vol * x.tr < 0 && (Math.abs(Math.abs(q.vol) - Math.abs(x.tr)) < 1e-6 || (Math.abs(x.tr) < 1 && Math.abs(q.vol) === 1));
+    const taking = x.ov && x.ov.take ? x.ov.take.offer : null;
     const rows = qs.slice().reverse().map(q => { const left = (Date.parse(q.until) - now) / 1000, valid = left > 0, isBest = best && q.offer === best.offer, isCh = chosen && q.offer === chosen;
-      return `<tr class="${isCh ? "chosen" : isBest ? "best" : valid ? "" : "exp"}"><td>${bpTime(q.t)}</td><td>${nf(q.price)}</td><td>${nf(Math.abs(q.vol), 3)}</td><td>${bpTime(q.until)}</td><td>${isCh ? "✓ accepted" : isBest ? "★ best now" : valid ? `valid ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}` : "expired"}</td></tr>`; }).join("");
-    $("detQuotes").innerHTML = `<table><thead><tr><th>Requested</th><th>Price EUR/MWh</th><th>MW covered</th><th>Valid until</th><th>State</th></tr></thead><tbody>${rows}</tbody></table>`;
+      return `<tr class="${isCh ? "chosen" : isBest ? "best" : valid ? "" : "exp"}"><td>${bpTime(q.t)}</td><td>${nf(q.price)}</td><td>${nf(Math.abs(q.vol), 3)}</td><td>${bpTime(q.until)}</td><td>${isCh ? "✓ accepted" : isBest ? "★ best now" : valid ? `valid ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}` : "expired"}</td>
+      <td>${valid && left > 20 && fits(q) ? (taking === q.offer ? '<span class="m">sent…</span>' : `<button class="tbtn" data-o="${esc(q.offer)}" data-p="${q.price}" data-v="${Math.abs(q.vol)}">Trade</button>`) : ""}</td></tr>`; }).join("");
+    $("detQuotes").innerHTML = `<table><thead><tr><th>Requested</th><th>Price EUR/MWh</th><th>MW covered</th><th>Valid until</th><th>State</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
   }
   paintDetailChart(x, qs, best, chosen);
 
@@ -543,32 +548,26 @@ function paintDetail() {
       <td><span class="pill ${d.volume < 0 ? "sell" : "buy"}">${d.volume < 0 ? "↓ Sell" : "↑ Buy"}</span></td><td>${nf(Math.abs(d.volume), 3).replace(/\.?0+$/, "")} MW</td><td>${nf(d.price)} EUR/MWh</td><td><span class="pill ok">${d.confirmed ? "True" : "False"}</span></td></tr>`).join("") + "</tbody></table>"
     : `<div class="det-note" style="margin:0">${axpoLive && minutes(x.t) - TRADE_DEADLINE_MIN <= nowMin ? "Not traded." : "No deal yet."}</div>`;
 }
-const bars0 = x => (quotes[x.t] && quotes[x.t].bars) || [];
 function paintDetailChart(x, qs, best, chosen) {
   if (!detChart) return;
-  if (!qs.length || (detMode === "candle" && !bars0(x).length)) { detChart.clear(); return; }
+  if (!qs.length) { detChart.clear(); return; }
   // stock-style: price over time with the latest price tagged at the right edge
   const now = Date.now(), last = qs[qs.length - 1], up = "#e84545", dn = "#2fb36d";
   const refs = [x.pda != null ? { yAxis: x.pda, name: "DA", lineStyle: { color: "#8e7cc3", type: "dashed" }, label: { formatter: "DA {c}", position: "insideStartTop", color: "#8e7cc3" } } : null,
                 x.vwap != null ? { yAxis: x.vwap, name: "VWAP", lineStyle: { color: "#27ae60", type: "dashed" }, label: { formatter: "VWAP {c}", position: "insideStartTop", color: "#27ae60" } } : null,
                 best ? { yAxis: best.price, name: "best", lineStyle: { color: "#1e8449", type: "dotted" }, label: { formatter: "★ best {c}", position: "insideStartBottom", color: "#1e8449" } } : null].filter(Boolean);
   const lastTag = { yAxis: last.price, lineStyle: { color: "#2c3e50", type: "solid", width: 1 }, label: { formatter: nf(last.price), position: "end", color: "#fff", backgroundColor: "#2c3e50", padding: [2, 6], borderRadius: 3 } };
-  let cat, series, bars = (quotes[x.t] && quotes[x.t].bars) || [];
-  if (detMode === "candle") {
-    // one candle per minute (open / close / low / high of the quotes of that minute); red = closed above the open, green = below
-    cat = bars.map(b => bpTime(b.m + ":00Z").slice(0, 5));
-    series = [{ name: "Quotes", type: "candlestick", data: bars.map(b => [b.o, b.c, b.l, b.h]), itemStyle: { color: up, color0: dn, borderColor: up, borderColor0: dn },
-      markLine: { silent: true, symbol: "none", data: [...refs, lastTag] } }];
-  } else {
+  let cat, series;
+  {
     cat = qs.map(q => bpTime(q.t));
     const firstValid = qs.findIndex(q => Date.parse(q.until) > now);
-    series = [{ name: "Quote", type: "line", step: "end", showSymbol: false, data: qs.map(q => q.price), lineStyle: { color: "#2980b9", width: 2 }, itemStyle: { color: "#2980b9" },
-        areaStyle: { color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "rgba(41,128,185,.28)" }, { offset: 1, color: "rgba(41,128,185,0)" }] } },
+    series = [{ name: "Quote", type: "line", step: "end", showSymbol: false, data: qs.map(q => q.price), lineStyle: { color: "#e84545", width: 2 }, itemStyle: { color: "#e84545" },
+        areaStyle: { color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "rgba(232,69,69,.22)" }, { offset: 1, color: "rgba(232,69,69,0)" }] } },
         markArea: firstValid >= 0 ? { silent: true, itemStyle: { color: "rgba(39,174,96,.07)" }, label: { show: true, position: "insideTopRight", color: "#27ae60", formatter: "valid now" }, data: [[{ xAxis: firstValid }, { xAxis: cat.length - 1 }]] } : undefined,
         markLine: { silent: true, symbol: "none", data: [...refs, lastTag] } },
       { name: "Accepted", type: "scatter", symbol: "diamond", symbolSize: 15, itemStyle: { color: "#d35400", borderColor: "#fff", borderWidth: 1 }, z: 6, data: qs.map(q => chosen && q.offer === chosen ? q.price : null) }];
   }
-  const zk = x.t + detMode; if (zk !== detZoomKey) { detZoomKey = zk; detZoom = null; }
+  const zk = x.t; if (zk !== detZoomKey) { detZoomKey = zk; detZoom = null; }
   detChart.setOption({ animation: false, grid: { left: 56, right: 70, top: 40, bottom: 34 },
     title: { text: "Rolling quote prices (EUR/MWh)", left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: "#2c3e50" } },
     tooltip: { trigger: "axis", axisPointer: { type: "cross" }, valueFormatter: v => Array.isArray(v) ? v.join(" / ") : v == null ? "–" : nf(v) + " EUR/MWh" },
@@ -632,8 +631,10 @@ function init() {
     const x = view[Math.round(i)]; if (x) choose(x.t);
   }));
   detChart = echarts.init($("detChart"));
+  $("detQuotes").onclick = e => { const b = e.target.closest("button.tbtn"); if (!b) return; const x = view.find(v => v.t === pick); if (!x) return;
+    const side = x.tr > 0 ? "Sell" : "Buy";
+    if (confirm(`${side} ${b.dataset.v} MW of ${code(x.t)} at ${nf(+b.dataset.p)} EUR/MWh now?\n\nThe trader accepts exactly this quote within a few seconds (Axpo UAT).`)) sendOverride(x.t, "take", undefined, b.dataset.o); };
   detChart.on("datazoom", () => { const z = detChart.getOption().dataZoom[0]; detZoom = { start: z.start, end: z.end }; });
-  $("detMode").onclick = e => { const b = e.target.closest("button[data-m]"); if (!b) return; detMode = b.dataset.m; detZoom = null; document.querySelectorAll("#detMode button").forEach(x => x.classList.toggle("on", x === b)); paintDetail(); };
   $("detCtl").onclick = e => { const b = e.target.closest("button[data-a]"); if (!b || b.disabled) return; const t = pick, a = b.dataset.a;
     if (a === "set") { const mw = parseFloat(String($("ovMw").value).replace(",", ".")); if (!isFinite(mw) || mw <= 0) { ovrMsg = "Enter a volume above 0 MW"; detCtlKey = null; paintDetail(); return; } sendOverride(t, "set", ($("ovSide").value === "sell" ? 1 : -1) * mw); }
     else sendOverride(t, a); };

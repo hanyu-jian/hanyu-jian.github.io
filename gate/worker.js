@@ -493,6 +493,7 @@ async function handleAxpoQuotes(url, env) {
 //   只能改还来得及的产品（离产品开始至少 62 分钟：关单前 60 分钟，trader 在关单前约 90 秒接受）；量不超过 OVERRIDE_MAX_MW；记录是谁改的。
 const OVERRIDE_MAX_MW = 5;
 const OVERRIDE_MIN_LEAD_MIN = 62;
+const OVERRIDE_TAKE_LEAD_MIN = 61;          // 手动点成交：关单（60 分钟）前最后一分钟还允许，报价自己 2 分钟有效
 const budapestNowMin = (now = new Date()) => {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Budapest", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
     .formatToParts(now).map((x) => [x.type, x.value]));
@@ -518,21 +519,25 @@ async function handleAxpoOverrides(request, url, env, who, now = new Date()) {
   if (!DATE_RE.test(date || "") || Number.isNaN(Date.parse(date))) return json({ error: "date must be YYYY-MM-DD" }, 400);
   const tm = slotMin(t);
   if (!String(t).startsWith(date) || Number.isNaN(tm) || tm % 15 !== 0) return json({ error: "t must be a 15-minute product start on that date, YYYY-MM-DD HH:MM" }, 400);
-  if (!["skip", "set", "clear"].includes(mode)) return json({ error: "mode must be skip, set or clear" }, 400);
+  if (!["skip", "set", "clear", "take"].includes(mode)) return json({ error: "mode must be skip, set, clear or take" }, 400);
+  const offer = mode === "take" ? String(b.offer || "") : "";
+  if (mode === "take" && !/^[A-Za-z0-9_-]{8,64}$/.test(offer)) return json({ error: "offer must be a quote offer id" }, 400);
   let tr;
   if (mode === "set") {
     tr = Number(b.tr);
     if (b.tr === null || b.tr === "" || !Number.isFinite(tr) || Math.abs(tr) > OVERRIDE_MAX_MW) return json({ error: `tr must be a number within ±${OVERRIDE_MAX_MW} MW` }, 400);
     tr = Math.round(tr * 1000) / 1000;
   }
-  if (tm - budapestNowMin(now) < OVERRIDE_MIN_LEAD_MIN) return json({ error: "too late: this product is already closing or closed" }, 409);
+  if (tm - budapestNowMin(now) < (mode === "take" ? OVERRIDE_TAKE_LEAD_MIN : OVERRIDE_MIN_LEAD_MIN)) return json({ error: "too late: this product is already closing or closed" }, 409);
   const key = `axpo/overrides/${date}.json`;
   for (let i = 0; i < 4; i++) {
     const cur = await env.UST.get(key);
     const doc = cur ? JSON.parse(await cur.text()) : { items: {} };
     doc.items = doc.items && typeof doc.items === "object" ? doc.items : {};
+    const old = doc.items[t] && typeof doc.items[t] === "object" ? doc.items[t] : {};
     if (mode === "clear") delete doc.items[t];
-    else doc.items[t] = mode === "skip" ? { mode, by: who, at: now.toISOString() } : { mode, tr, by: who, at: now.toISOString() };
+    else if (mode === "take") doc.items[t] = { ...old, take: { offer, by: who, at: now.toISOString() } };        // 点成交：和 skip / set 并存，trader 接受这一条报价
+    else doc.items[t] = { ...(old.take ? { take: old.take } : {}), ...(mode === "skip" ? { mode } : { mode, tr }), by: who, at: now.toISOString() };
     doc.updated = now.toISOString();
     const ok = await env.UST.put(key, JSON.stringify(doc), {
       httpMetadata: { contentType: "application/json", cacheControl: "no-cache" },

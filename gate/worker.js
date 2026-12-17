@@ -478,6 +478,71 @@ async function handleAxpoDeals(url, env) {
   return new Response(await o.text(), { headers: { "content-type": "application/json; charset=utf-8", "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex" } });
 }
 
+// ── /axpo-quotes：axpo-trader 在滚动模式下把窗口内每次请求到的报价写进 R2 axpo/quotes/<日期>.json，页面读来画报价表和走势 ──
+async function handleAxpoQuotes(url, env) {
+  const date = url.searchParams.get("date");
+  if (!DATE_RE.test(date || "") || Number.isNaN(Date.parse(date))) return json({ error: "date must be YYYY-MM-DD" }, 400);
+  const o = await env.UST.get(`axpo/quotes/${date}.json`);
+  if (!o) return json({ products: {} });
+  return new Response(await o.text(), { headers: { "content-type": "application/json; charset=utf-8", "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex" } });
+}
+
+// ── /axpo-overrides：人工干预（个别产品「跳过」或「改量」）。默认全部按策略自动报价，只有这里有记录的产品才会被 trader 改动。
+//   文件 axpo/overrides/<日期>.json：{ items: { "YYYY-MM-DD HH:MM": { mode: "skip" | "set", tr（页面口径 MW，正 = 卖，负 = 买）, by, at } }, updated }
+//   POST { date, t, mode: "skip" | "set" | "clear", tr? }。这是页面第一个会写 R2 的接口，所以：只收同源、JSON、带自定义头的请求（挡跨站伪造）；
+//   只能改还来得及的产品（离产品开始至少 62 分钟：关单前 60 分钟，trader 在关单前约 90 秒接受）；量不超过 OVERRIDE_MAX_MW；记录是谁改的。
+const OVERRIDE_MAX_MW = 5;
+const OVERRIDE_MIN_LEAD_MIN = 62;
+const budapestNowMin = (now = new Date()) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Budapest", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
+    .formatToParts(now).map((x) => [x.type, x.value]));
+  return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) / 60000;
+};
+const slotMin = (t) => { const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(t || ""); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) / 60000 : NaN; };
+
+async function handleAxpoOverrides(request, url, env, who, now = new Date()) {
+  if (request.method === "GET") {
+    const date = url.searchParams.get("date");
+    if (!DATE_RE.test(date || "") || Number.isNaN(Date.parse(date))) return json({ error: "date must be YYYY-MM-DD" }, 400);
+    const o = await env.UST.get(`axpo/overrides/${date}.json`);
+    return new Response(o ? await o.text() : JSON.stringify({ items: {} }), { headers: { "content-type": "application/json; charset=utf-8", "Cache-Control": "private, no-store" } });
+  }
+  if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
+  const origin = request.headers.get("Origin");
+  if (!origin || origin !== url.origin) return json({ error: "cross-site request refused" }, 403);
+  if (request.headers.get("X-Requested-With") !== "ops-trading") return json({ error: "missing X-Requested-With" }, 403);
+  if (!(request.headers.get("Content-Type") || "").toLowerCase().startsWith("application/json")) return json({ error: "JSON body required" }, 415);
+  let b;
+  try { b = await request.json(); } catch { return json({ error: "bad JSON" }, 400); }
+  const { date, t, mode } = b || {};
+  if (!DATE_RE.test(date || "") || Number.isNaN(Date.parse(date))) return json({ error: "date must be YYYY-MM-DD" }, 400);
+  const tm = slotMin(t);
+  if (!String(t).startsWith(date) || Number.isNaN(tm) || tm % 15 !== 0) return json({ error: "t must be a 15-minute product start on that date, YYYY-MM-DD HH:MM" }, 400);
+  if (!["skip", "set", "clear"].includes(mode)) return json({ error: "mode must be skip, set or clear" }, 400);
+  let tr;
+  if (mode === "set") {
+    tr = Number(b.tr);
+    if (b.tr === null || b.tr === "" || !Number.isFinite(tr) || Math.abs(tr) > OVERRIDE_MAX_MW) return json({ error: `tr must be a number within ±${OVERRIDE_MAX_MW} MW` }, 400);
+    tr = Math.round(tr * 1000) / 1000;
+  }
+  if (tm - budapestNowMin(now) < OVERRIDE_MIN_LEAD_MIN) return json({ error: "too late: this product is already closing or closed" }, 409);
+  const key = `axpo/overrides/${date}.json`;
+  for (let i = 0; i < 4; i++) {
+    const cur = await env.UST.get(key);
+    const doc = cur ? JSON.parse(await cur.text()) : { items: {} };
+    doc.items = doc.items && typeof doc.items === "object" ? doc.items : {};
+    if (mode === "clear") delete doc.items[t];
+    else doc.items[t] = mode === "skip" ? { mode, by: who, at: now.toISOString() } : { mode, tr, by: who, at: now.toISOString() };
+    doc.updated = now.toISOString();
+    const ok = await env.UST.put(key, JSON.stringify(doc), {
+      httpMetadata: { contentType: "application/json", cacheControl: "no-cache" },
+      onlyIf: cur ? { etagMatches: cur.etag } : { etagDoesNotMatch: "*" },
+    });
+    if (ok) return json(doc);
+  }
+  return json({ error: "conflicting update, try again" }, 409);
+}
+
 async function handleUstRange(url, env) {
   const q = url.searchParams;
   const site = q.get("site");
@@ -956,7 +1021,8 @@ async function handleOps(request, env, url, path) {
       : loginPage("Invalid token. Please try again.", clean, 401, OPS_LOGIN);
   }
 
-  if (!whoIs(readCookie(request, OPS_COOKIE), env, env.OPS_TOKENS)) {
+  const opsWho = whoIs(readCookie(request, OPS_COOKIE), env, env.OPS_TOKENS);
+  if (!opsWho) {
     if ((request.headers.get("Accept") || "").includes("text/html")) {
       return redirect("/ops/login?next=" + encodeURIComponent(url.pathname + url.search));
     }
@@ -1017,6 +1083,25 @@ async function handleOps(request, env, url, path) {
   }
 
   // 一段日期：理论发电量 + DA + 16 档提前量（热力图 / 滑块）
+  if (path === "/ops/api/axpo-quotes") {
+    if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+    if (!env.UST) return json({ error: "R2 binding UST is not configured" }, 500);
+    try {
+      return await handleAxpoQuotes(url, env);
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
+    }
+  }
+
+  if (path === "/ops/api/axpo-overrides") {
+    if (!env.UST) return json({ error: "R2 binding UST is not configured" }, 500);
+    try {
+      return await handleAxpoOverrides(request, url, env, typeof opsWho === "string" ? opsWho : (opsWho && opsWho.name) || "ops");
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
+    }
+  }
+
   if (path === "/ops/api/axpo-deals") {
     if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
     if (!env.UST) return json({ error: "R2 binding UST is not configured" }, 500);

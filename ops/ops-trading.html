@@ -188,7 +188,7 @@ function budapestNow() {
 }
 const budapestToday = () => budapestNow().slice(0, 10);
 const addDays = (iso, n) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
-const TRADE_DEADLINE_MIN = 60;                                  // the axpo-trader stops ordering a product this many minutes before it starts
+const TRADE_DEADLINE_MIN = 60;                                  // order deadline: Axpo takes intraday orders until this many minutes before the product starts (the axpo-trader stops then; the countdown and the 'not traded' rule use it)
 const minutes = s => Date.parse(s.replace(" ", "T") + "Z") / 60000;      // wall-clock string -> minutes (a wall-clock difference, not real elapsed time on DST days)
 const hm = m => new Date(m * 60000).toISOString().slice(11, 16);
 const nf = (v, d = 2) => v == null || isNaN(v) ? "–" : v.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -302,9 +302,9 @@ function series() {
     x.now = false;
     return x;
   });
-  // highlighted (orange) = the next contract whose gate has not closed yet (gate closes 15 min before the quarter starts); today only
+  // highlighted (orange) = the next contract whose order deadline has not passed yet (Axpo: 60 min before the quarter starts); today only
   if ($("date").value === budapestToday()) {
-    const nowMin = minutes(budapestNow().slice(0, 16)), next = out.find(x => minutes(x.t) - 15 > nowMin);
+    const nowMin = minutes(budapestNow().slice(0, 16)), next = out.find(x => minutes(x.t) - TRADE_DEADLINE_MIN > nowMin);
     if (next) next.now = true;
   }
   return out;
@@ -333,16 +333,16 @@ function paintRevHead(rows) {
   const put = (id, f, signed) => { const e = $(id); if (!ok.length) { e.textContent = "–"; e.className = ""; return; } const v = sum(f); e.textContent = eur(v); e.className = signed ? (v < 0 ? "r" : v > 0 ? "g" : "") : (v < 0 ? "r" : ""); };
   put("sRevDa", x => x.revDa); put("sRevId", x => x.revId, true); put("sRevImb", x => x.revImb, true); put("sRev", x => x.rev);
 }
-// HUPX intraday gate closure: 15 min before the quarter starts (Budapest time; "-1d" = the evening before the delivery day)
+// Order deadline of the Axpo intraday orders: TRADE_DEADLINE_MIN (60) min before the quarter starts (Budapest time; "-1d" = the evening before the delivery day)
 function gateClose(t) {
-  const m = +t.slice(11, 13) * 60 + +t.slice(14, 16) - 15, d = m < 0 ? m + 1440 : m;
+  const m = +t.slice(11, 13) * 60 + +t.slice(14, 16) - TRADE_DEADLINE_MIN, d = m < 0 ? m + 1440 : m;
   return `${String(Math.floor(d / 60)).padStart(2, "0")}:${String(d % 60).padStart(2, "0")}${m < 0 ? ' <small class="m">-1d</small>' : ""}`;
 }
-// live countdown to the gate closure of every contract (updated every second)
+// live countdown to the order deadline of every contract (updated every second)
 function tickGate() {
   const now = budapestNow(), nowS = minutes(now.slice(0, 16)) * 60 + +now.slice(17, 19);
   document.querySelectorAll("#tbl .gcd").forEach(e => {
-    const left = (minutes(e.dataset.t) - 15) * 60 - nowS;
+    const left = (minutes(e.dataset.t) - TRADE_DEADLINE_MIN) * 60 - nowS;
     if (left <= 0) { e.textContent = "closed"; e.className = "gcd closed"; return; }
     const h = Math.floor(left / 3600), m = Math.floor(left % 3600 / 60), sec = left % 60, p2 = n => String(n).padStart(2, "0");
     e.textContent = "closes in " + (h ? `${h}h ${p2(m)}m ${p2(sec)}s` : m ? `${m}m ${p2(sec)}s` : `${sec}s`);
@@ -352,7 +352,7 @@ function tickGate() {
 function paintTable(rows) {
   const L = $("ahead").value;
   const body = rows.map(x => `<tr data-t="${x.t}" class="${x.now ? "now" : ""} ${x.t === pick ? "sel" : ""}">
-    <td class="code" title="${hupxCode(x.t)} · ${x.t.slice(11, 16)}–${hm(minutes(x.t) + 15)}">${code(x.t)}<span class="gcd" data-t="${x.t}" title="Gate closes at ${gateClose(x.t).replace(/<[^>]*>/g, "")} (15 min before delivery)"></span></td>
+    <td class="code" title="${hupxCode(x.t)} · ${x.t.slice(11, 16)}–${hm(minutes(x.t) + 15)}">${code(x.t)}<span class="gcd" data-t="${x.t}" title="Order deadline ${gateClose(x.t).replace(/<[^>]*>/g, "")} (${TRADE_DEADLINE_MIN} min before delivery)"></span></td>
     <td class="da">${nf(x.da)}</td><td class="idc">${nf(x.id)}</td><td class="g">${x.sell ? "+" + nf(x.sell) : x.sell === 0 ? "" : "–"}</td><td class="r">${x.buy ? "−" + nf(x.buy) : x.buy === 0 ? "" : "–"}</td><td><b>${nf(x.pos)}</b></td>
     <td class="sep da">${nf(x.pda)}</td><td class="ax idc" title="${x.axpo == null ? (x.untraded ? "No Axpo deal: not traded, the correction stays in the imbalance" : "No Axpo deal for this product") : "Price of the Axpo deal(s) of this product: used for the intraday result"}">${x.axpo == null ? "–" : `<b>${nf(x.axpo)}</b>`}</td><td class="idc"><b>${nf(x.vwap)}</b></td><td class="idc">${nf(x.last)}</td><td class="idc">${nf(x.high)}</td><td class="idc">${nf(x.low)}</td></tr>`).join("");
   const keepTop = $("tbl").parentElement.scrollTop;

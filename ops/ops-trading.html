@@ -183,7 +183,7 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
         <span class="stat" id="detStat"></span>
       </div>
       <div class="det-pad"><div class="det-h">Your decision for this product</div><div id="detCtl"></div></div>
-      <div class="det-pad"><div class="det-h">Rolling quotes (each quote is valid for 2 minutes)</div><div id="detSum" class="det-note" style="margin:0 0 8px"></div>
+      <div class="det-pad"><div class="det-h">Rolling quotes</div><div id="detSum" class="det-note" style="margin:0 0 8px"></div>
         <div class="det-row" id="detMode" style="margin-bottom:8px"><button data-m="line" class="on">Line</button><button data-m="candle">Candles (1 min)</button></div>
         <div class="pgrid"><div id="detChart"></div><div class="qtab" id="detQuotes"></div></div></div>
       <div class="det-pad dealtab"><div class="det-h">Axpo deals of this product</div><div id="detDeals"></div></div>
@@ -517,7 +517,7 @@ function paintDetail() {
       <input id="ovMw" type="text" inputmode="decimal" value="${esc(val)}" ${editable ? "" : "disabled"}> MW
       <button data-a="set" class="${mode === "set" ? "on" : ""}" ${editable ? "" : "disabled"}>Apply volume</button>
       <span class="det-msg">${esc(ovrMsg)}</span></div>
-      <div class="det-note">${editable ? "Every product is traded by the default strategy automatically; use this only for the products you want to handle yourself. Changes can be made until about 62 minutes before the product starts. The trader reads them before it accepts a quote." : "This product can no longer be changed (it is closing or closed, or has no strategy volume)."}</div>`;
+      ${editable ? "" : '<div class="det-note">Can no longer be changed.</div>'}`;
   }
 
   // ── rolling quotes
@@ -525,12 +525,11 @@ function paintDetail() {
   const best = qs.length ? bestNow(qs, side) : null, now = Date.now(), validN = qs.filter(q => Date.parse(q.until) > now).length;
   const chosen = e && e.chosen ? e.chosen.offer : null;
   if (!qs.length) {
-    $("detSum").textContent = e && e.note ? `No quotes collected: ${e.note}.` : "No rolling quotes for this product (they are collected from about 71 minutes before the product until the order deadline, only on a day the trader runs with rolling quotes on).";
+    $("detSum").textContent = e && e.note ? e.note : "No quotes.";
     $("detQuotes").innerHTML = "";
   } else {
     const prices = qs.map(q => q.price), minP = Math.min(...prices), maxP = Math.max(...prices);
-    $("detSum").innerHTML = `${qs.length} quotes · <b>${validN} valid now</b> · range ${nf(minP)}–${nf(maxP)} EUR/MWh` + (best ? ` · best valid quote now (${side === "sell" ? "highest" : "lowest"}): <b>${nf(best.price)}</b>, requested ${bpTime(best.t)}` : " · no valid quote right now") + (e.status === "collecting" ? "" : ` · ${esc(e.status)}`) +
-      ` <br>The ★ is chosen by the computer only (${side === "sell" ? "sell: highest price" : "buy: lowest price"} among the valid quotes); it is not a trading rule yet. The trader accepts the best valid quote shortly before the order deadline.`;
+    $("detSum").innerHTML = `${qs.length} quotes · <b>${validN} valid now</b> · range ${nf(minP)}–${nf(maxP)} EUR/MWh` + (best ? ` · best valid quote now (${side === "sell" ? "highest" : "lowest"}): <b>${nf(best.price)}</b>, requested ${bpTime(best.t)}` : " · no valid quote right now") + (e.status === "collecting" ? "" : ` · ${esc(e.status)}`);
     const rows = qs.slice().reverse().map(q => { const left = (Date.parse(q.until) - now) / 1000, valid = left > 0, isBest = best && q.offer === best.offer, isCh = chosen && q.offer === chosen;
       return `<tr class="${isCh ? "chosen" : isBest ? "best" : valid ? "" : "exp"}"><td>${bpTime(q.t)}</td><td>${nf(q.price)}</td><td>${nf(Math.abs(q.vol), 3)}</td><td>${bpTime(q.until)}</td><td>${isCh ? "✓ accepted" : isBest ? "★ best now" : valid ? `valid ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}` : "expired"}</td></tr>`; }).join("");
     $("detQuotes").innerHTML = `<table><thead><tr><th>Requested</th><th>Price EUR/MWh</th><th>MW covered</th><th>Valid until</th><th>State</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -542,7 +541,7 @@ function paintDetail() {
   $("detDeals").innerHTML = ds.length ? `<table><thead><tr><th>ID</th><th>Accepted at</th><th>Trader</th><th>Product</th><th>Direction</th><th>Quantity</th><th>Price</th><th>Confirmed</th></tr></thead><tbody>` +
     ds.map(d => `<tr><td><b>${esc(d.id)}</b></td><td>${bpStamp(d.acceptedAt)}</td><td>${esc(d.trader || "–")}</td><td>${esc(d.product || code(x.t))}${d.tenor && d.tenor !== 0.25 ? ` <small class="m">(${d.tenor} h contract)</small>` : ""}</td>
       <td><span class="pill ${d.volume < 0 ? "sell" : "buy"}">${d.volume < 0 ? "↓ Sell" : "↑ Buy"}</span></td><td>${nf(Math.abs(d.volume), 3).replace(/\.?0+$/, "")} MW</td><td>${nf(d.price)} EUR/MWh</td><td><span class="pill ok">${d.confirmed ? "True" : "False"}</span></td></tr>`).join("") + "</tbody></table>"
-    : `<div class="det-note" style="margin:0">${axpoLive && minutes(x.t) - TRADE_DEADLINE_MIN <= nowMin ? "No Axpo deal for this product: it was not traded, the correction stays in the imbalance." : "No Axpo deal for this product yet."}</div>`;
+    : `<div class="det-note" style="margin:0">${axpoLive && minutes(x.t) - TRADE_DEADLINE_MIN <= nowMin ? "Not traded." : "No deal yet."}</div>`;
 }
 function paintDetailChart(x, qs, best, chosen) {
   if (!detChart) return;

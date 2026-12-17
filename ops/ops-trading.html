@@ -59,7 +59,8 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
 .term-head .ttl { font-size: 18px; font-weight: 500; color: #2c3e50; border-left: 4px solid #2c3e50; padding-left: 12px; line-height: 1.3; }
 .term-head .ttl small { display: block; font-size: 12px; font-weight: 400; color: #888; margin-top: 2px; }
 .stat { color: #888; font-size: 12px; } .stat b { color: #2c3e50; font-size: 14px; font-weight: 600; margin-left: 4px; font-variant-numeric: tabular-nums; }
-.stat b.g { color: #1e8449; } .stat b.r { color: #c0392b; }
+.stat b.term th.hl { background: #fde3b0; color: #7a4a00; } .term td.hl { background: #fff4de; font-weight: 600; }
+.g { color: #1e8449; } .stat b.r { color: #c0392b; }
 .tscroll { overflow: auto; max-height: 620px; }
 .term table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 .term th, .term td { padding: 8px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid #eef0f3; }
@@ -353,6 +354,12 @@ function series() {
     x.revId = dMWh == null ? null : dMWh === 0 ? 0 : x.pid == null ? null : dMWh * x.pid;
     x.revImb = x.act != null && x.pos != null && x.pimb != null ? (x.act - x.pos) / 4 * x.pimb : null;
     x.rev = x.revDa != null && x.revId != null && x.revImb != null ? x.revDa + x.revId + x.revImb : null;
+    // The Imbalance page's columns, same formulas: Imbalance % = imbalance cost / (DA + intraday revenue); PV revenue = what the plant is paid = actual generation x DA price (here the real generation, GenActivePW);
+    // Profit = total revenue - PV revenue; Profit % = profit / PV revenue.
+    x.impct = x.revDa != null && x.revId != null && x.revImb != null && x.revDa + x.revId !== 0 ? x.revImb / (x.revDa + x.revId) * 100 : null;
+    x.revPv = x.act != null && x.pda != null ? x.act / 4 * x.pda : null;
+    x.profit = x.rev != null && x.revPv != null ? x.rev - x.revPv : null;
+    x.ppct = x.profit != null && x.revPv > 0 ? x.profit / x.revPv * 100 : null;
     x.now = false;
     return x;
   });
@@ -422,15 +429,20 @@ function paintTable(rows) {
 function paintRevenue(rows) {
   const sg = v => v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + nf(Math.abs(v), 0);
   const cl = v => v > 0 ? "g" : v < 0 ? "r" : "";
+  const pc = v => v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + nf(Math.abs(v), 1) + "%";
   const body = rows.map(x => `<tr data-t="${x.t}" class="${x.now ? "now" : ""} ${x.t === pick ? "sel" : ""}">
     <td class="code" title="${hupxCode(x.t)} · ${x.t.slice(11, 16)}–${hm(minutes(x.t) + 15)}">${code(x.t)}<span class="rng">${x.t.slice(11, 16)}–${hm(minutes(x.t) + 15)}</span></td>
-    <td class="da">${nf(x.revDa, 0)}</td><td class="idc ${cl(x.revId)}">${sg(x.revId)}</td><td class="${cl(x.revImb)}">${sg(x.revImb)}</td><td><b>${nf(x.rev, 0)}</b></td></tr>`).join("");
+    <td class="da">${nf(x.revDa, 0)}</td><td class="idc ${cl(x.revId)}">${sg(x.revId)}</td><td class="${cl(x.revImb)}">${sg(x.revImb)}</td><td><b>${nf(x.rev, 0)}</b></td>
+    <td>${pc(x.impct)}</td><td class="pv">${nf(x.revPv, 0)}</td><td class="${cl(x.profit)}"><b>${sg(x.profit)}</b></td><td class="hl ${cl(x.ppct)}">${pc(x.ppct)}</td></tr>`).join("");
   const ok = rows.filter(x => x.rev != null), sum = f => ok.reduce((a, x) => a + f(x), 0);
-  const foot = ok.length ? `<tr class="tot"><td>Day total (${ok.length} settled)</td><td class="da">${nf(sum(x => x.revDa), 0)}</td><td class="${cl(sum(x => x.revId))}">${sg(sum(x => x.revId))}</td><td class="${cl(sum(x => x.revImb))}">${sg(sum(x => x.revImb))}</td><td><b>${nf(sum(x => x.rev), 0)}</b></td></tr>` : "";
+  const tDaId = sum(x => x.revDa) + sum(x => x.revId), tPv = sum(x => x.revPv || 0), tProfit = sum(x => x.profit || 0);
+  const tImp = tDaId ? sum(x => x.revImb) / tDaId * 100 : null, tPct = tPv > 0 ? tProfit / tPv * 100 : null;
+  const foot = ok.length ? `<tr class="tot"><td>Day total (${ok.length} settled)</td><td class="da">${nf(sum(x => x.revDa), 0)}</td><td class="${cl(sum(x => x.revId))}">${sg(sum(x => x.revId))}</td><td class="${cl(sum(x => x.revImb))}">${sg(sum(x => x.revImb))}</td><td><b>${nf(sum(x => x.rev), 0)}</b></td><td>${pc(tImp)}</td><td class="pv">${nf(tPv, 0)}</td><td class="${cl(tProfit)}"><b>${sg(tProfit)}</b></td><td class="hl ${cl(tPct)}">${pc(tPct)}</td></tr>` : "";
   const keepTop = $("tblRev").parentElement.scrollTop;
-  $("tblRev").innerHTML = `<thead><tr><th rowspan="2">Product</th><th class="grp" colspan="4">Revenue, EUR</th></tr>
-    <tr><th class="sub da" title="DA bid x DA price">DA</th><th class="sub idc" title="Traded volume (sell − buy) x intraday price: the Axpo deal price where there is one, otherwise the intraday VWAP">Intraday</th><th class="sub" title="(Actual − position) x imbalance price">Imbalance</th><th class="sub" title="DA + intraday + imbalance">Total</th></tr></thead>
-    <tbody>${body || `<tr><td colspan="5" class="empty">No products to show.</td></tr>`}${foot}</tbody>`;
+  $("tblRev").innerHTML = `<thead><tr><th rowspan="2">Product</th><th class="grp" colspan="8">Revenue, EUR</th></tr>
+    <tr><th class="sub da" title="DA bid x DA price">DA</th><th class="sub idc" title="Traded volume (sell − buy) x intraday price: the Axpo deal price where there is one, otherwise the intraday VWAP">Intraday</th><th class="sub" title="(Actual − position) x imbalance price">Imbalance</th><th class="sub" title="DA + intraday + imbalance">Total</th>
+      <th class="sub" title="Imbalance cost / (DA + intraday revenue), as on the Imbalance page">Imbalance %</th><th class="sub" title="What the plant is paid: actual generation x DA price">PV revenue</th><th class="sub" title="Total revenue − PV revenue">Profit</th><th class="sub hl" title="Profit / PV revenue">Profit %</th></tr></thead>
+    <tbody>${body || `<tr><td colspan="9" class="empty">No products to show.</td></tr>`}${foot}</tbody>`;
   const box = $("tblRev").parentElement, tr = $("tblRev").querySelector("tr.sel");
   if (scrolledRevFor !== $("date").value + selected && tr) { box.scrollTop = Math.max(0, tr.offsetTop - 140); scrolledRevFor = $("date").value + selected; }
   else box.scrollTop = keepTop;

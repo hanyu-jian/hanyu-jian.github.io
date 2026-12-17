@@ -54,21 +54,21 @@ r = await call(env, post({ date: "2026-12-16", t: T_OK, mode: "clear" }));
 assert.deepEqual(Object.keys((await r.json()).items), ["2026-12-16 16:30"]);
 assert.equal(JSON.parse(env.UST.m.get("axpo/overrides/2026-12-16.json").body).items["2026-12-16 16:30"].tr, -1.235, "已写进 R2");
 
-// take：点成交一条报价 = 量定为这条报价自己的量 + 接受这一条
-r = await call(env, post({ date: "2026-12-16", t: "2026-12-16 16:30", mode: "take", offer: "c66f8588-5757-45ca", tr: 1 }));
+// take：点成交一条报价。只记录要接受哪一条，不改量、不加 mode，所以不影响默认计划
+r = await call(env, post({ date: "2026-12-16", t: "2026-12-16 16:45", mode: "take", offer: "c66f8588-5757-45ca" }));
 doc = await r.json();
 assert.equal(r.status, 200);
-assert.deepEqual([doc.items["2026-12-16 16:30"].mode, doc.items["2026-12-16 16:30"].tr, doc.items["2026-12-16 16:30"].take.offer], ["set", 1, "c66f8588-5757-45ca"]);
-r = await call(env, post({ date: "2026-12-16", t: "2026-12-16 16:30", mode: "set", tr: 2 }));
-assert.equal((await r.json()).items["2026-12-16 16:30"].take.offer, "c66f8588-5757-45ca", "改量不会丢掉点成交的记录");
-assert.equal((await call(env, post({ date: "2026-12-16", t: "2026-12-16 16:30", mode: "take", offer: "c66f8588-5757-45ca" }))).status, 400, "点成交必须带量");
-assert.equal((await call(env, post({ date: "2026-12-16", t: "2026-12-16 16:30", mode: "take", offer: "x", tr: 1 }))).status, 400);
-assert.equal((await call(env, post({ date: "2026-12-16", t: "2026-12-16 16:30", mode: "take", offer: "../../etc/passwd", tr: 1 }))).status, 400);
-assert.equal((await call(env, post({ date: "2026-12-16", t: "2026-12-16 16:30", mode: "take", offer: "c66f8588-5757-45ca", tr: 9 }))).status, 400);
-assert.equal((await call(env, post({ date: "2026-12-16", t: "2026-12-16 15:45", mode: "take", offer: "c66f8588-5757-45ca", tr: 1 }))).status, 409);
-r = await call(env, post({ date: "2026-12-16", t: "2026-12-16 16:00", mode: "take", offer: "c66f8588-5757-45ca", tr: 1 }), new Date("2026-12-16T13:58:30Z"));      // 61.5 分钟前：还来得及
+assert.deepEqual(doc.items["2026-12-16 16:45"].take.offer, "c66f8588-5757-45ca");
+assert.equal(doc.items["2026-12-16 16:45"].mode, undefined, "不会变成人工量");
+assert.equal(doc.items["2026-12-16 16:45"].tr, undefined);
+r = await call(env, post({ date: "2026-12-16", t: "2026-12-16 16:45", mode: "set", tr: 2 }));
+assert.equal((await r.json()).items["2026-12-16 16:45"].take.offer, "c66f8588-5757-45ca", "改量不会丢掉点成交的记录");
+assert.equal((await call(env, post({ date: "2026-12-16", t: "2026-12-16 16:45", mode: "take", offer: "x" }))).status, 400);
+assert.equal((await call(env, post({ date: "2026-12-16", t: "2026-12-16 16:45", mode: "take", offer: "../../etc/passwd" }))).status, 400);
+assert.equal((await call(env, post({ date: "2026-12-16", t: "2026-12-16 15:45", mode: "take", offer: "c66f8588-5757-45ca" }))).status, 409);
+r = await call(env, post({ date: "2026-12-16", t: "2026-12-16 16:00", mode: "take", offer: "c66f8588-5757-45ca" }), new Date("2026-12-16T13:58:30Z"));      // 61.5 分钟前：还来得及
 assert.equal(r.status, 200);
-r = await call(env, post({ date: "2026-12-16", t: "2026-12-16 16:00", mode: "take", offer: "c66f8588-5757-45ca", tr: 1 }), new Date("2026-12-16T14:00:30Z"));      // 59.5 分钟前：已过 61 分钟线
+r = await call(env, post({ date: "2026-12-16", t: "2026-12-16 16:00", mode: "take", offer: "c66f8588-5757-45ca" }), new Date("2026-12-16T14:00:30Z"));      // 59.5 分钟前：已过 61 分钟线
 assert.equal(r.status, 409);
 
 // 防护

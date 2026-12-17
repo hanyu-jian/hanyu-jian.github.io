@@ -98,6 +98,8 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
 .det-row input, .det-row select { height: 32px; border: 1px solid #ccc; border-radius: 6px; padding: 0 8px; font-family: inherit; font-size: 13px; color: #2c3e50; background: #fff; }
 .det-row input { width: 90px; }
 .det-msg { font-size: 12px; color: #c0392b; }
+.det-row button.xbtn { width: 34px; padding: 0; font-size: 16px; line-height: 1; }
+.det-row button.xbtn.on { background: #c0392b; border-color: #c0392b; color: #fff; }
 .bdg { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 3px; font-size: 10px; font-weight: 700; vertical-align: 1px; }
 .bdg.skip { background: #f2d7d5; color: #922b21; } .bdg.man { background: #fcf3cf; color: #7d6608; }
 .qtab { max-height: 300px; overflow: auto; border: 1px solid #eef0f3; border-radius: 6px; }
@@ -332,6 +334,8 @@ function series() {
     x.auto = x.tr;                                                  // the default (strategy) volume
     x.ov = ovr[x.t] || null;                                        // manual decision for this product: not traded, or another volume (page sign: + sell, - buy back)
     if (x.ov && !x.untraded) { if (x.ov.mode === "skip") x.tr = 0; else if (x.ov.mode === "set" && isFinite(x.ov.tr)) x.tr = +x.ov.tr; }
+    const dealVol = dealRows.filter(d => d.t === x.t && d.confirmed !== false && isFinite(d.volume)).reduce((a, d) => a + d.volume, 0);
+    if (x.ov && x.ov.take && dealVol !== 0) x.tr = -dealVol;      // traded by hand on a quote: the real deal volume (page sign is the opposite of Axpo's)
     x.sell = x.tr == null ? null : Math.max(x.tr, 0);
     x.buy = x.tr == null ? null : Math.max(-x.tr, 0);
     x.pos = x.da != null && x.tr != null ? x.da + x.tr : null;     // position after the intraday trades
@@ -510,12 +514,11 @@ function paintDetail() {
     detCtlKey = key;
     const val = x.ov && x.ov.mode === "set" ? Math.abs(x.ov.tr) : (x.auto ? Math.abs(x.auto).toFixed(3) : "");
     $("detCtl").innerHTML = `<div class="det-row">
-      <button data-a="clear" class="${mode === "auto" ? "on" : ""}" ${editable ? "" : "disabled"}>Follow the strategy (default)</button>
-      <button data-a="skip" class="${mode === "skip" ? "on" : ""}" ${editable ? "" : "disabled"} title="Nothing is traded; the correction stays in the imbalance">Don't trade this product</button>
+      <button data-a="skip" class="xbtn ${mode === "skip" ? "on" : ""}" ${editable ? "" : "disabled"} title="${mode === "skip" ? "Not trading this product: click to undo" : "Don't trade this product"}">✕</button>
       <span style="color:#888">or trade</span>
       <select id="ovSide" ${editable ? "" : "disabled"}><option value="sell"${setSide === "sell" ? " selected" : ""}>sell</option><option value="buy"${setSide === "buy" ? " selected" : ""}>buy back</option></select>
       <input id="ovMw" type="text" inputmode="decimal" value="${esc(val)}" ${editable ? "" : "disabled"}> MW
-      <button data-a="set" class="${mode === "set" ? "on" : ""}" ${editable ? "" : "disabled"}>Apply volume</button>
+      <button data-a="set" class="${mode === "set" ? "on" : ""}" ${editable ? "" : "disabled"}>Apply volume</button>${mode === "set" && editable ? '<button data-a="clear">Reset</button>' : ""}
       <span class="det-msg">${esc(ovrMsg)}</span></div>
       ${editable ? "" : '<div class="det-note">Can no longer be changed.</div>'}`;
   }
@@ -531,7 +534,7 @@ function paintDetail() {
     const prices = qs.map(q => q.price), minP = Math.min(...prices), maxP = Math.max(...prices);
     $("detSum").innerHTML = `${qs.length} quotes · <b>${validN} valid now</b> · range ${nf(minP)}–${nf(maxP)} EUR/MWh` + (best ? ` · best valid quote now (${side === "sell" ? "highest" : "lowest"}): <b>${nf(best.price)}</b>, requested ${bpTime(best.t)}` : " · no valid quote right now") + (e.status === "collecting" ? "" : ` · ${esc(e.status)}`) + (e.take_note ? ` · <span class="det-msg">${esc(e.take_note)}</span>` : "");
     // a quote can be traded by hand while it is still valid (20 s margin), the product is more than 61 min from its start and nothing is accepted yet; the volume is the quote's own
-    const tradable = minutes(x.t) - 61 > nowMin && !chosen;
+    const tradable = minutes(x.t) - 61 > nowMin && !chosen && !(x.ov && x.ov.mode === "skip") && !dealRows.some(d => d.t === x.t);
     const fits = q => tradable;
     const taking = x.ov && x.ov.take ? x.ov.take.offer : null;
     const rows = qs.slice().reverse().map(q => { const left = (Date.parse(q.until) - now) / 1000, valid = left > 0, isBest = best && q.offer === best.offer, isCh = chosen && q.offer === chosen;
@@ -630,10 +633,10 @@ function init() {
   detChart = echarts.init($("detChart"));
   $("detQuotes").onclick = e => { const b = e.target.closest("button.tbtn"); if (!b) return; const x = view.find(v => v.t === pick); if (!x) return;
     const v = +b.dataset.v, side = v < 0 ? "Sell" : "Buy";                        // Axpo sign: negative = sell; the page sign is the opposite
-    if (confirm(`${side} ${nf(Math.abs(v), 3)} MW of ${code(x.t)} at ${nf(+b.dataset.p)} EUR/MWh now?\n\nThe trader accepts exactly this quote within a few seconds (Axpo UAT). The volume of this product becomes ${nf(Math.abs(v), 3)} MW.`)) sendOverride(x.t, "take", -v, b.dataset.o); };
+    if (confirm(`${side} ${nf(Math.abs(v), 3)} MW of ${code(x.t)} at ${nf(+b.dataset.p)} EUR/MWh now?\n\nThe trader accepts exactly this quote within a few seconds (Axpo UAT). The automatic order for this product is then not placed.`)) sendOverride(x.t, "take", undefined, b.dataset.o); };
   $("detCtl").onclick = e => { const b = e.target.closest("button[data-a]"); if (!b || b.disabled) return; const t = pick, a = b.dataset.a;
     if (a === "set") { const mw = parseFloat(String($("ovMw").value).replace(",", ".")); if (!isFinite(mw) || mw <= 0) { ovrMsg = "Enter a volume above 0 MW"; detCtlKey = null; paintDetail(); return; } sendOverride(t, "set", ($("ovSide").value === "sell" ? 1 : -1) * mw); }
-    else sendOverride(t, a); };
+    else sendOverride(t, a === "skip" && b.classList.contains("on") ? "clear" : a, undefined); };
   window.addEventListener("resize", () => { charts.forEach(c => c.resize()); detChart.resize(); });
   tick();
   setInterval(() => {                                          // the clock ticks every second; when the minute changes the highlighted (current) contract moves

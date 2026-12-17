@@ -70,6 +70,9 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
 .term .gcd { margin-left: 12px; font-size: 12px; font-weight: 500; color: #7b8794; font-variant-numeric: tabular-nums; }
 .term .gcd.soon { color: #e67e22; font-weight: 600; } .term .gcd.closed { color: #b8bec6; font-weight: 400; }
 .term .code { color: #2c3e50; font-weight: 600; }
+.term th.sub.da { background: #e4eafa; color: #2f4aa0; } .term th.sub.idc { background: #fdebd9; color: #b45309; }     /* day-ahead = blue, intraday = orange (as in the charts) */
+.term td.da { color: #2f4aa0; } .term td.idc { color: #b45309; }
+.term td.ax b { color: #b45309; }
 .term tbody tr.tot td { position: sticky; bottom: 0; background: #f3f5f7; font-weight: 600; border-top: 2px solid #d5d9e0; cursor: default; }
 .term tbody tr.tot:hover td { background: #f3f5f7; }
 .g { color: #1e8449; } .r { color: #c0392b; } .m { color: #aaa; }
@@ -125,7 +128,7 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
 
     <div class="term">
       <div class="term-head">
-        <span class="ttl" id="ttl">Putnok · intraday 15-min products <small>HUPX local quarterly product · trades · MW per quarter</small></span>
+        <span class="ttl" id="ttl">Putnok · intraday 15-min products <small>HUPX local quarterly product · trades · MW per quarter · <span style="color:#2f4aa0">blue = day-ahead</span>, <span style="color:#b45309">orange = intraday</span></small></span>
         <span class="stat">DA bid<b id="sDa">–</b></span>
         <span class="stat">Intraday<b id="sId">–</b></span>
         <span class="stat">Sold<b class="g" id="sSell">–</b></span>
@@ -174,7 +177,7 @@ function syncUrl() {
     history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* only a convenience */ }
 }
 
-let scrolledFor = null, scrolledRevFor = null, selected = SITES[0], store = {}, prices = {}, resid = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
+let axpo = {}, scrolledFor = null, scrolledRevFor = null, selected = SITES[0], store = {}, prices = {}, resid = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
 
 // Budapest wall clock as "YYYY-MM-DD HH:MM:SS" (data timestamps are Budapest local time, so "now" must be too)
 function budapestNow() {
@@ -217,6 +220,16 @@ async function fetchPrices(date) {
   return m;
 }
 
+// Axpo deals of the day (the intraday trades through the Axpo DMA API): { deals: [{ t: "YYYY-MM-DD HH:MM" product start, volume (MW, + sell / - buy), price (EUR/MWh) }] }.
+// The feed does not exist everywhere yet: a missing or unreadable one just leaves the Axpo column empty. Result: product start -> volume-weighted deal price.
+async function fetchAxpo(date) {
+  const r = await getJson(`/ops/api/axpo-deals?date=${date}`);
+  if (!r.ok) return {};
+  const j = await r.json().catch(() => null);
+  const w = {};
+  ((j && j.deals) || []).forEach(d => { if (d.t && isFinite(d.price) && isFinite(d.volume) && d.volume !== 0) { const o = w[d.t] || (w[d.t] = { v: 0, pv: 0 }); o.v += Math.abs(d.volume); o.pv += Math.abs(d.volume) * d.price; } });
+  return Object.fromEntries(Object.entries(w).map(([t, o]) => [t, o.pv / o.v]));
+}
 async function fetchResidual(date) {
   const r = await getJson(`/ops/api/residual?date=${date}`);
   const j = await r.json().catch(() => ({}));
@@ -269,14 +282,16 @@ function series() {
     x.pos = x.da != null && x.tr != null ? x.da + x.tr : null;     // position after the intraday trades
     const rs = residual(x.t); x.resF = rs.f; x.resA = rs.a;
     x.dev = x.act != null && x.pos != null ? x.act - x.pos : null;
+    x.axpo = axpo[x.t] ?? null;                                    // Axpo deal price of this product, if there is one
     x.pda = p.da ?? null; x.pimb = p.pi ?? null; x.vwap = p.vwap ?? null; x.last = p.last ?? null; x.high = p.high ?? null; x.low = p.low ?? null;
-    // Revenue (EUR), MWh = MW x 0.25.  DA = DA volume x DA price.  Intraday result = traded volume (intraday - DA bid, times the settlement %) x intraday VWAP (sold = income, bought back = cost;
+    // Revenue (EUR), MWh = MW x 0.25.  DA = DA volume x DA price.  Intraday result = traded volume (intraday - DA bid, times the settlement %) x intraday price (Axpo deal price where there is one, else the intraday VWAP) (sold = income, bought back = cost;
     // null while the VWAP of a changed contract is not known yet).  Imbalance = (actual - position) x imbalance price, the same formula as the Imbalance page
     // with the actual generation (GenActivePW) as the produced volume and the intraday volume as the position; produced more than the position = income.
     // Total = DA + intraday result + imbalance, only for contracts where all three are known.
     const dMWh = x.tr == null ? null : x.tr / 4;
     x.revDa = x.da != null && x.pda != null ? x.da / 4 * x.pda : null;
-    x.revId = dMWh == null ? null : dMWh === 0 ? 0 : x.vwap == null ? null : dMWh * x.vwap;
+    x.pid = x.axpo ?? x.vwap;                                      // intraday price used: the Axpo deal price where there is one, else the HUPX VWAP
+    x.revId = dMWh == null ? null : dMWh === 0 ? 0 : x.pid == null ? null : dMWh * x.pid;
     x.revImb = x.act != null && x.pos != null && x.pimb != null ? (x.act - x.pos) / 4 * x.pimb : null;
     x.rev = x.revDa != null && x.revId != null && x.revImb != null ? x.revDa + x.revId + x.revImb : null;
     x.now = false;
@@ -333,12 +348,12 @@ function paintTable(rows) {
   const L = $("ahead").value;
   const body = rows.map(x => `<tr data-t="${x.t}" class="${x.now ? "now" : ""} ${x.t === pick ? "sel" : ""}">
     <td class="code" title="${hupxCode(x.t)} · ${x.t.slice(11, 16)}–${hm(minutes(x.t) + 15)}">${code(x.t)}<span class="gcd" data-t="${x.t}" title="Gate closes at ${gateClose(x.t).replace(/<[^>]*>/g, "")} (15 min before delivery)"></span></td>
-    <td>${nf(x.da)}</td><td>${nf(x.id)}</td><td class="g">${x.sell ? "+" + nf(x.sell) : x.sell === 0 ? "" : "–"}</td><td class="r">${x.buy ? "−" + nf(x.buy) : x.buy === 0 ? "" : "–"}</td><td><b>${nf(x.pos)}</b></td>
-    <td class="sep">${nf(x.pda)}</td><td><b>${nf(x.vwap)}</b></td><td>${nf(x.last)}</td><td>${nf(x.high)}</td><td>${nf(x.low)}</td></tr>`).join("");
+    <td class="da">${nf(x.da)}</td><td class="idc">${nf(x.id)}</td><td class="g">${x.sell ? "+" + nf(x.sell) : x.sell === 0 ? "" : "–"}</td><td class="r">${x.buy ? "−" + nf(x.buy) : x.buy === 0 ? "" : "–"}</td><td><b>${nf(x.pos)}</b></td>
+    <td class="sep da">${nf(x.pda)}</td><td class="ax" title="${x.axpo == null ? "No Axpo deal for this product" : "Price of the Axpo deal(s) of this product: used for the intraday result"}">${x.axpo == null ? "–" : `<b>${nf(x.axpo)}</b>`}</td><td class="idc"><b>${nf(x.vwap)}</b></td><td class="idc">${nf(x.last)}</td><td class="idc">${nf(x.high)}</td><td class="idc">${nf(x.low)}</td></tr>`).join("");
   const keepTop = $("tbl").parentElement.scrollTop;
-  $("tbl").innerHTML = `<thead><tr><th rowspan="2">Product</th><th class="grp" colspan="5">Volume, MW</th><th class="grp" colspan="5">Price, EUR/MWh</th></tr>
-    <tr><th class="sub">DA bid</th><th class="sub">Intraday forecast (${L} min ahead)</th><th class="sub" title="The traded part of the correction (intraday forecast − DA bid), times the intraday settlement %">Sell</th><th class="sub">Buy</th><th class="sub" title="DA bid + sell − buy">Position</th><th class="sub sep">DA</th><th class="sub">Intraday VWAP ${IDC_FROM}–${IDC_TO} min</th><th class="sub">Last</th><th class="sub">High</th><th class="sub">Low</th></tr></thead>
-    <tbody>${body || `<tr><td colspan="11" class="empty">No products to show.</td></tr>`}</tbody>`;
+  $("tbl").innerHTML = `<thead><tr><th rowspan="2">Product</th><th class="grp" colspan="5">Volume, MW</th><th class="grp" colspan="6">Price, EUR/MWh</th></tr>
+    <tr><th class="sub da">DA bid</th><th class="sub idc">Intraday forecast (${L} min ahead)</th><th class="sub idc" title="The traded part of the correction (intraday forecast − DA bid), times the intraday settlement %">Sell</th><th class="sub idc">Buy</th><th class="sub" title="DA bid + sell − buy">Position</th><th class="sub sep da">DA</th><th class="sub idc" title="Price of the Axpo deal(s) of the product, shown where there is one. It is the price the intraday result is calculated with; otherwise the intraday VWAP is used">Axpo deal</th><th class="sub idc">Intraday VWAP ${IDC_FROM}–${IDC_TO} min</th><th class="sub idc">Last</th><th class="sub idc">High</th><th class="sub idc">Low</th></tr></thead>
+    <tbody>${body || `<tr><td colspan="12" class="empty">No products to show.</td></tr>`}</tbody>`;
   tickGate();
   const box = $("tbl").parentElement, tr = $("tbl").querySelector("tr.sel");
   if (scrolledFor !== $("date").value + selected && tr) { box.scrollTop = Math.max(0, tr.offsetTop - 140); scrolledFor = $("date").value + selected; }
@@ -350,12 +365,12 @@ function paintRevenue(rows) {
   const cl = v => v > 0 ? "g" : v < 0 ? "r" : "";
   const body = rows.map(x => `<tr data-t="${x.t}" class="${x.now ? "now" : ""} ${x.t === pick ? "sel" : ""}">
     <td class="code" title="${hupxCode(x.t)} · ${x.t.slice(11, 16)}–${hm(minutes(x.t) + 15)}">${code(x.t)}</td>
-    <td>${nf(x.revDa, 0)}</td><td class="${cl(x.revId)}">${sg(x.revId)}</td><td class="${cl(x.revImb)}">${sg(x.revImb)}</td><td><b>${nf(x.rev, 0)}</b></td></tr>`).join("");
+    <td class="da">${nf(x.revDa, 0)}</td><td class="${cl(x.revId)}">${sg(x.revId)}</td><td class="${cl(x.revImb)}">${sg(x.revImb)}</td><td><b>${nf(x.rev, 0)}</b></td></tr>`).join("");
   const ok = rows.filter(x => x.rev != null), sum = f => ok.reduce((a, x) => a + f(x), 0);
-  const foot = ok.length ? `<tr class="tot"><td>Day total (${ok.length} settled)</td><td>${nf(sum(x => x.revDa), 0)}</td><td class="${cl(sum(x => x.revId))}">${sg(sum(x => x.revId))}</td><td class="${cl(sum(x => x.revImb))}">${sg(sum(x => x.revImb))}</td><td><b>${nf(sum(x => x.rev), 0)}</b></td></tr>` : "";
+  const foot = ok.length ? `<tr class="tot"><td>Day total (${ok.length} settled)</td><td class="da">${nf(sum(x => x.revDa), 0)}</td><td class="${cl(sum(x => x.revId))}">${sg(sum(x => x.revId))}</td><td class="${cl(sum(x => x.revImb))}">${sg(sum(x => x.revImb))}</td><td><b>${nf(sum(x => x.rev), 0)}</b></td></tr>` : "";
   const keepTop = $("tblRev").parentElement.scrollTop;
   $("tblRev").innerHTML = `<thead><tr><th rowspan="2">Product</th><th class="grp" colspan="4">Revenue, EUR</th></tr>
-    <tr><th class="sub" title="DA bid x DA price">DA</th><th class="sub" title="Traded volume (sell − buy) x intraday VWAP">Intraday</th><th class="sub" title="(Actual − position) x imbalance price">Imbalance</th><th class="sub" title="DA + intraday + imbalance">Total</th></tr></thead>
+    <tr><th class="sub da" title="DA bid x DA price">DA</th><th class="sub idc" title="Traded volume (sell − buy) x intraday price: the Axpo deal price where there is one, otherwise the intraday VWAP">Intraday</th><th class="sub" title="(Actual − position) x imbalance price">Imbalance</th><th class="sub" title="DA + intraday + imbalance">Total</th></tr></thead>
     <tbody>${body || `<tr><td colspan="5" class="empty">No products to show.</td></tr>`}${foot}</tbody>`;
   const box = $("tblRev").parentElement, tr = $("tblRev").querySelector("tr.sel");
   if (scrolledRevFor !== $("date").value + selected && tr) { box.scrollTop = Math.max(0, tr.offsetTop - 140); scrolledRevFor = $("date").value + selected; }
@@ -430,14 +445,15 @@ async function load(silent = false) {
   if (!isDate(date)) return setStatus("Pick a delivery day.", true);
   if (!silent) setStatus("Loading…");
   try {
-    const [out, pr, rs] = await Promise.all([
+    const [out, pr, rs, ax] = await Promise.all([
       Promise.all(SITES.map(async s => [s, await fetchDay(s, date)])),
       fetchPrices(date).then(v => ({ v }), e => ({ e })),
       fetchResidual(date).then(v => ({ v }), e => ({ e })),
+      fetchAxpo(date).catch(() => ({})),
     ]);
     if (seq !== loadSeq) return;
     store = Object.fromEntries(out.filter(([, j]) => j));
-    prices = pr.v || {}; resid = rs.v || {};
+    prices = pr.v || {}; resid = rs.v || {}; axpo = ax || {};
     if (!Object.keys(store).length) setStatus("No data for this day.", true);
     else if (pr.e || rs.e) setStatus(((pr.e && "Prices are not available: " + pr.e.message) || "") + (pr.e && rs.e ? " · " : "") + ((rs.e && "Residual load is not available: " + rs.e.message) || ""), true);
     else setStatus("");

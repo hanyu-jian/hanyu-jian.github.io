@@ -70,9 +70,10 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
 .term .gcd { margin-left: 12px; font-size: 12px; font-weight: 500; color: #7b8794; font-variant-numeric: tabular-nums; }
 .term .gcd.soon { color: #e67e22; font-weight: 600; } .term .gcd.closed { color: #b8bec6; font-weight: 400; }
 .term .code { color: #2c3e50; font-weight: 600; }
-.term th.sub.da { background: #e4eafa; color: #2f4aa0; } .term th.sub.idc { background: #fdebd9; color: #b45309; }     /* day-ahead = blue, intraday = orange (as in the charts) */
-.term td.da { color: #2f4aa0; } .term td.idc { color: #b45309; }
-.term td.ax b { color: #b45309; }
+/* day-ahead columns = light blue, intraday columns = light orange (the numbers keep their colours); row hover / selection / "now" are more specific and still win */
+.term thead tr:nth-child(2) th:first-child { text-align: right; }   /* first sub-heading of the second header row is a number column, not the product */
+.term th.sub.da { background: #dfe7fb; } .term th.sub.idc { background: #fde5cf; }
+.term td.da { background: #f0f4fe; } .term td.idc { background: #fff6ec; }
 .term tbody tr.tot td { position: sticky; bottom: 0; background: #f3f5f7; font-weight: 600; border-top: 2px solid #d5d9e0; cursor: default; }
 .term tbody tr.tot:hover td { background: #f3f5f7; }
 .g { color: #1e8449; } .r { color: #c0392b; } .m { color: #aaa; }
@@ -128,7 +129,7 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
 
     <div class="term">
       <div class="term-head">
-        <span class="ttl" id="ttl">Putnok · intraday 15-min products <small>HUPX local quarterly product · trades · MW per quarter · <span style="color:#2f4aa0">blue = day-ahead</span>, <span style="color:#b45309">orange = intraday</span></small></span>
+        <span class="ttl" id="ttl">Putnok · intraday 15-min products <small>HUPX local quarterly product · trades · MW per quarter · <span style="background:#dfe7fb;padding:0 6px;border-radius:3px">blue = day-ahead</span> <span style="background:#fde5cf;padding:0 6px;border-radius:3px">orange = intraday</span></small></span>
         <span class="stat">DA bid<b id="sDa">–</b></span>
         <span class="stat">Intraday<b id="sId">–</b></span>
         <span class="stat">Sold<b class="g" id="sSell">–</b></span>
@@ -348,8 +349,8 @@ function paintTable(rows) {
   const L = $("ahead").value;
   const body = rows.map(x => `<tr data-t="${x.t}" class="${x.now ? "now" : ""} ${x.t === pick ? "sel" : ""}">
     <td class="code" title="${hupxCode(x.t)} · ${x.t.slice(11, 16)}–${hm(minutes(x.t) + 15)}">${code(x.t)}<span class="gcd" data-t="${x.t}" title="Gate closes at ${gateClose(x.t).replace(/<[^>]*>/g, "")} (15 min before delivery)"></span></td>
-    <td class="da">${nf(x.da)}</td><td class="idc">${nf(x.id)}</td><td class="g">${x.sell ? "+" + nf(x.sell) : x.sell === 0 ? "" : "–"}</td><td class="r">${x.buy ? "−" + nf(x.buy) : x.buy === 0 ? "" : "–"}</td><td><b>${nf(x.pos)}</b></td>
-    <td class="sep da">${nf(x.pda)}</td><td class="ax" title="${x.axpo == null ? "No Axpo deal for this product" : "Price of the Axpo deal(s) of this product: used for the intraday result"}">${x.axpo == null ? "–" : `<b>${nf(x.axpo)}</b>`}</td><td class="idc"><b>${nf(x.vwap)}</b></td><td class="idc">${nf(x.last)}</td><td class="idc">${nf(x.high)}</td><td class="idc">${nf(x.low)}</td></tr>`).join("");
+    <td class="da">${nf(x.da)}</td><td class="idc">${nf(x.id)}</td><td class="g idc">${x.sell ? "+" + nf(x.sell) : x.sell === 0 ? "" : "–"}</td><td class="r idc">${x.buy ? "−" + nf(x.buy) : x.buy === 0 ? "" : "–"}</td><td><b>${nf(x.pos)}</b></td>
+    <td class="sep da">${nf(x.pda)}</td><td class="ax idc" title="${x.axpo == null ? "No Axpo deal for this product" : "Price of the Axpo deal(s) of this product: used for the intraday result"}">${x.axpo == null ? "–" : `<b>${nf(x.axpo)}</b>`}</td><td class="idc"><b>${nf(x.vwap)}</b></td><td class="idc">${nf(x.last)}</td><td class="idc">${nf(x.high)}</td><td class="idc">${nf(x.low)}</td></tr>`).join("");
   const keepTop = $("tbl").parentElement.scrollTop;
   $("tbl").innerHTML = `<thead><tr><th rowspan="2">Product</th><th class="grp" colspan="5">Volume, MW</th><th class="grp" colspan="6">Price, EUR/MWh</th></tr>
     <tr><th class="sub da">DA bid</th><th class="sub idc">Intraday forecast (${L} min ahead)</th><th class="sub idc" title="The traded part of the correction (intraday forecast − DA bid), times the intraday settlement %">Sell</th><th class="sub idc">Buy</th><th class="sub" title="DA bid + sell − buy">Position</th><th class="sub sep da">DA</th><th class="sub idc" title="Price of the Axpo deal(s) of the product, shown where there is one. It is the price the intraday result is calculated with; otherwise the intraday VWAP is used">Axpo deal</th><th class="sub idc">Intraday VWAP ${IDC_FROM}–${IDC_TO} min</th><th class="sub idc">Last</th><th class="sub idc">High</th><th class="sub idc">Low</th></tr></thead>
@@ -365,7 +366,7 @@ function paintRevenue(rows) {
   const cl = v => v > 0 ? "g" : v < 0 ? "r" : "";
   const body = rows.map(x => `<tr data-t="${x.t}" class="${x.now ? "now" : ""} ${x.t === pick ? "sel" : ""}">
     <td class="code" title="${hupxCode(x.t)} · ${x.t.slice(11, 16)}–${hm(minutes(x.t) + 15)}">${code(x.t)}</td>
-    <td class="da">${nf(x.revDa, 0)}</td><td class="${cl(x.revId)}">${sg(x.revId)}</td><td class="${cl(x.revImb)}">${sg(x.revImb)}</td><td><b>${nf(x.rev, 0)}</b></td></tr>`).join("");
+    <td class="da">${nf(x.revDa, 0)}</td><td class="idc ${cl(x.revId)}">${sg(x.revId)}</td><td class="${cl(x.revImb)}">${sg(x.revImb)}</td><td><b>${nf(x.rev, 0)}</b></td></tr>`).join("");
   const ok = rows.filter(x => x.rev != null), sum = f => ok.reduce((a, x) => a + f(x), 0);
   const foot = ok.length ? `<tr class="tot"><td>Day total (${ok.length} settled)</td><td class="da">${nf(sum(x => x.revDa), 0)}</td><td class="${cl(sum(x => x.revId))}">${sg(sum(x => x.revId))}</td><td class="${cl(sum(x => x.revImb))}">${sg(sum(x => x.revImb))}</td><td><b>${nf(sum(x => x.rev), 0)}</b></td></tr>` : "";
   const keepTop = $("tblRev").parentElement.scrollTop;

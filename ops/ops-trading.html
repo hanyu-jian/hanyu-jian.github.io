@@ -184,6 +184,7 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
       </div>
       <div class="det-pad"><div class="det-h">Your decision for this product</div><div id="detCtl"></div></div>
       <div class="det-pad"><div class="det-h">Rolling quotes (each quote is valid for 2 minutes)</div><div id="detSum" class="det-note" style="margin:0 0 8px"></div>
+        <div class="det-row" id="detMode" style="margin-bottom:8px"><button data-m="line" class="on">Line</button><button data-m="candle">Candles (1 min)</button></div>
         <div class="pgrid"><div id="detChart"></div><div class="qtab" id="detQuotes"></div></div></div>
       <div class="det-pad dealtab"><div class="det-h">Axpo deals of this product</div><div id="detDeals"></div></div>
     </div>
@@ -217,7 +218,7 @@ function syncUrl() {
     history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* only a convenience */ }
 }
 
-let axpo = {}, axpoLive = false, dealRows = [], quotes = {}, ovr = {}, detChart = null, detCtlKey = null, ovrMsg = "", scrolledFor = null, scrolledRevFor = null, selected = SITES[0], store = {}, prices = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
+let axpo = {}, axpoLive = false, dealRows = [], quotes = {}, ovr = {}, detChart = null, detMode = "line", detCtlKey = null, ovrMsg = "", scrolledFor = null, scrolledRevFor = null, selected = SITES[0], store = {}, prices = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
 
 // Budapest wall clock as "YYYY-MM-DD HH:MM:SS" (data timestamps are Budapest local time, so "now" must be too)
 function budapestNow() {
@@ -546,15 +547,34 @@ function paintDetail() {
 function paintDetailChart(x, qs, best, chosen) {
   if (!detChart) return;
   if (!qs.length) { detChart.clear(); return; }
-  const now = Date.now(), cat = qs.map(q => bpTime(q.t)), pt = f => qs.map(q => f(q) ? q.price : null);
-  const valid = q => Date.parse(q.until) > now, ref = (v, name, color) => v == null ? null : { yAxis: v, name, lineStyle: { color, type: "dashed" }, label: { formatter: name + " {c}", position: "insideEndTop", color } };
-  detChart.setOption({ animation: false, grid: { left: 56, right: 24, top: 44, bottom: 34 }, tooltip: { trigger: "axis", valueFormatter: v => v == null ? "–" : nf(v) + " EUR/MWh" },
-    legend: { top: 6, right: 10, data: ["Quote (valid)", "Quote (expired)", "Accepted"] }, title: { text: "Rolling quote prices (EUR/MWh)", left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: "#2c3e50" } },
-    xAxis: { type: "category", data: cat, axisLabel: { interval: Math.max(0, Math.floor(cat.length / 8)) } }, yAxis: { type: "value", scale: true, splitLine: { lineStyle: { color: "#eef0f3" } } },
-    series: [{ name: "Quote (expired)", type: "line", showSymbol: true, symbolSize: 5, data: pt(q => !valid(q)), lineStyle: { color: "#b8c0c8", width: 1.5 }, itemStyle: { color: "#b8c0c8" },
-        markLine: { silent: true, symbol: "none", data: [ref(x.pda, "DA", "#8e7cc3"), ref(x.vwap, "VWAP", "#27ae60"), best ? ref(best.price, "best now", "#1e8449") : null].filter(Boolean) } },
-      { name: "Quote (valid)", type: "line", showSymbol: true, symbolSize: 7, data: pt(valid), lineStyle: { width: 0 }, itemStyle: { color: "#2980b9" } },
-      { name: "Accepted", type: "scatter", symbol: "diamond", symbolSize: 14, itemStyle: { color: "#d35400", borderColor: "#fff", borderWidth: 1 }, data: qs.map(q => chosen && q.offer === chosen ? q.price : null) }] }, true);
+  // stock-style: price over time with the latest price tagged at the right edge; Line = every quote, Candles = one candle per minute (open / close / low / high of the quotes of that minute)
+  const now = Date.now(), last = qs[qs.length - 1], up = "#e84545", dn = "#2fb36d";
+  const refs = [x.pda != null ? { yAxis: x.pda, name: "DA", lineStyle: { color: "#8e7cc3", type: "dashed" }, label: { formatter: "DA {c}", position: "insideStartTop", color: "#8e7cc3" } } : null,
+                x.vwap != null ? { yAxis: x.vwap, name: "VWAP", lineStyle: { color: "#27ae60", type: "dashed" }, label: { formatter: "VWAP {c}", position: "insideStartTop", color: "#27ae60" } } : null,
+                best ? { yAxis: best.price, name: "best", lineStyle: { color: "#1e8449", type: "dotted" }, label: { formatter: "★ best {c}", position: "insideStartBottom", color: "#1e8449" } } : null].filter(Boolean);
+  const lastTag = { yAxis: last.price, lineStyle: { color: "#2c3e50", type: "solid", width: 1 }, label: { formatter: nf(last.price), position: "end", color: "#fff", backgroundColor: "#2c3e50", padding: [2, 6], borderRadius: 3 } };
+  let cat, series;
+  if (detMode === "candle") {
+    const g = new Map();
+    qs.forEach(q => { const k = bpTime(q.t).slice(0, 5); (g.get(k) || g.set(k, []).get(k)).push(q.price); });
+    cat = [...g.keys()];
+    series = [{ name: "Quotes", type: "candlestick", data: cat.map(k => { const v = g.get(k); return [v[0], v[v.length - 1], Math.min(...v), Math.max(...v)]; }),
+      itemStyle: { color: up, color0: dn, borderColor: up, borderColor0: dn }, markLine: { silent: true, symbol: "none", data: [...refs, lastTag] } }];
+  } else {
+    cat = qs.map(q => bpTime(q.t));
+    const firstValid = qs.findIndex(q => Date.parse(q.until) > now);
+    series = [{ name: "Quote", type: "line", step: "end", showSymbol: false, data: qs.map(q => q.price), lineStyle: { color: "#2980b9", width: 2 }, itemStyle: { color: "#2980b9" },
+        areaStyle: { color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "rgba(41,128,185,.28)" }, { offset: 1, color: "rgba(41,128,185,0)" }] } },
+        markArea: firstValid >= 0 ? { silent: true, itemStyle: { color: "rgba(39,174,96,.07)" }, label: { show: true, position: "insideTopRight", color: "#27ae60", formatter: "valid now" }, data: [[{ xAxis: firstValid }, { xAxis: cat.length - 1 }]] } : undefined,
+        markLine: { silent: true, symbol: "none", data: [...refs, lastTag] } },
+      { name: "Accepted", type: "scatter", symbol: "diamond", symbolSize: 15, itemStyle: { color: "#d35400", borderColor: "#fff", borderWidth: 1 }, z: 6, data: qs.map(q => chosen && q.offer === chosen ? q.price : null) }];
+  }
+  detChart.setOption({ animation: false, grid: { left: 56, right: 70, top: 40, bottom: 56 },
+    title: { text: "Rolling quote prices (EUR/MWh)", left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: "#2c3e50" } },
+    tooltip: { trigger: "axis", axisPointer: { type: "cross" }, valueFormatter: v => Array.isArray(v) ? v.join(" / ") : v == null ? "–" : nf(v) + " EUR/MWh" },
+    xAxis: { type: "category", data: cat, boundaryGap: detMode === "candle", axisLabel: { interval: Math.max(0, Math.floor(cat.length / 7)) } },
+    yAxis: { type: "value", scale: true, position: "right", splitLine: { lineStyle: { color: "#eef0f3" } }, axisLabel: { formatter: v => nf(v) } },
+    dataZoom: [{ type: "inside" }, { type: "slider", height: 16, bottom: 6 }], series }, true);
 }
 
 // ───────────── load ─────────────
@@ -612,6 +632,7 @@ function init() {
     const x = view[Math.round(i)]; if (x) choose(x.t);
   }));
   detChart = echarts.init($("detChart"));
+  $("detMode").onclick = e => { const b = e.target.closest("button[data-m]"); if (!b) return; detMode = b.dataset.m; document.querySelectorAll("#detMode button").forEach(x => x.classList.toggle("on", x === b)); paintDetail(); };
   $("detCtl").onclick = e => { const b = e.target.closest("button[data-a]"); if (!b || b.disabled) return; const t = pick, a = b.dataset.a;
     if (a === "set") { const mw = parseFloat(String($("ovMw").value).replace(",", ".")); if (!isFinite(mw) || mw <= 0) { ovrMsg = "Enter a volume above 0 MW"; detCtlKey = null; paintDetail(); return; } sendOverride(t, "set", ($("ovSide").value === "sell" ? 1 : -1) * mw); }
     else sendOverride(t, a); };

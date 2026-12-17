@@ -509,7 +509,7 @@ function paintDetail() {
   $("detStat").innerHTML = `Strategy: <b>${dir(x.auto)}</b> &nbsp; Now used: <b>${dir(x.tr)}</b>` + (x.axpo != null ? ` &nbsp; Axpo price: <b>${nf(x.axpo)}</b>` : "");
 
   // ── your decision. Everything runs by the default strategy; this only changes ONE product.
-  const nowMin = minutes(budapestNow().slice(0, 16)), editable = minutes(x.t) - 62 > nowMin && x.auto != null;
+  const nowMin = minutes(budapestNow().slice(0, 16)), editable = minutes(x.t) - 62 > nowMin;
   const mode = x.ov ? x.ov.mode : "auto", setSide = x.ov && x.ov.mode === "set" ? (x.ov.tr >= 0 ? "sell" : "buy") : (x.auto != null && x.auto < 0 ? "buy" : "sell");
   const key = [x.t, mode, x.ov && x.ov.tr, editable, ovrMsg, x.auto == null ? "" : x.auto.toFixed(3)].join("|");
   if (key !== detCtlKey) {

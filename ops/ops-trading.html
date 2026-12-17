@@ -218,7 +218,7 @@ function syncUrl() {
     history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* only a convenience */ }
 }
 
-let axpo = {}, axpoLive = false, dealRows = [], quotes = {}, ovr = {}, detChart = null, detZoom = null, detZoomKey = "", detCtlKey = null, ovrMsg = "", scrolledFor = null, scrolledRevFor = null, selected = SITES[0], store = {}, prices = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
+let axpo = {}, axpoLive = false, dealRows = [], quotes = {}, ovr = {}, detChart = null,  detCtlKey = null, ovrMsg = "", scrolledFor = null, scrolledRevFor = null, selected = SITES[0], store = {}, prices = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
 
 // Budapest wall clock as "YYYY-MM-DD HH:MM:SS" (data timestamps are Budapest local time, so "now" must be too)
 function budapestNow() {
@@ -530,13 +530,13 @@ function paintDetail() {
   } else {
     const prices = qs.map(q => q.price), minP = Math.min(...prices), maxP = Math.max(...prices);
     $("detSum").innerHTML = `${qs.length} quotes · <b>${validN} valid now</b> · range ${nf(minP)}–${nf(maxP)} EUR/MWh` + (best ? ` · best valid quote now (${side === "sell" ? "highest" : "lowest"}): <b>${nf(best.price)}</b>, requested ${bpTime(best.t)}` : " · no valid quote right now") + (e.status === "collecting" ? "" : ` · ${esc(e.status)}`) + (e.take_note ? ` · <span class="det-msg">${esc(e.take_note)}</span>` : "");
-    // a quote can be traded by hand while it is still valid (20 s margin), the product is not closed, nothing is accepted yet, and it is for the volume now used (Axpo UAT lifts volumes below 1 MW to 1 MW)
-    const tradable = minutes(x.t) - 61 > nowMin && !chosen && x.tr != null && x.tr !== 0;
-    const fits = q => tradable && q.vol * x.tr < 0 && (Math.abs(Math.abs(q.vol) - Math.abs(x.tr)) < 1e-6 || (Math.abs(x.tr) < 1 && Math.abs(q.vol) === 1));
+    // a quote can be traded by hand while it is still valid (20 s margin), the product is more than 61 min from its start and nothing is accepted yet; the volume is the quote's own
+    const tradable = minutes(x.t) - 61 > nowMin && !chosen;
+    const fits = q => tradable;
     const taking = x.ov && x.ov.take ? x.ov.take.offer : null;
     const rows = qs.slice().reverse().map(q => { const left = (Date.parse(q.until) - now) / 1000, valid = left > 0, isBest = best && q.offer === best.offer, isCh = chosen && q.offer === chosen;
       return `<tr class="${isCh ? "chosen" : isBest ? "best" : valid ? "" : "exp"}"><td>${bpTime(q.t)}</td><td>${nf(q.price)}</td><td>${nf(Math.abs(q.vol), 3)}</td><td>${bpTime(q.until)}</td><td>${isCh ? "✓ accepted" : isBest ? "★ best now" : valid ? `valid ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}` : "expired"}</td>
-      <td>${valid && left > 20 && fits(q) ? (taking === q.offer ? '<span class="m">sent…</span>' : `<button class="tbtn" data-o="${esc(q.offer)}" data-p="${q.price}" data-v="${Math.abs(q.vol)}">Trade</button>`) : ""}</td></tr>`; }).join("");
+      <td>${valid && left > 20 && fits(q) ? (taking === q.offer ? '<span class="m">sent…</span>' : `<button class="tbtn" data-o="${esc(q.offer)}" data-p="${q.price}" data-v="${q.vol}">Trade</button>`) : ""}</td></tr>`; }).join("");
     $("detQuotes").innerHTML = `<table><thead><tr><th>Requested</th><th>Price EUR/MWh</th><th>MW covered</th><th>Valid until</th><th>State</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
   }
   paintDetailChart(x, qs, best, chosen);
@@ -548,32 +548,29 @@ function paintDetail() {
       <td><span class="pill ${d.volume < 0 ? "sell" : "buy"}">${d.volume < 0 ? "↓ Sell" : "↑ Buy"}</span></td><td>${nf(Math.abs(d.volume), 3).replace(/\.?0+$/, "")} MW</td><td>${nf(d.price)} EUR/MWh</td><td><span class="pill ok">${d.confirmed ? "True" : "False"}</span></td></tr>`).join("") + "</tbody></table>"
     : `<div class="det-note" style="margin:0">${axpoLive && minutes(x.t) - TRADE_DEADLINE_MIN <= nowMin ? "Not traded." : "No deal yet."}</div>`;
 }
+const bpFmt = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Budapest", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const bpMs = ms => { const p = Object.fromEntries(bpFmt.formatToParts(new Date(ms)).map(v => [v.type, v.value])); return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) + ((ms % 1000) + 1000) % 1000; };   // real time -> Budapest wall clock as a UTC value (the chart runs in UTC)
+const p2 = n => String(n).padStart(2, "0"), clockUtc = v => { const d = new Date(v); return `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}:${p2(d.getUTCSeconds())}`; };
 function paintDetailChart(x, qs, best, chosen) {
   if (!detChart) return;
   if (!qs.length) { detChart.clear(); return; }
-  // stock-style: price over time with the latest price tagged at the right edge
-  const now = Date.now(), last = qs[qs.length - 1], up = "#e84545", dn = "#2fb36d";
+  // time axis up to now; the green band is always the last 2 minutes = the quotes that can still be accepted
+  const now = Date.now(), last = qs[qs.length - 1];
   const refs = [x.pda != null ? { yAxis: x.pda, name: "DA", lineStyle: { color: "#8e7cc3", type: "dashed" }, label: { formatter: "DA {c}", position: "insideStartTop", color: "#8e7cc3" } } : null,
                 x.vwap != null ? { yAxis: x.vwap, name: "VWAP", lineStyle: { color: "#27ae60", type: "dashed" }, label: { formatter: "VWAP {c}", position: "insideStartTop", color: "#27ae60" } } : null,
                 best ? { yAxis: best.price, name: "best", lineStyle: { color: "#1e8449", type: "dotted" }, label: { formatter: "★ best {c}", position: "insideStartBottom", color: "#1e8449" } } : null].filter(Boolean);
   const lastTag = { yAxis: last.price, lineStyle: { color: "#2c3e50", type: "solid", width: 1 }, label: { formatter: nf(last.price), position: "end", color: "#fff", backgroundColor: "#2c3e50", padding: [2, 6], borderRadius: 3 } };
-  let cat, series;
-  {
-    cat = qs.map(q => bpTime(q.t));
-    const firstValid = qs.findIndex(q => Date.parse(q.until) > now);
-    series = [{ name: "Quote", type: "line", step: "end", showSymbol: false, data: qs.map(q => q.price), lineStyle: { color: "#e84545", width: 2 }, itemStyle: { color: "#e84545" },
-        areaStyle: { color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "rgba(232,69,69,.22)" }, { offset: 1, color: "rgba(232,69,69,0)" }] } },
-        markArea: firstValid >= 0 ? { silent: true, itemStyle: { color: "rgba(39,174,96,.07)" }, label: { show: true, position: "insideTopRight", color: "#27ae60", formatter: "valid now" }, data: [[{ xAxis: firstValid }, { xAxis: cat.length - 1 }]] } : undefined,
-        markLine: { silent: true, symbol: "none", data: [...refs, lastTag] } },
-      { name: "Accepted", type: "scatter", symbol: "diamond", symbolSize: 15, itemStyle: { color: "#d35400", borderColor: "#fff", borderWidth: 1 }, z: 6, data: qs.map(q => chosen && q.offer === chosen ? q.price : null) }];
-  }
-  const zk = x.t; if (zk !== detZoomKey) { detZoomKey = zk; detZoom = null; }
-  detChart.setOption({ animation: false, grid: { left: 56, right: 70, top: 40, bottom: 34 },
+  const pt = q => [bpMs(Date.parse(q.t)), q.price], nowX = bpMs(now);
+  const series = [{ name: "Quote", type: "line", step: "end", showSymbol: false, data: qs.map(pt), lineStyle: { color: "#e84545", width: 2 }, itemStyle: { color: "#e84545" },
+      areaStyle: { color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "rgba(232,69,69,.22)" }, { offset: 1, color: "rgba(232,69,69,0)" }] } },
+      markArea: { silent: true, itemStyle: { color: "rgba(39,174,96,.07)" }, label: { show: true, position: "insideTopRight", color: "#27ae60", formatter: "valid now" }, data: [[{ xAxis: nowX - 120000 }, { xAxis: nowX }]] },
+      markLine: { silent: true, symbol: "none", data: [...refs, lastTag] } },
+    { name: "Accepted", type: "scatter", symbol: "diamond", symbolSize: 15, itemStyle: { color: "#d35400", borderColor: "#fff", borderWidth: 1 }, z: 6, data: qs.filter(q => chosen && q.offer === chosen).map(pt) }];
+  detChart.setOption({ animation: false, useUTC: true, grid: { left: 56, right: 70, top: 40, bottom: 34 },
     title: { text: "Rolling quote prices (EUR/MWh)", left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: "#2c3e50" } },
-    tooltip: { trigger: "axis", axisPointer: { type: "cross" }, valueFormatter: v => Array.isArray(v) ? v.join(" / ") : v == null ? "–" : nf(v) + " EUR/MWh" },
-    xAxis: { type: "category", data: cat, axisLabel: { interval: Math.max(0, Math.floor(cat.length / 7)) } },
-    yAxis: { type: "value", scale: true, position: "right", splitLine: { lineStyle: { color: "#eef0f3" } }, axisLabel: { formatter: v => nf(v) } },
-    dataZoom: [{ type: "inside", ...(detZoom || { start: 0, end: 100 }) }], series }, true);
+    tooltip: { trigger: "axis", axisPointer: { type: "cross" }, formatter: ps => { const q = ps.find(v => v.seriesName === "Quote"); return q ? `${clockUtc(q.value[0])}<br><b>${nf(q.value[1])}</b> EUR/MWh` : ""; } },
+    xAxis: { type: "time", max: nowX, axisLabel: { formatter: clockUtc } },
+    yAxis: { type: "value", scale: true, position: "right", splitLine: { lineStyle: { color: "#eef0f3" } }, axisLabel: { formatter: v => nf(v) } }, series }, true);
 }
 
 // ───────────── load ─────────────
@@ -632,9 +629,8 @@ function init() {
   }));
   detChart = echarts.init($("detChart"));
   $("detQuotes").onclick = e => { const b = e.target.closest("button.tbtn"); if (!b) return; const x = view.find(v => v.t === pick); if (!x) return;
-    const side = x.tr > 0 ? "Sell" : "Buy";
-    if (confirm(`${side} ${b.dataset.v} MW of ${code(x.t)} at ${nf(+b.dataset.p)} EUR/MWh now?\n\nThe trader accepts exactly this quote within a few seconds (Axpo UAT).`)) sendOverride(x.t, "take", undefined, b.dataset.o); };
-  detChart.on("datazoom", () => { const z = detChart.getOption().dataZoom[0]; detZoom = { start: z.start, end: z.end }; });
+    const v = +b.dataset.v, side = v < 0 ? "Sell" : "Buy";                        // Axpo sign: negative = sell; the page sign is the opposite
+    if (confirm(`${side} ${nf(Math.abs(v), 3)} MW of ${code(x.t)} at ${nf(+b.dataset.p)} EUR/MWh now?\n\nThe trader accepts exactly this quote within a few seconds (Axpo UAT). The volume of this product becomes ${nf(Math.abs(v), 3)} MW.`)) sendOverride(x.t, "take", -v, b.dataset.o); };
   $("detCtl").onclick = e => { const b = e.target.closest("button[data-a]"); if (!b || b.disabled) return; const t = pick, a = b.dataset.a;
     if (a === "set") { const mw = parseFloat(String($("ovMw").value).replace(",", ".")); if (!isFinite(mw) || mw <= 0) { ovrMsg = "Enter a volume above 0 MW"; detCtlKey = null; paintDetail(); return; } sendOverride(t, "set", ($("ovSide").value === "sell" ? 1 : -1) * mw); }
     else sendOverride(t, a); };

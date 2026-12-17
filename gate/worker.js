@@ -523,7 +523,7 @@ async function handleAxpoOverrides(request, url, env, who, now = new Date()) {
   const offer = mode === "take" ? String(b.offer || "") : "";
   if (mode === "take" && !/^[A-Za-z0-9_-]{8,64}$/.test(offer)) return json({ error: "offer must be a quote offer id" }, 400);
   let tr;
-  if (mode === "set") {
+  if (mode === "set" || mode === "take") {
     tr = Number(b.tr);
     if (b.tr === null || b.tr === "" || !Number.isFinite(tr) || Math.abs(tr) > OVERRIDE_MAX_MW) return json({ error: `tr must be a number within ±${OVERRIDE_MAX_MW} MW` }, 400);
     tr = Math.round(tr * 1000) / 1000;
@@ -536,7 +536,7 @@ async function handleAxpoOverrides(request, url, env, who, now = new Date()) {
     doc.items = doc.items && typeof doc.items === "object" ? doc.items : {};
     const old = doc.items[t] && typeof doc.items[t] === "object" ? doc.items[t] : {};
     if (mode === "clear") delete doc.items[t];
-    else if (mode === "take") doc.items[t] = { ...old, take: { offer, by: who, at: now.toISOString() } };        // 点成交：和 skip / set 并存，trader 接受这一条报价
+    else if (mode === "take") doc.items[t] = { mode: "set", tr, take: { offer, by: who, at: now.toISOString() }, by: who, at: now.toISOString() };        // 点成交：量定为这条报价自己的量（set），并让 trader 接受这一条报价
     else doc.items[t] = { ...(old.take ? { take: old.take } : {}), ...(mode === "skip" ? { mode } : { mode, tr }), by: who, at: now.toISOString() };
     doc.updated = now.toISOString();
     const ok = await env.UST.put(key, JSON.stringify(doc), {

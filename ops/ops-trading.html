@@ -561,12 +561,12 @@ function paintDetailChart(x, qs, best, chosen) {
         markLine: { silent: true, symbol: "none", data: [...refs, lastTag] } },
       { name: "Accepted", type: "scatter", symbol: "diamond", symbolSize: 15, itemStyle: { color: "#d35400", borderColor: "#fff", borderWidth: 1 }, z: 6, data: qs.map(q => chosen && q.offer === chosen ? q.price : null) }];
   }
-  detChart.setOption({ animation: false, grid: { left: 56, right: 70, top: 40, bottom: 56 },
+  detChart.setOption({ animation: false, grid: { left: 56, right: 70, top: 40, bottom: 34 },
     title: { text: "Rolling quote prices (EUR/MWh)", left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: "#2c3e50" } },
     tooltip: { trigger: "axis", axisPointer: { type: "cross" }, valueFormatter: v => Array.isArray(v) ? v.join(" / ") : v == null ? "–" : nf(v) + " EUR/MWh" },
     xAxis: { type: "category", data: cat, axisLabel: { interval: Math.max(0, Math.floor(cat.length / 7)) } },
     yAxis: { type: "value", scale: true, position: "right", splitLine: { lineStyle: { color: "#eef0f3" } }, axisLabel: { formatter: v => nf(v) } },
-    dataZoom: [{ type: "inside" }, { type: "slider", height: 16, bottom: 6 }], series }, true);
+    dataZoom: [{ type: "inside" }], series }, true);
 }
 
 // ───────────── load ─────────────

@@ -67,6 +67,7 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
 .term tbody tr.sel td { background: #f1f4ff; }
 .term tbody tr.now td { background: #fff4e0; }
 .term tbody tr.now td:first-child { box-shadow: inset 3px 0 0 #e67e22; }
+.term .rng { margin-left: 8px; font-size: 12px; font-weight: 400; color: #7b8794; font-variant-numeric: tabular-nums; }
 .term .gcd { margin-left: 12px; font-size: 12px; font-weight: 500; color: #7b8794; font-variant-numeric: tabular-nums; }
 .term .gcd.soon { color: #e67e22; font-weight: 600; } .term .gcd.closed { color: #b8bec6; font-weight: 400; }
 .term .code { color: #2c3e50; font-weight: 600; }
@@ -352,7 +353,7 @@ function tickGate() {
 function paintTable(rows) {
   const L = $("ahead").value;
   const body = rows.map(x => `<tr data-t="${x.t}" class="${x.now ? "now" : ""} ${x.t === pick ? "sel" : ""}">
-    <td class="code" title="${hupxCode(x.t)} · ${x.t.slice(11, 16)}–${hm(minutes(x.t) + 15)}">${code(x.t)}<span class="gcd" data-t="${x.t}" title="Order deadline ${gateClose(x.t).replace(/<[^>]*>/g, "")} (${TRADE_DEADLINE_MIN} min before delivery)"></span></td>
+    <td class="code" title="${hupxCode(x.t)} · ${x.t.slice(11, 16)}–${hm(minutes(x.t) + 15)}">${code(x.t)}<span class="rng">${x.t.slice(11, 16)}–${hm(minutes(x.t) + 15)}</span><span class="gcd" data-t="${x.t}" title="Order deadline ${gateClose(x.t).replace(/<[^>]*>/g, "")} (${TRADE_DEADLINE_MIN} min before delivery)"></span></td>
     <td class="da">${nf(x.da)}</td><td class="idc">${nf(x.id)}</td><td class="g">${x.sell ? "+" + nf(x.sell) : x.sell === 0 ? "" : "–"}</td><td class="r">${x.buy ? "−" + nf(x.buy) : x.buy === 0 ? "" : "–"}</td><td><b>${nf(x.pos)}</b></td>
     <td class="sep da">${nf(x.pda)}</td><td class="ax idc" title="${x.axpo == null ? (x.untraded ? "No Axpo deal: not traded, the correction stays in the imbalance" : "No Axpo deal for this product") : "Price of the Axpo deal(s) of this product: used for the intraday result"}">${x.axpo == null ? "–" : `<b>${nf(x.axpo)}</b>`}</td><td class="idc"><b>${nf(x.vwap)}</b></td><td class="idc">${nf(x.last)}</td><td class="idc">${nf(x.high)}</td><td class="idc">${nf(x.low)}</td></tr>`).join("");
   const keepTop = $("tbl").parentElement.scrollTop;
@@ -369,7 +370,7 @@ function paintRevenue(rows) {
   const sg = v => v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + nf(Math.abs(v), 0);
   const cl = v => v > 0 ? "g" : v < 0 ? "r" : "";
   const body = rows.map(x => `<tr data-t="${x.t}" class="${x.now ? "now" : ""} ${x.t === pick ? "sel" : ""}">
-    <td class="code" title="${hupxCode(x.t)} · ${x.t.slice(11, 16)}–${hm(minutes(x.t) + 15)}">${code(x.t)}</td>
+    <td class="code" title="${hupxCode(x.t)} · ${x.t.slice(11, 16)}–${hm(minutes(x.t) + 15)}">${code(x.t)}<span class="rng">${x.t.slice(11, 16)}–${hm(minutes(x.t) + 15)}</span></td>
     <td class="da">${nf(x.revDa, 0)}</td><td class="idc ${cl(x.revId)}">${sg(x.revId)}</td><td class="${cl(x.revImb)}">${sg(x.revImb)}</td><td><b>${nf(x.rev, 0)}</b></td></tr>`).join("");
   const ok = rows.filter(x => x.rev != null), sum = f => ok.reduce((a, x) => a + f(x), 0);
   const foot = ok.length ? `<tr class="tot"><td>Day total (${ok.length} settled)</td><td class="da">${nf(sum(x => x.revDa), 0)}</td><td class="${cl(sum(x => x.revId))}">${sg(sum(x => x.revId))}</td><td class="${cl(sum(x => x.revImb))}">${sg(sum(x => x.revImb))}</td><td><b>${nf(sum(x => x.rev), 0)}</b></td></tr>` : "";

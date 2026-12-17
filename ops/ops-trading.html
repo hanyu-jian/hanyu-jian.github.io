@@ -178,7 +178,7 @@ function syncUrl() {
     history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* only a convenience */ }
 }
 
-let axpo = {}, scrolledFor = null, scrolledRevFor = null, selected = SITES[0], store = {}, prices = {}, resid = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
+let axpo = {}, axpoLive = false, scrolledFor = null, scrolledRevFor = null, selected = SITES[0], store = {}, prices = {}, resid = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
 
 // Budapest wall clock as "YYYY-MM-DD HH:MM:SS" (data timestamps are Budapest local time, so "now" must be too)
 function budapestNow() {
@@ -188,6 +188,7 @@ function budapestNow() {
 }
 const budapestToday = () => budapestNow().slice(0, 10);
 const addDays = (iso, n) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const TRADE_DEADLINE_MIN = 60;                                  // the axpo-trader stops ordering a product this many minutes before it starts
 const minutes = s => Date.parse(s.replace(" ", "T") + "Z") / 60000;      // wall-clock string -> minutes (a wall-clock difference, not real elapsed time on DST days)
 const hm = m => new Date(m * 60000).toISOString().slice(11, 16);
 const nf = (v, d = 2) => v == null || isNaN(v) ? "–" : v.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -222,14 +223,15 @@ async function fetchPrices(date) {
 }
 
 // Axpo deals of the day (the intraday trades through the Axpo DMA API, written to R2 by the axpo-trader on the server): { deals: [{ t: "YYYY-MM-DD HH:MM" product start, volume (MW, Axpo sign: - sell / + buy), price (EUR/MWh), confirmed }] }.
-// The feed does not exist everywhere yet: a missing or unreadable one just leaves the Axpo column empty. Result: product start -> volume-weighted deal price.
+// The feed does not exist everywhere yet: a missing or unreadable one just leaves the Axpo column empty. Result: { prices: product start -> volume-weighted deal price, live: the trader was ordering on this day }.
+// live = true: a product whose order deadline has passed and that has no confirmed deal was NOT traded in the intraday market, its correction stays in the imbalance. Without it (days before the trader existed) the page stays a backtest.
 async function fetchAxpo(date) {
   const r = await getJson(`/ops/api/axpo-deals?date=${date}`);
-  if (!r.ok) return {};
+  if (!r.ok) return { prices: {}, live: false };
   const j = await r.json().catch(() => null);
   const w = {};
   ((j && j.deals) || []).forEach(d => { if (d.t && d.confirmed !== false && isFinite(d.price) && isFinite(d.volume) && d.volume !== 0) { const o = w[d.t] || (w[d.t] = { v: 0, pv: 0 }); o.v += Math.abs(d.volume); o.pv += Math.abs(d.volume) * d.price; } });
-  return Object.fromEntries(Object.entries(w).map(([t, o]) => [t, o.pv / o.v]));
+  return { prices: Object.fromEntries(Object.entries(w).map(([t, o]) => [t, o.pv / o.v])), live: !!(j && j.live === true) };
 }
 async function fetchResidual(date) {
   const r = await getJson(`/ops/api/residual?date=${date}`);
@@ -277,13 +279,15 @@ function series() {
     const p = prices[x.t] || {};
     // correction = intraday forecast - DA bid; the share ip of it is traded intraday (NOT a share of the final position), the rest stays in imbalance
     x.diff = x.da != null && x.id != null ? x.id - x.da : null;
-    x.tr = x.diff == null ? null : x.diff * ip;                    // traded volume, + = sell, - = buy back
+    x.axpo = axpo[x.t] ?? null;                                    // Axpo deal price of this product, if there is one
+    // On a day the axpo-trader was live, a product whose order deadline has passed and that has no confirmed Axpo deal was not traded: nothing is sold or bought back, the whole correction stays in the imbalance
+    x.untraded = axpoLive && x.axpo == null && minutes(x.t) - TRADE_DEADLINE_MIN <= minutes(budapestNow().slice(0, 16));
+    x.tr = x.diff == null ? null : x.untraded ? 0 : x.diff * ip;   // traded volume, + = sell, - = buy back (the strategy volume; only the price comes from Axpo)
     x.sell = x.tr == null ? null : Math.max(x.tr, 0);
     x.buy = x.tr == null ? null : Math.max(-x.tr, 0);
     x.pos = x.da != null && x.tr != null ? x.da + x.tr : null;     // position after the intraday trades
     const rs = residual(x.t); x.resF = rs.f; x.resA = rs.a;
     x.dev = x.act != null && x.pos != null ? x.act - x.pos : null;
-    x.axpo = axpo[x.t] ?? null;                                    // Axpo deal price of this product, if there is one
     x.pda = p.da ?? null; x.pimb = p.pi ?? null; x.vwap = p.vwap ?? null; x.last = p.last ?? null; x.high = p.high ?? null; x.low = p.low ?? null;
     // Revenue (EUR), MWh = MW x 0.25.  DA = DA volume x DA price.  Intraday result = traded volume (intraday - DA bid, times the settlement %) x intraday price (Axpo deal price where there is one, else the intraday VWAP) (sold = income, bought back = cost;
     // null while the VWAP of a changed contract is not known yet).  Imbalance = (actual - position) x imbalance price, the same formula as the Imbalance page
@@ -350,7 +354,7 @@ function paintTable(rows) {
   const body = rows.map(x => `<tr data-t="${x.t}" class="${x.now ? "now" : ""} ${x.t === pick ? "sel" : ""}">
     <td class="code" title="${hupxCode(x.t)} · ${x.t.slice(11, 16)}–${hm(minutes(x.t) + 15)}">${code(x.t)}<span class="gcd" data-t="${x.t}" title="Gate closes at ${gateClose(x.t).replace(/<[^>]*>/g, "")} (15 min before delivery)"></span></td>
     <td class="da">${nf(x.da)}</td><td class="idc">${nf(x.id)}</td><td class="g">${x.sell ? "+" + nf(x.sell) : x.sell === 0 ? "" : "–"}</td><td class="r">${x.buy ? "−" + nf(x.buy) : x.buy === 0 ? "" : "–"}</td><td><b>${nf(x.pos)}</b></td>
-    <td class="sep da">${nf(x.pda)}</td><td class="ax idc" title="${x.axpo == null ? "No Axpo deal for this product" : "Price of the Axpo deal(s) of this product: used for the intraday result"}">${x.axpo == null ? "–" : `<b>${nf(x.axpo)}</b>`}</td><td class="idc"><b>${nf(x.vwap)}</b></td><td class="idc">${nf(x.last)}</td><td class="idc">${nf(x.high)}</td><td class="idc">${nf(x.low)}</td></tr>`).join("");
+    <td class="sep da">${nf(x.pda)}</td><td class="ax idc" title="${x.axpo == null ? (x.untraded ? "No Axpo deal: not traded, the correction stays in the imbalance" : "No Axpo deal for this product") : "Price of the Axpo deal(s) of this product: used for the intraday result"}">${x.axpo == null ? "–" : `<b>${nf(x.axpo)}</b>`}</td><td class="idc"><b>${nf(x.vwap)}</b></td><td class="idc">${nf(x.last)}</td><td class="idc">${nf(x.high)}</td><td class="idc">${nf(x.low)}</td></tr>`).join("");
   const keepTop = $("tbl").parentElement.scrollTop;
   $("tbl").innerHTML = `<thead><tr><th rowspan="2">Product</th><th class="grp" colspan="5">Volume, MW</th><th class="grp" colspan="6">Price, EUR/MWh</th></tr>
     <tr><th class="sub da">DA bid</th><th class="sub idc">Intraday forecast (${L} min ahead)</th><th class="sub" title="The traded part of the correction (intraday forecast − DA bid), times the intraday settlement %">Sell</th><th class="sub">Buy</th><th class="sub" title="DA bid + sell − buy">Position</th><th class="sub sep da">DA</th><th class="sub idc" title="Price of the Axpo deal(s) of the product, shown where there is one. It is the price the intraday result is calculated with; otherwise the intraday VWAP is used">Axpo deal</th><th class="sub idc">Intraday VWAP ${IDC_FROM}–${IDC_TO} min</th><th class="sub idc">Last</th><th class="sub idc">High</th><th class="sub idc">Low</th></tr></thead>
@@ -454,7 +458,7 @@ async function load(silent = false) {
     ]);
     if (seq !== loadSeq) return;
     store = Object.fromEntries(out.filter(([, j]) => j));
-    prices = pr.v || {}; resid = rs.v || {}; axpo = ax || {};
+    prices = pr.v || {}; resid = rs.v || {}; axpo = (ax && ax.prices) || {}; axpoLive = !!(ax && ax.live);
     if (!Object.keys(store).length) setStatus("No data for this day.", true);
     else if (pr.e || rs.e) setStatus(((pr.e && "Prices are not available: " + pr.e.message) || "") + (pr.e && rs.e ? " · " : "") + ((rs.e && "Residual load is not available: " + rs.e.message) || ""), true);
     else setStatus("");

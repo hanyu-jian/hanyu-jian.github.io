@@ -467,6 +467,17 @@ function ustRangeFill(text, startKey, endKey, into) {
   }
 }
 
+// ── /axpo-deals：服务器上的 axpo-trader 把 Axpo 的成交按交割日写进 R2（UST 桶）axpo/deals/<日期>.json，这里读出来给 ops/trading ──
+//   { portfolio, deals: [{ id, t "YYYY-MM-DD HH:MM"（15 分钟产品开始，布达佩斯时间）, tenor, volume（Axpo 的符号：负 = 卖出）, price EUR/MWh, side, product, confirmed, ... }] }
+//   没有这一天的文件就返回 { deals: [] }（还没成交、或服务没跑）。
+async function handleAxpoDeals(url, env) {
+  const date = url.searchParams.get("date");
+  if (!DATE_RE.test(date || "") || Number.isNaN(Date.parse(date))) return json({ error: "date must be YYYY-MM-DD" }, 400);
+  const o = await env.UST.get(`axpo/deals/${date}.json`);
+  if (!o) return json({ deals: [] });
+  return new Response(await o.text(), { headers: { "content-type": "application/json; charset=utf-8", "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex" } });
+}
+
 async function handleUstRange(url, env) {
   const q = url.searchParams;
   const site = q.get("site");
@@ -1006,6 +1017,16 @@ async function handleOps(request, env, url, path) {
   }
 
   // 一段日期：理论发电量 + DA + 16 档提前量（热力图 / 滑块）
+  if (path === "/ops/api/axpo-deals") {
+    if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+    if (!env.UST) return json({ error: "R2 binding UST is not configured" }, 500);
+    try {
+      return await handleAxpoDeals(url, env);
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
+    }
+  }
+
   if (path === "/ops/api/ust-range") {
     if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
     if (!env.GITHUB_TOKEN) return json({ error: "GITHUB_TOKEN is not configured" }, 500);

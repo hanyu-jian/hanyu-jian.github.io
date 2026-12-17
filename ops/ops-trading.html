@@ -36,13 +36,19 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
 .chart-card-header h3 { font-size: 18px; font-weight: 500; color: #2c3e50; border-left: 4px solid #2c3e50; padding-left: 12px; margin: 0; line-height: 1.3; }
 .chart-card-header .subtitle { font-size: 12px; color: #888; margin-top: 4px; padding-left: 16px; }
 .pgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
-#chPrice, #chDiff, #chRes, #chResDiff { height: 320px; }
+#chPrice, #chDiff { height: 320px; }
 #chPos, #chPosDiff { height: 300px; }
 .pos-card { border-color: #2c3e50; border-width: 1px 1px 1px 5px; }
 @media (max-width: 1000px) { .pgrid { grid-template-columns: minmax(0, 1fr); } }
 
 /* ── live clock (same as Overview) ── */
 .live { display: inline-flex; align-items: center; gap: 8px; height: 36px; font-size: 15px; font-weight: 600; color: #2c3e50; font-variant-numeric: tabular-nums; }
+.clockfloat { position: fixed; top: 12px; right: 18px; z-index: 60; display: inline-flex; align-items: center; gap: 8px; padding: 7px 18px; background: #fff; border: 1px solid #d5d9e0; border-radius: 999px; box-shadow: 0 2px 12px rgba(0,0,0,.18);
+  font-size: 22px; font-weight: 700; color: #2c3e50; font-variant-numeric: tabular-nums; opacity: 0; transform: translateY(-8px); pointer-events: none; transition: opacity .15s, transform .15s; }
+.clockfloat.show { opacity: 1; transform: none; pointer-events: auto; }
+.clockfloat .dot { width: 10px; height: 10px; border-radius: 50%; background: #27ae60; animation: pulse 1.6s ease-in-out infinite; }
+.clockfloat small { font-size: 11px; font-weight: 500; color: #7b8794; }
+@media (max-width: 1000px) { .clockfloat { font-size: 17px; padding: 4px 12px; top: 8px; right: 10px; } }
 .live .dot { width: 9px; height: 9px; border-radius: 50%; background: #27ae60; animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 0%,100% { opacity: 1; box-shadow: 0 0 0 0 rgba(39,174,96,.5); } 50% { opacity: .55; box-shadow: 0 0 0 6px rgba(39,174,96,0); } }
 .control-group select { font-family: inherit; height: 36px; padding: 0 10px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; color: #2c3e50; background: #fff; }
@@ -105,6 +111,7 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
     <a class="sub-nav-link active" href="/ops/trading">Trading</a>
   </div>
 
+  <div class="clockfloat" id="clockFloat" title="Budapest local time"><i class="dot"></i><span id="clock2"></span><small>Budapest</small></div>
   <div class="controls">
     <div class="control-group"><label>Delivery day</label>
       <div style="display:flex;gap:6px;align-items:center;">
@@ -126,6 +133,8 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
           <div class="subtitle" id="posSub">Putnok · MW per 15-min product · DA bid = what was sold day-ahead · position = DA bid + the intraday trades (the intraday forecast when the settlement is 100%) · actual = generation (GenActivePW)</div></div>
       </div>
       <div class="pgrid"><div id="chPos"></div><div id="chPosDiff"></div></div>
+      <div class="pgrid" style="margin-top:16px"><div id="chPrice"></div><div id="chDiff"></div></div>
+      <div style="font-size:12px;color:#888;margin-top:6px">Prices in EUR/MWh · DA = day-ahead price · Intraday VWAP = HUPX volume-weighted price 90&ndash;60 min before the product · orange diamonds = Axpo deal price of the product (confirmed deals) · click a chart to select a product</div>
     </div>
 
     <div class="term">
@@ -150,17 +159,6 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
       <div class="tscroll"><table id="tblRev"></table></div>
     </div>
 
-    <div class="chart-card">
-      <div class="chart-card-header">
-        <div><h3>System and price</h3>
-          <div class="subtitle">Hungary residual load = load − solar − wind (ENTSO-E, MW) · price: DA vs intraday VWAP (EUR/MWh) · click a chart to select a product</div></div>
-        <div class="control-group"><label>Wind &amp; solar forecast</label><select id="fcsrc"><option value="da">Day-ahead</option><option value="id">Intraday</option></select></div>
-      </div>
-      <div class="pgrid">
-        <div id="chRes"></div><div id="chPrice"></div>
-        <div id="chResDiff"></div><div id="chDiff"></div>
-      </div>
-    </div>
   </div>
 </div>
 
@@ -175,11 +173,11 @@ const URLQ = new URLSearchParams(location.search);
 const qget = (k, ok) => { const v = URLQ.get(k); return v != null && ok(v) ? v : null; };
 const isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && new Date(v + "T00:00:00Z").toISOString().slice(0, 10) === v;
 function syncUrl() {
-  try { const p = new URLSearchParams({ site: selected, date: $("date").value, ahead: $("ahead").value, fc: $("fcsrc").value, dapct: $("dapct").value.trim(), idpct: $("idpct").value.trim() });
+  try { const p = new URLSearchParams({ site: selected, date: $("date").value, ahead: $("ahead").value, dapct: $("dapct").value.trim(), idpct: $("idpct").value.trim() });
     history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* only a convenience */ }
 }
 
-let axpo = {}, axpoLive = false, scrolledFor = null, scrolledRevFor = null, selected = SITES[0], store = {}, prices = {}, resid = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
+let axpo = {}, axpoLive = false, scrolledFor = null, scrolledRevFor = null, selected = SITES[0], store = {}, prices = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
 
 // Budapest wall clock as "YYYY-MM-DD HH:MM:SS" (data timestamps are Budapest local time, so "now" must be too)
 function budapestNow() {
@@ -199,7 +197,10 @@ const hupxCode = t => `HU${t.slice(2, 4)}${t.slice(5, 7)}${t.slice(8, 10)}.${t.s
 // "DA bid %" and "Intraday settlement %": 0-150 %, empty or invalid = 100 % (same clamp as the Imbalance page)
 const pctOf = id => { const v = parseFloat(String($(id).value).replace(",", ".")); return isFinite(v) ? Math.min(Math.max(v, 0), 150) / 100 : 1; };
 function setStatus(text, err = false) { $("status").className = err ? "status err" : "status"; $("status").textContent = text; }
-const tick = () => { $("clock").textContent = budapestNow().slice(11, 19); };
+const tick = () => { const t = budapestNow().slice(11, 19); $("clock").textContent = t; $("clock2").textContent = t; };
+// the floating clock (top right of the window) appears once the one in the controls has scrolled out of view
+const clockVisibility = () => $("clockFloat").classList.toggle("show", window.scrollY > 140);
+window.addEventListener("scroll", clockVisibility, { passive: true });
 
 // ───────────── data ─────────────
 async function getJson(url) {
@@ -234,21 +235,6 @@ async function fetchAxpo(date) {
   ((j && j.deals) || []).forEach(d => { if (d.t && d.confirmed !== false && isFinite(d.price) && isFinite(d.volume) && d.volume !== 0) { const o = w[d.t] || (w[d.t] = { v: 0, pv: 0 }); o.v += Math.abs(d.volume); o.pv += Math.abs(d.volume) * d.price; } });
   return { prices: Object.fromEntries(Object.entries(w).map(([t, o]) => [t, o.pv / o.v])), live: !!(j && j.live === true) };
 }
-async function fetchResidual(date) {
-  const r = await getJson(`/ops/api/residual?date=${date}`);
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(`residual load: ${j.error || r.status}`);
-  const m = {};
-  j.t.forEach((t, i) => { const o = {}; Object.keys(j).forEach(k => { if (Array.isArray(j[k]) && k !== "t") o[k] = j[k][i]; }); m[t] = o; });
-  return m;
-}
-// Residual load = load - solar - wind (MW). Forecast: day-ahead load forecast - the chosen wind & solar forecast (day-ahead / intraday); actual: realised values.
-function residual(t) {
-  const o = resid[t]; if (!o) return { f: null, a: null };
-  const k = $("fcsrc").value, sub = (l, s, w) => l == null || s == null || w == null ? null : l - s - w;
-  return { f: sub(o.load_da, o["solar_" + k], o["wind_" + k]), a: sub(o.load, o.solar, o.wind) };
-}
-
 // One site -> the 96 quarters [{t, da, id, sell, buy, price...}] in MW (HUPX local quarterly product, volume = average power of the quarter; MWh = MW x 0.25).
 // The data are kWh per 15 min, so MW = kWh / 250. Intraday = the forecast of the quarter issued L min before it starts (null until that issue exists).
 // Sell = the intraday volume above the DA bid, Buy (back) = the part of the DA bid that the intraday forecast no longer covers.
@@ -287,7 +273,6 @@ function series() {
     x.sell = x.tr == null ? null : Math.max(x.tr, 0);
     x.buy = x.tr == null ? null : Math.max(-x.tr, 0);
     x.pos = x.da != null && x.tr != null ? x.da + x.tr : null;     // position after the intraday trades
-    const rs = residual(x.t); x.resF = rs.f; x.resA = rs.a;
     x.dev = x.act != null && x.pos != null ? x.act - x.pos : null;
     x.pda = p.da ?? null; x.pimb = p.pi ?? null; x.vwap = p.vwap ?? null; x.last = p.last ?? null; x.high = p.high ?? null; x.low = p.low ?? null;
     // Revenue (EUR), MWh = MW x 0.25.  DA = DA volume x DA price.  Intraday result = traded volume (intraday - DA bid, times the settlement %) x intraday price (Axpo deal price where there is one, else the intraday VWAP) (sold = income, bought back = cost;
@@ -398,28 +383,21 @@ function paintCharts(rows) {
   const yAxis = (extra = {}) => ({ type: "value", splitLine: { lineStyle: { color: "#eef0f3" } }, ...extra });
   const bar = (name, vals, fmt) => ({ name, type: "bar", barCategoryGap: "20%", data: vals.map(d => d == null ? null : { value: Math.round(d * 100) / 100, itemStyle: { color: d > 0 ? "#e84545" : d < 0 ? "#2fb36d" : "#c3c9d0" } }),
     markArea: pickArea, markLine: { silent: true, symbol: "none", data: [{ yAxis: 0, lineStyle: { color: "#2c3e50", width: 1 }, label: { show: false } }, ...nowLine] } });
+  const dots = (name, vals) => ({ name, type: "line", symbol: "diamond", symbolSize: 10, lineStyle: { width: 0 }, itemStyle: { color: "#d35400", borderColor: "#fff", borderWidth: 1 }, z: 5, data: vals });   // sparse: only products with an Axpo deal get a marker
   const line = (name, vals, color, extra = {}) => ({ name, type: "line", showSymbol: false, data: vals, lineStyle: { color, width: 2 }, itemStyle: { color }, ...extra });
-  const tip = x => `<b>${code(x.t)}</b><br>DA bid ${nf(x.da)} MW · intraday forecast ${nf(x.id)} MW (${L} min ahead) · position ${nf(x.pos)} MW<br>DA price ${nf(x.pda)} · VWAP ${nf(x.vwap)} EUR/MWh<br>Last ${nf(x.last)} · high ${nf(x.high)} · low ${nf(x.low)}`;
+  const tip = x => `<b>${code(x.t)}</b><br>DA bid ${nf(x.da)} MW · intraday forecast ${nf(x.id)} MW (${L} min ahead) · position ${nf(x.pos)} MW<br>DA price ${nf(x.pda)} · VWAP ${nf(x.vwap)} EUR/MWh` + (x.axpo != null ? ` · <b>Axpo deal ${nf(x.axpo)}</b>` : "") + `<br>Last ${nf(x.last)} · high ${nf(x.high)} · low ${nf(x.low)}`;
   const base = { animation: false, grid, xAxis, dataZoom: [{ type: "inside" }] };
-  const [cPrice, cDiff, cRes, cResDiff] = charts;
-  const dR = rows.map(x => x.resF != null && x.resA != null ? x.resA - x.resF : null);
-  const fcName = { da: "day-ahead", id: "intraday" }[$("fcsrc").value];
-  cRes.setOption({ ...base, title: title("Residual load: forecast vs actual (MW)"), legend: { top: 6, right: 10, data: [`Forecast (${fcName})`, "Actual"] },
-    tooltip: { trigger: "axis", valueFormatter: v => v == null ? "–" : nf(v, 0) + " MW" }, yAxis: yAxis({ scale: true }),
-    series: [line(`Forecast (${fcName})`, rows.map(x => x.resF), "#5470c6", { areaStyle: { color: "rgba(84,112,198,.08)" }, markLine: { silent: true, symbol: "none", data: [...nowLine] }, markArea: pickArea }),
-             line("Actual", rows.map(x => x.resA), "#e6a817")] }, true);
-  cResDiff.setOption({ ...base, title: title("Residual load deviation (actual − forecast, MW)"), yAxis: yAxis(),
-    tooltip: { trigger: "axis", axisPointer: { type: "line" }, formatter: ps => { const x = rows[ps[0].dataIndex], d = dR[ps[0].dataIndex];
-      return `<b>${x.t.slice(11, 16)}</b><br>Actual − forecast: <b>${d == null ? "–" : (d > 0 ? "+" : "") + nf(d, 0) + " MW"}</b><br>Forecast ${nf(x.resF, 0)} · actual ${nf(x.resA, 0)} MW`; } },
-    series: [bar("Actual − forecast", dR)] }, true);
-  cPrice.setOption({ ...base, title: title("DA price vs intraday VWAP (EUR/MWh)"), legend: { top: 6, right: 10, data: ["DA", "Intraday VWAP"] },
+  const [cPrice, cDiff] = charts;
+  const dA = rows.map(x => x.axpo != null && x.pda != null ? x.axpo - x.pda : null);          // Axpo deal price - DA price (only where there is a deal)
+  cPrice.setOption({ ...base, title: title("DA price vs intraday VWAP (EUR/MWh)"), legend: { top: 6, right: 10, data: ["DA", "Intraday VWAP", "Axpo deal"] },
     tooltip: { trigger: "axis", formatter: ps => tip(rows[ps[0].dataIndex]) }, yAxis: yAxis({ scale: true }),
     series: [line("DA", rows.map(x => x.pda), "#8e7cc3", { markLine: { silent: true, symbol: "none", data: [...nowLine] }, markArea: pickArea }),
-             line("Intraday VWAP", rows.map(x => x.vwap), "#27ae60")] }, true);
-  cDiff.setOption({ ...base, title: title("Price difference (intraday VWAP − DA, EUR/MWh)"), yAxis: yAxis(),
+             line("Intraday VWAP", rows.map(x => x.vwap), "#27ae60"),
+             dots("Axpo deal", rows.map(x => x.axpo))] }, true);
+  cDiff.setOption({ ...base, title: title("Price difference (intraday VWAP − DA, EUR/MWh)"), yAxis: yAxis(), legend: { top: 6, right: 10, data: ["Intraday VWAP − DA", "Axpo deal − DA"] },
     tooltip: { trigger: "axis", axisPointer: { type: "line" }, formatter: ps => { const x = rows[ps[0].dataIndex], d = dP[ps[0].dataIndex];
-      return `<b>${code(x.t)}</b><br>Intraday VWAP − DA: <b>${d == null ? "–" : (d > 0 ? "+" : "") + nf(d) + " EUR/MWh"}</b><br>DA ${nf(x.pda)} · VWAP ${nf(x.vwap)}<br>Last ${nf(x.last)} · high ${nf(x.high)} · low ${nf(x.low)}`; } },
-    series: [bar("Intraday VWAP − DA", dP)] }, true);
+      return `<b>${code(x.t)}</b><br>Intraday VWAP − DA: <b>${d == null ? "–" : (d > 0 ? "+" : "") + nf(d) + " EUR/MWh"}</b>` + (dA[ps[0].dataIndex] != null ? `<br>Axpo deal − DA: <b>${(dA[ps[0].dataIndex] > 0 ? "+" : "") + nf(dA[ps[0].dataIndex])} EUR/MWh</b>` : "") + `<br>DA ${nf(x.pda)} · VWAP ${nf(x.vwap)}<br>Last ${nf(x.last)} · high ${nf(x.high)} · low ${nf(x.low)}`; } },
+    series: [bar("Intraday VWAP − DA", dP), dots("Axpo deal − DA", dA)] }, true);
 }
 
 // Position (intraday forecast) vs what the plant really delivers. Red = delivering more than the position (long, sell it), green = less (short, buy it).
@@ -433,12 +411,12 @@ function paintPos(rows) {
   const nowHM = budapestNow().slice(11, 16); let ni = -1; rows.forEach((x, i) => { if (x.t.slice(11, 16) <= nowHM) ni = i; });
   const nowLine = $("date").value === budapestToday() && ni >= 0 ? [{ xAxis: ni, lineStyle: { color: "#e67e22", type: "dotted", width: 2 }, label: { show: true, formatter: "now", color: "#e67e22" } }] : [];
   const line = (name, vals, color, extra = {}) => ({ name, type: "line", showSymbol: false, data: vals, lineStyle: { color, width: 2.5 }, itemStyle: { color }, ...extra });
-  charts[4].setOption({ ...base, title: title(`DA bid, position and actual generation (MW)`), legend: { top: 6, right: 10, data: ["DA bid", `Position (intraday, ${L} min ahead)`, "Actual"] },
+  charts[2].setOption({ ...base, title: title(`DA bid, position and actual generation (MW)`), legend: { top: 6, right: 10, data: ["DA bid", `Position (intraday, ${L} min ahead)`, "Actual"] },
     tooltip: { trigger: "axis", valueFormatter: v => v == null ? "–" : nf(v) + " MW" },
     series: [line("DA bid", rows.map(x => x.da), "#5470c6", { lineStyle: { color: "#5470c6", width: 2, type: "dashed" } }),
              line(`Position (intraday, ${L} min ahead)`, rows.map(x => x.pos), "#e67e22", { areaStyle: { color: "rgba(230,126,34,.10)" }, markLine: { silent: true, symbol: "none", data: nowLine } }),
              line("Actual", rows.map(x => x.act), "#2c3e50")] }, true);
-  charts[5].setOption({ ...base, title: title("Imbalance (actual − position, MW)"),
+  charts[3].setOption({ ...base, title: title("Imbalance (actual − position, MW)"),
     tooltip: { trigger: "axis", axisPointer: { type: "line" }, formatter: ps => { const x = rows[ps[0].dataIndex];
       return `<b>${code(x.t)}</b><br>Imbalance: <b>${x.dev == null ? "–" : sgn(x.dev) + " MW (" + sgn(x.dev / 4, 3) + " MWh)"}</b><br>Position ${nf(x.pos)} · actual ${nf(x.act)} MW<br>Imbalance price ${nf(x.pimb)} EUR/MWh · <b>${x.revImb == null ? "–" : (x.revImb < 0 ? "−" : "+") + "€" + nf(Math.abs(x.revImb), 0)}</b>`; } },
     series: [{ name: "Imbalance", type: "bar", barCategoryGap: "20%", data: rows.map(x => x.dev == null ? null : { value: Math.round(x.dev * 100) / 100, itemStyle: { color: x.dev > 0 ? "#e84545" : x.dev < 0 ? "#2fb36d" : "#c3c9d0" } }),
@@ -451,17 +429,16 @@ async function load(silent = false) {
   if (!isDate(date)) return setStatus("Pick a delivery day.", true);
   if (!silent) setStatus("Loading…");
   try {
-    const [out, pr, rs, ax] = await Promise.all([
+    const [out, pr, ax] = await Promise.all([
       Promise.all(SITES.map(async s => [s, await fetchDay(s, date)])),
       fetchPrices(date).then(v => ({ v }), e => ({ e })),
-      fetchResidual(date).then(v => ({ v }), e => ({ e })),
       fetchAxpo(date).catch(() => ({})),
     ]);
     if (seq !== loadSeq) return;
     store = Object.fromEntries(out.filter(([, j]) => j));
-    prices = pr.v || {}; resid = rs.v || {}; axpo = (ax && ax.prices) || {}; axpoLive = !!(ax && ax.live);
+    prices = pr.v || {}; axpo = (ax && ax.prices) || {}; axpoLive = !!(ax && ax.live);
     if (!Object.keys(store).length) setStatus("No data for this day.", true);
-    else if (pr.e || rs.e) setStatus(((pr.e && "Prices are not available: " + pr.e.message) || "") + (pr.e && rs.e ? " · " : "") + ((rs.e && "Residual load is not available: " + rs.e.message) || ""), true);
+    else if (pr.e) setStatus("Prices are not available: " + pr.e.message, true);
     else setStatus("");
     paint();
   } catch (e) {
@@ -480,7 +457,6 @@ function init() {
   const qs = qget("site", v => (SITES.length > 1 && v === "ALL") || SITES.includes(v)); if (qs) selected = qs; markSite();
   $("ahead").innerHTML = HORIZONS.map(h => `<option value="${h}"${h === DEFAULT_AHEAD ? " selected" : ""}>${h} min ahead${h === DEFAULT_AHEAD ? " (default)" : ""}</option>`).join("");
   const qa = qget("ahead", v => HORIZONS.includes(+v)); if (qa) $("ahead").value = qa;
-  const qf = qget("fc", v => ["da", "id"].includes(v)); if (qf) $("fcsrc").value = qf;
   $("date").value = qget("date", isDate) || budapestToday();
   const newDay = () => { pick = null; userPicked = false; schedule(0); };
   $("date").onchange = () => { pick = null; userPicked = false; schedule(); };
@@ -489,10 +465,10 @@ function init() {
   $("today").onclick = () => { $("date").value = budapestToday(); newDay(); };
   const qd = qget("dapct", v => isFinite(parseFloat(v))); if (qd) $("dapct").value = qd;
   const qi = qget("idpct", v => isFinite(parseFloat(v))); if (qi) $("idpct").value = qi;
-  $("ahead").onchange = repaint; $("fcsrc").onchange = repaint; $("dapct").oninput = repaint; $("idpct").oninput = repaint;
+  $("ahead").onchange = repaint; $("dapct").oninput = repaint; $("idpct").oninput = repaint;
   $("tbl").onclick = e => { const tr = e.target.closest("tr[data-t]"); if (tr) choose(tr.dataset.t); };
   $("tblRev").onclick = e => { const tr = e.target.closest("tr[data-t]"); if (tr) choose(tr.dataset.t); };
-  charts = ["chPrice", "chDiff", "chRes", "chResDiff", "chPos", "chPosDiff"].map(id => echarts.init($(id)));
+  charts = ["chPrice", "chDiff", "chPos", "chPosDiff"].map(id => echarts.init($(id)));
   charts.forEach(c => c.getZr().on("click", e => {                 // clicking anywhere in a chart selects the contract under the pointer
     const p = [e.offsetX, e.offsetY];
     if (!c.containPixel("grid", p)) return;

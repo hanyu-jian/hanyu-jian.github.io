@@ -184,6 +184,7 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
       </div>
       <div class="det-pad"><div class="det-h">Your decision for this product</div><div id="detCtl"></div></div>
       <div class="det-pad"><div class="det-h">Rolling quotes</div><div id="detSum" class="det-note" style="margin:0 0 8px"></div>
+        <div class="det-row" id="detMode" style="margin-bottom:8px"><button data-m="line" class="on">Line</button><button data-m="candle">Candles (1 min)</button></div>
         <div class="pgrid"><div id="detChart"></div><div class="qtab" id="detQuotes"></div></div></div>
       <div class="det-pad dealtab"><div class="det-h">Axpo deals of this product</div><div id="detDeals"></div></div>
     </div>
@@ -217,7 +218,7 @@ function syncUrl() {
     history.replaceState(null, "", location.pathname + "?" + p.toString() + location.hash); } catch (e) { /* only a convenience */ }
 }
 
-let axpo = {}, axpoLive = false, dealRows = [], quotes = {}, ovr = {}, detChart = null, detCtlKey = null, ovrMsg = "", scrolledFor = null, scrolledRevFor = null, selected = SITES[0], store = {}, prices = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
+let axpo = {}, axpoLive = false, dealRows = [], quotes = {}, ovr = {}, detChart = null, detMode = "line", detZoom = null, detZoomKey = "", detCtlKey = null, ovrMsg = "", scrolledFor = null, scrolledRevFor = null, selected = SITES[0], store = {}, prices = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
 
 // Budapest wall clock as "YYYY-MM-DD HH:MM:SS" (data timestamps are Budapest local time, so "now" must be too)
 function budapestNow() {
@@ -542,17 +543,23 @@ function paintDetail() {
       <td><span class="pill ${d.volume < 0 ? "sell" : "buy"}">${d.volume < 0 ? "↓ Sell" : "↑ Buy"}</span></td><td>${nf(Math.abs(d.volume), 3).replace(/\.?0+$/, "")} MW</td><td>${nf(d.price)} EUR/MWh</td><td><span class="pill ok">${d.confirmed ? "True" : "False"}</span></td></tr>`).join("") + "</tbody></table>"
     : `<div class="det-note" style="margin:0">${axpoLive && minutes(x.t) - TRADE_DEADLINE_MIN <= nowMin ? "Not traded." : "No deal yet."}</div>`;
 }
+const bars0 = x => (quotes[x.t] && quotes[x.t].bars) || [];
 function paintDetailChart(x, qs, best, chosen) {
   if (!detChart) return;
-  if (!qs.length) { detChart.clear(); return; }
+  if (!qs.length || (detMode === "candle" && !bars0(x).length)) { detChart.clear(); return; }
   // stock-style: price over time with the latest price tagged at the right edge
   const now = Date.now(), last = qs[qs.length - 1], up = "#e84545", dn = "#2fb36d";
   const refs = [x.pda != null ? { yAxis: x.pda, name: "DA", lineStyle: { color: "#8e7cc3", type: "dashed" }, label: { formatter: "DA {c}", position: "insideStartTop", color: "#8e7cc3" } } : null,
                 x.vwap != null ? { yAxis: x.vwap, name: "VWAP", lineStyle: { color: "#27ae60", type: "dashed" }, label: { formatter: "VWAP {c}", position: "insideStartTop", color: "#27ae60" } } : null,
                 best ? { yAxis: best.price, name: "best", lineStyle: { color: "#1e8449", type: "dotted" }, label: { formatter: "★ best {c}", position: "insideStartBottom", color: "#1e8449" } } : null].filter(Boolean);
   const lastTag = { yAxis: last.price, lineStyle: { color: "#2c3e50", type: "solid", width: 1 }, label: { formatter: nf(last.price), position: "end", color: "#fff", backgroundColor: "#2c3e50", padding: [2, 6], borderRadius: 3 } };
-  let cat, series;
-  {
+  let cat, series, bars = (quotes[x.t] && quotes[x.t].bars) || [];
+  if (detMode === "candle") {
+    // one candle per minute (open / close / low / high of the quotes of that minute); red = closed above the open, green = below
+    cat = bars.map(b => bpTime(b.m + ":00Z").slice(0, 5));
+    series = [{ name: "Quotes", type: "candlestick", data: bars.map(b => [b.o, b.c, b.l, b.h]), itemStyle: { color: up, color0: dn, borderColor: up, borderColor0: dn },
+      markLine: { silent: true, symbol: "none", data: [...refs, lastTag] } }];
+  } else {
     cat = qs.map(q => bpTime(q.t));
     const firstValid = qs.findIndex(q => Date.parse(q.until) > now);
     series = [{ name: "Quote", type: "line", step: "end", showSymbol: false, data: qs.map(q => q.price), lineStyle: { color: "#2980b9", width: 2 }, itemStyle: { color: "#2980b9" },
@@ -561,12 +568,13 @@ function paintDetailChart(x, qs, best, chosen) {
         markLine: { silent: true, symbol: "none", data: [...refs, lastTag] } },
       { name: "Accepted", type: "scatter", symbol: "diamond", symbolSize: 15, itemStyle: { color: "#d35400", borderColor: "#fff", borderWidth: 1 }, z: 6, data: qs.map(q => chosen && q.offer === chosen ? q.price : null) }];
   }
+  const zk = x.t + detMode; if (zk !== detZoomKey) { detZoomKey = zk; detZoom = null; }
   detChart.setOption({ animation: false, grid: { left: 56, right: 70, top: 40, bottom: 34 },
     title: { text: "Rolling quote prices (EUR/MWh)", left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: "#2c3e50" } },
     tooltip: { trigger: "axis", axisPointer: { type: "cross" }, valueFormatter: v => Array.isArray(v) ? v.join(" / ") : v == null ? "–" : nf(v) + " EUR/MWh" },
     xAxis: { type: "category", data: cat, axisLabel: { interval: Math.max(0, Math.floor(cat.length / 7)) } },
     yAxis: { type: "value", scale: true, position: "right", splitLine: { lineStyle: { color: "#eef0f3" } }, axisLabel: { formatter: v => nf(v) } },
-    dataZoom: [{ type: "inside" }], series }, true);
+    dataZoom: [{ type: "inside", ...(detZoom || { start: 0, end: 100 }) }], series }, true);
 }
 
 // ───────────── load ─────────────
@@ -624,6 +632,8 @@ function init() {
     const x = view[Math.round(i)]; if (x) choose(x.t);
   }));
   detChart = echarts.init($("detChart"));
+  detChart.on("datazoom", () => { const z = detChart.getOption().dataZoom[0]; detZoom = { start: z.start, end: z.end }; });
+  $("detMode").onclick = e => { const b = e.target.closest("button[data-m]"); if (!b) return; detMode = b.dataset.m; detZoom = null; document.querySelectorAll("#detMode button").forEach(x => x.classList.toggle("on", x === b)); paintDetail(); };
   $("detCtl").onclick = e => { const b = e.target.closest("button[data-a]"); if (!b || b.disabled) return; const t = pick, a = b.dataset.a;
     if (a === "set") { const mw = parseFloat(String($("ovMw").value).replace(",", ".")); if (!isFinite(mw) || mw <= 0) { ovrMsg = "Enter a volume above 0 MW"; detCtlKey = null; paintDetail(); return; } sendOverride(t, "set", ($("ovSide").value === "sell" ? 1 : -1) * mw); }
     else sendOverride(t, a); };

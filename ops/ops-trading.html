@@ -335,7 +335,8 @@ function series() {
     x.ov = ovr[x.t] || null;                                        // manual decision for this product: not traded, or another volume (page sign: + sell, - buy back)
     if (x.ov && !x.untraded) { if (x.ov.mode === "skip") x.tr = 0; else if (x.ov.mode === "set" && isFinite(x.ov.tr)) x.tr = +x.ov.tr; }
     const dealVol = dealRows.filter(d => d.t === x.t && d.confirmed !== false && isFinite(d.volume)).reduce((a, d) => a + d.volume, 0);
-    if (x.ov && x.ov.take && dealVol !== 0) x.tr = -dealVol;      // traded by hand on a quote: the real deal volume (page sign is the opposite of Axpo's)
+    // traded by hand on a quote with no volume typed in: the deal volume is the only number of yours there is (page sign is the opposite of Axpo's); a typed volume stays (UAT lifts decimals to whole MW, the page keeps your own number)
+    if (x.ov && x.ov.take && x.ov.mode !== "set" && dealVol !== 0) x.tr = -dealVol;
     x.sell = x.tr == null ? null : Math.max(x.tr, 0);
     x.buy = x.tr == null ? null : Math.max(-x.tr, 0);
     x.pos = x.da != null && x.tr != null ? x.da + x.tr : null;     // position after the intraday trades

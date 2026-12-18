@@ -470,12 +470,12 @@ function paintCharts(rows) {
   const [cPrice, cDiff] = charts;
   const dA = rows.map(x => x.axpo != null && x.pda != null ? x.axpo - x.pda : null);          // Axpo deal price - DA price (only where there is a deal)
   cPrice.setOption({ ...base, title: title("DA price vs intraday VWAP (EUR/MWh)"), legend: { top: 6, right: 10, data: ["DA", "Intraday VWAP", "Axpo deal"] },
-    tooltip: { trigger: "axis", formatter: ps => tip(rows[ps[0].dataIndex]) }, yAxis: yAxis({ scale: true }),
+    tooltip: { confine: true, extraCssText: "white-space:normal;max-width:440px;", trigger: "axis", formatter: ps => tip(rows[ps[0].dataIndex]) }, yAxis: yAxis({ scale: true }),
     series: [line("DA", rows.map(x => x.pda), "#8e7cc3", { markLine: { silent: true, symbol: "none", data: [...nowLine] }, markArea: pickArea }),
              line("Intraday VWAP", rows.map(x => x.vwap), "#27ae60"),
              dots("Axpo deal", rows.map(x => x.axpo))] }, true);
   cDiff.setOption({ ...base, title: title("Price difference (intraday VWAP − DA, EUR/MWh)"), yAxis: yAxis(), legend: { top: 6, right: 10, data: ["Intraday VWAP − DA", "Axpo deal − DA"] },
-    tooltip: { trigger: "axis", axisPointer: { type: "line" }, formatter: ps => { const x = rows[ps[0].dataIndex], d = dP[ps[0].dataIndex];
+    tooltip: { confine: true, extraCssText: "white-space:normal;max-width:440px;", trigger: "axis", axisPointer: { type: "line" }, formatter: ps => { const x = rows[ps[0].dataIndex], d = dP[ps[0].dataIndex];
       return `<b>${code(x.t)}</b><br>Intraday VWAP − DA: <b>${d == null ? "–" : (d > 0 ? "+" : "") + nf(d) + " EUR/MWh"}</b>` + (dA[ps[0].dataIndex] != null ? `<br>Axpo deal − DA: <b>${(dA[ps[0].dataIndex] > 0 ? "+" : "") + nf(dA[ps[0].dataIndex])} EUR/MWh</b>` : "") + `<br>DA ${nf(x.pda)} · VWAP ${nf(x.vwap)}<br>Last ${nf(x.last)} · high ${nf(x.high)} · low ${nf(x.low)}`; } },
     series: [bar("Intraday VWAP − DA", dP), dots("Axpo deal − DA", dA)] }, true);
 }
@@ -492,12 +492,12 @@ function paintPos(rows) {
   const nowLine = $("date").value === budapestToday() && ni >= 0 ? [{ xAxis: ni, lineStyle: { color: "#e67e22", type: "dotted", width: 2 }, label: { show: true, formatter: "now", color: "#e67e22" } }] : [];
   const line = (name, vals, color, extra = {}) => ({ name, type: "line", showSymbol: false, data: vals, lineStyle: { color, width: 2.5 }, itemStyle: { color }, ...extra });
   charts[2].setOption({ ...base, title: title(`DA bid, position and actual generation (MW)`), legend: { top: 6, right: 10, data: ["DA bid", `Position (intraday, ${L} min ahead)`, "Actual"] },
-    tooltip: { trigger: "axis", valueFormatter: v => v == null ? "–" : nf(v) + " MW" },
+    tooltip: { confine: true, extraCssText: "white-space:normal;max-width:440px;", trigger: "axis", valueFormatter: v => v == null ? "–" : nf(v) + " MW" },
     series: [line("DA bid", rows.map(x => x.da), "#5470c6", { lineStyle: { color: "#5470c6", width: 2, type: "dashed" } }),
              line(`Position (intraday, ${L} min ahead)`, rows.map(x => x.pos), "#e67e22", { areaStyle: { color: "rgba(230,126,34,.10)" }, markLine: { silent: true, symbol: "none", data: nowLine } }),
              line("Actual", rows.map(x => x.act), "#2c3e50")] }, true);
   charts[3].setOption({ ...base, title: title("Imbalance (actual − position, MW)"),
-    tooltip: { trigger: "axis", axisPointer: { type: "line" }, formatter: ps => { const x = rows[ps[0].dataIndex];
+    tooltip: { confine: true, extraCssText: "white-space:normal;max-width:440px;", trigger: "axis", axisPointer: { type: "line" }, formatter: ps => { const x = rows[ps[0].dataIndex];
       return `<b>${code(x.t)}</b><br>Imbalance: <b>${x.dev == null ? "–" : sgn(x.dev) + " MW (" + sgn(x.dev / 4, 3) + " MWh)"}</b><br>Position ${nf(x.pos)} · actual ${nf(x.act)} MW<br>Imbalance price ${nf(x.pimb)} EUR/MWh · <b>${x.revImb == null ? "–" : (x.revImb < 0 ? "−" : "+") + "€" + nf(Math.abs(x.revImb), 0)}</b>`; } },
     series: [{ name: "Imbalance", type: "bar", barCategoryGap: "20%", data: rows.map(x => x.dev == null ? null : { value: Math.round(x.dev * 100) / 100, itemStyle: { color: x.dev > 0 ? "#e84545" : x.dev < 0 ? "#2fb36d" : "#c3c9d0" } }),
       markLine: { silent: true, symbol: "none", data: [{ yAxis: 0, lineStyle: { color: "#2c3e50", width: 1 }, label: { show: false } }, ...nowLine] } }] }, true);
@@ -588,7 +588,7 @@ function paintDetailChart(x, qs, best, chosen) {
     { name: "Accepted", type: "scatter", symbol: "diamond", symbolSize: 15, itemStyle: { color: "#d35400", borderColor: "#fff", borderWidth: 1 }, z: 6, data: qs.filter(q => chosen && q.offer === chosen).map(pt) }];
   detChart.setOption({ animation: false, useUTC: true, grid: { left: 56, right: 70, top: 40, bottom: 34 },
     title: { text: "Rolling quote prices (EUR/MWh)", left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: "#2c3e50" } },
-    tooltip: { trigger: "axis", axisPointer: { type: "cross" }, formatter: ps => { const q = ps.find(v => v.seriesName === "Quote"); return q ? `${clockUtc(q.value[0])}<br><b>${nf(q.value[1])}</b> EUR/MWh` : ""; } },
+    tooltip: { confine: true, extraCssText: "white-space:normal;max-width:440px;", trigger: "axis", axisPointer: { type: "cross" }, formatter: ps => { const q = ps.find(v => v.seriesName === "Quote"); return q ? `${clockUtc(q.value[0])}<br><b>${nf(q.value[1])}</b> EUR/MWh` : ""; } },
     xAxis: { type: "time", max: nowX, axisLabel: { formatter: clockUtc } },
     yAxis: { type: "value", scale: true, position: "right", splitLine: { lineStyle: { color: "#eef0f3" } }, axisLabel: { formatter: v => nf(v) } }, series }, true);
 }

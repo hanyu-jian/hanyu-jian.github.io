@@ -463,7 +463,7 @@ function paintCharts(rows) {
   const yAxis = (extra = {}) => ({ type: "value", splitLine: { lineStyle: { color: "#eef0f3" } }, ...extra });
   const bar = (name, vals, fmt) => ({ name, type: "bar", barCategoryGap: "20%", data: vals.map(d => d == null ? null : { value: Math.round(d * 100) / 100, itemStyle: { color: d > 0 ? "#e84545" : d < 0 ? "#2fb36d" : "#c3c9d0" } }),
     markArea: pickArea, markLine: { silent: true, symbol: "none", data: [{ yAxis: 0, lineStyle: { color: "#2c3e50", width: 1 }, label: { show: false } }, ...nowLine] } });
-  const dots = (name, vals) => ({ name, type: "line", symbol: "diamond", symbolSize: 10, lineStyle: { width: 0 }, itemStyle: { color: "#d35400", borderColor: "#fff", borderWidth: 1 }, z: 5, data: vals });   // sparse: only products with an Axpo deal get a marker
+  const dots = (name, vals) => ({ name, type: "line", symbol: "diamond", symbolSize: 10, showSymbol: true, showAllSymbol: true, clip: false, lineStyle: { width: 0 }, itemStyle: { color: "#d35400", borderColor: "#fff", borderWidth: 1 }, z: 5, data: vals });   // sparse: only products with an Axpo deal get a marker
   const line = (name, vals, color, extra = {}) => ({ name, type: "line", showSymbol: false, data: vals, lineStyle: { color, width: 2 }, itemStyle: { color }, ...extra });
   const tip = x => `<b>${code(x.t)}</b><br>DA bid ${nf(x.da)} MW · intraday forecast ${nf(x.id)} MW (${L} min ahead) · position ${nf(x.pos)} MW<br>DA price ${nf(x.pda)} · VWAP ${nf(x.vwap)} EUR/MWh` + (x.axpo != null ? ` · <b>Axpo deal ${nf(x.axpo)}</b>` : "") + `<br>Last ${nf(x.last)} · high ${nf(x.high)} · low ${nf(x.low)}`;
   const base = { animation: false, grid, xAxis, dataZoom: [{ type: "inside" }] };

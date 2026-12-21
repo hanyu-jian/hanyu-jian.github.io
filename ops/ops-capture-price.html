@@ -124,6 +124,8 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
           </div>
           <label>Year</label>
           <select class="ctrl-select" id="yearSelect"></select>
+          <label>Theoretical production</label>
+          <select class="ctrl-select" id="acSelect" title="Cap every 15 minutes at the AC limit of the site, or not (the tokaj workbook does not)"><option value="on">With AC limit</option><option value="off">Without AC limit</option></select>
           <button class="export-btn" id="exportBtn">Export CSV</button>
         </div>
       </div>
@@ -171,8 +173,8 @@ const SITES = ["Putnok", "Serenyfalva", "Sajokaza", "Szuhakálló 1", "Szuhakál
 // Theoretical production of the Capture Price page is recomputed here with the OLD monthly PR (the data in R2 already use the new PR).
 // To go back to the new PR set USE_OLD_PR = false. Same formula as vcom calc_theoretical_production.py:
 // MWh(15 min) = MAX(0, POA avg / 1000 x DC capacity x PR of the month) / 4
-// APPLY_AC_LIMIT = true caps every 15 min at the AC limit (as the data in vcom / R2); false = without the AC limit (same as the tokaj workbook).
-const USE_OLD_PR = true, APPLY_AC_LIMIT = true;
+// The AC limit caps every 15 min at the AC limit (as the data in vcom / R2); without it = the tokaj workbook. The page has a select for it (state.ac, URL parameter ac=on|off).
+const USE_OLD_PR = true;
 const DC_MWP = { "Putnok": 28.5948, "Serenyfalva": 36.8131, "Sajokaza": 51.0086, "Szuhakálló 1": 43.1257, "Szuhakálló 2": 36.8131 };
 const AC_LIMIT = { "Putnok": 5.35, "Serenyfalva": 6.85, "Sajokaza": 9.57, "Szuhakálló 1": 8.1, "Szuhakálló 2": 6.85 };
 const PR_OLD = {
@@ -195,8 +197,8 @@ function syncUrl(o) {
   try { const p = new URLSearchParams(); for (const [k, v] of Object.entries(o)) if (v != null && v !== "") p.set(k, v);
     const q = p.toString(); history.replaceState(null, "", location.pathname + (q ? "?" + q : "") + location.hash); } catch (e) { /* the address bar is only a convenience */ }
 }
-const syncCp = () => syncUrl({ site: state.site, year: state.year, mode: state.mode, ssite: sum.site, top: sum.op, tp: sum.price });
-const state = { site: "ALL", year: String(THIS_YEAR), mode: "price" };
+const syncCp = () => syncUrl({ site: state.site, year: state.year, mode: state.mode, ac: state.ac ? "" : "off", ssite: sum.site, top: sum.op, tp: sum.price });
+const state = { site: "ALL", year: String(THIS_YEAR), mode: "price", ac: true };   // ac = theoretical production capped at the AC limit
 let charts = {}, price = null, gen = {}, met = {}, metErr = "", hoursCache = {}, last = {};
 
 /* ── Loading ─────────────────────────────────────────────── */
@@ -234,9 +236,16 @@ function parseTheoryOldPR(text, into, site) {
     if (!lines[i]) continue;
     const f = lines[i].split(","), v = f[col];
     if (v === undefined || v === "") continue;
-    const raw = Math.max(0, +v / 1000 * DC_MWP[site] * PR_OLD[site][+f[0].slice(5, 7) - 1]) / 4, mwh = APPLY_AC_LIMIT ? Math.min(AC_LIMIT[site], raw) : raw;
-    into.m.set(f[0].slice(0, 16), mwh * 1000);
+    const raw = Math.max(0, +v / 1000 * DC_MWP[site] * PR_OLD[site][+f[0].slice(5, 7) - 1]) / 4;
+    into.raw.set(f[0].slice(0, 16), raw * 1000);                                  // kWh without the AC limit
+    into.m.set(f[0].slice(0, 16), (state.ac ? Math.min(AC_LIMIT[site], raw) : raw) * 1000);
   }
+}
+// switch the theoretical production between "with" and "without" the AC limit (no reload needed: the raw values are kept)
+function applyAcLimit() {
+  SITES.forEach(s => { const g = gen[s]; if (!g || !g.raw.size) return; const cap = AC_LIMIT[s] * 1000;
+    g.m = new Map([...g.raw].map(([k, v]) => [k, state.ac ? Math.min(cap, v) : v])); });
+  hoursCache = {};
 }
 function parseGen(text, into) {
   const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/), col = lines[0].split(",").findIndex(h => h.includes("[kWh]"));
@@ -250,7 +259,7 @@ function parseGen(text, into) {
 async function load() {
   const years = []; for (let y = FIRST_YEAR; y <= THIS_YEAR; y++) years.push(y);
   const jobs = [getText("/ops/api/price").then(t => { price = parsePrice(t); })];
-  SITES.forEach(s => { gen[s] = { m: new Map() };
+  SITES.forEach(s => { gen[s] = { m: new Map(), raw: new Map() };
     years.forEach(y => jobs.push(getText(`/ops/api/theoretical?site=${encodeURIComponent(s)}&year=${y}`).then(t => { if (t) (USE_OLD_PR ? parseTheoryOldPR(t, gen[s], s) : parseGen(t, gen[s])); }))); });
   // Metered production (vcom data/meter): if it cannot be loaded the rest of the page still works.
   SITES.forEach(s => { met[s] = { m: new Map() };
@@ -517,6 +526,10 @@ async function init() {
   let ys = ""; for (let y = FIRST_YEAR; y <= THIS_YEAR; y++) ys += `<option value="${y}"${String(y) === state.year ? " selected" : ""}>${y}</option>`;
   $("yearSelect").innerHTML = ys;
   $("yearSelect").onchange = e => { state.year = e.target.value; paint(); };
+  const qa = qget("ac", v => v === "on" || v === "off"); if (qa) state.ac = qa === "on";
+  $("acSelect").value = state.ac ? "on" : "off";
+  if (!USE_OLD_PR) $("acSelect").previousElementSibling.style.display = $("acSelect").style.display = "none";   // the stored data (with the AC limit) are used as they are
+  $("acSelect").onchange = e => { state.ac = e.target.value === "on"; applyAcLimit(); paint(); paintSummary(); };
   $("exportBtn").onclick = exportCSV;
   $("sumSite").innerHTML = [...SITES, "Total"].map(n => `<button data-s="${n}">${n}</button>`).join("");
   $("sumSite").onclick = e => { const b = e.target.closest("button"); if (!b) return; sum.site = b.dataset.s; paintSummary(); };

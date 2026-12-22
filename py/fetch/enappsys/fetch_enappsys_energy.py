@@ -3,8 +3,8 @@
 EnAppSys 下载脚本 — HU 平衡能量激活（aFRR / mFRR 的激活价格 + 激活量，上调 / 下调，15min）
 - 与 fetch_enappsys_ida.py 同样用 Montel 官方 Python 包 enappsys（Chart API），凭证只从环境变量读取：
   ENAPPSYS_USER，以及 ENAPPSYS_PASS（或 ENAPPSYS_SECRET）
-- Chart 代码（CODE）写在文件顶部；API 代码还没给，先留空，也可用环境变量 ENAPPSYS_ENERGY_CODE 临时指定。
-  CODE 为空时抓取直接跳过（退出码 0，不影响同一个 poller 任务里的 IDA / ID3），拿到代码填上就开始更新
+- Chart 代码（CODE）写在文件顶部：hu/elec/balancing/nivanalysis/version3，也可用环境变量 ENAPPSYS_ENERGY_CODE 覆盖。
+  CODE 为空时抓取直接跳过（退出码 0，不影响同一个 poller 任务里的 IDA / ID3）
 - 列名原样保留（带单位），和 data/enappsys/IDA 一样；按时间合并进 data/enappsys/ENERGY/HU_<年>.csv：
     datetime,MFRR ACTIVATED PRICE (UP) (EUR/MWh),AFRR ACTIVATED PRICE (UP) (EUR/MWh),
     MFRR ACTIVATED PRICE (DOWN) (EUR/MWh),AFRR ACTIVATED PRICE (DOWN) (EUR/MWh),
@@ -28,7 +28,7 @@ import pandas as pd
 
 from fetch_enappsys_ida import TIME_COL, merge, to_frame
 
-CODE = os.environ.get("ENAPPSYS_ENERGY_CODE", "")     # TODO: Montel 给出 API 代码后填在这里（形如 hu/elec/.../version2）
+CODE = os.environ.get("ENAPPSYS_ENERGY_CODE") or "hu/elec/balancing/nivanalysis/version3"
 OUT_DIR_DEFAULT = Path("data/enappsys/ENERGY")
 LOCAL_TZ = "Europe/Budapest"
 XLSX_TIME_FMT = "[%d/%m/%Y %H:%M]"

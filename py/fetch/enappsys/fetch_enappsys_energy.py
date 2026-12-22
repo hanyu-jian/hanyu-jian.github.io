@@ -6,10 +6,10 @@ EnAppSys 下载脚本 — HU 平衡能量激活（aFRR / mFRR 的激活价格 + 
 - Chart 代码（CODE）写在文件顶部：hu/elec/balancing/nivanalysis/version3，也可用环境变量 ENAPPSYS_ENERGY_CODE 覆盖。
   CODE 为空时抓取直接跳过（退出码 0，不影响同一个 poller 任务里的 IDA / ID3）
 - 列名原样保留（带单位），和 data/enappsys/IDA 一样；按时间合并进 data/enappsys/ENERGY/HU_<年>.csv。
-  接口（nivanalysis/version3）只保留 PICASSO 的 aFRR 四列：
-    datetime,CBMP UP (PICASSO) (EUR/MWh),CBMP DOWN (PICASSO) (EUR/MWh),AFRR UP (PICASSO) (MW),AFRR DOWN (PICASSO) (MW)
-  历史 Excel（--import-xlsx，2026-01 ~ 12-21）是另一套列（MFRR/AFRR ACTIVATED PRICE、AFRR/MFRR 量，共 8 列），
-  与上面的列并存在同一个文件里（按时间合并，列取并集）；页面同一时间优先用 PICASSO 列，没有再用历史列
+  文件里固定这 8 列（和历史 Excel 一样）：MFRR / AFRR ACTIVATED PRICE (UP / DOWN)、AFRR / MFRR (UP / DOWN) 量。
+  HU 接口（nivanalysis/version3，2026-10 起 PICASSO）只取 PICASSO 的 aFRR 四列，并放进同一套 8 列：
+    CBMP UP / DOWN (PICASSO) → AFRR ACTIVATED PRICE (UP / DOWN)，AFRR UP / DOWN (PICASSO) → AFRR (UP / DOWN)（mFRR 列留空）
+  已存在的文件里单独的 PICASSO 列也会在下一次写入时并进这 8 列并去掉（fold_picasso）
   时间列 datetime 请求 time_zone=CET（RO 为 EET），文件里存带偏移的 ISO 时间（如 2026-10-25T02:15:00+01:00），无歧义。
   只保留上面这些列（select_columns，按名字对应，缺列直接报错）。
   含义：价格 0 = 该 15 分钟没有激活；下调量为负数（页面里取绝对值）；历史列里 aFRR 量 2026-10 起没有，留空；PICASSO 列从 2026-10 起有。
@@ -79,13 +79,14 @@ def xlsx_to_frame(path):
     return out.dropna(how="all", subset=list(out.columns[1:])).reset_index(drop=True)
 
 
-def merge_cols(old, new):
-    """按列合并：同一时间 new 里有值的格子覆盖 old，new 没有值的格子保留 old。
+def merge_cols(old, new, prefer_new=True):
+    """按列合并：同一时间 new 里有值的格子覆盖 old，new 没有值的格子保留 old（prefer_new=False 时反过来：已有的值优先，new 只填空格，补历史用）。
     历史列（Excel 导入）和 PICASSO 列（接口）在同一个文件里互不覆盖，重叠的时间段（接口只带 PICASSO 列）不会把历史列清空。"""
     if old is None or old.empty:
         return new
     cols = old.columns.tolist() + [c for c in new.columns if c not in old.columns]
-    out = new.set_index(TIME_COL).combine_first(old.set_index(TIME_COL)).reindex(columns=cols[1:]).reset_index()
+    a, b = (new, old) if prefer_new else (old, new)
+    out = a.set_index(TIME_COL).combine_first(b.set_index(TIME_COL)).reindex(columns=cols[1:]).reset_index()
     key = pd.to_datetime(out[TIME_COL], utc=True)
     return out.assign(_k=key).sort_values("_k").drop(columns="_k").reset_index(drop=True)[cols]
 
@@ -99,13 +100,46 @@ def date_chunks(start, end, days):
         s = e
 
 
-def write_years(new, out_dir, country="HU"):
+# PICASSO 之后（HU，2026-10 起）的列放进同一套 8 列：CBMP 价格 → AFRR ACTIVATED PRICE，PICASSO 量 → AFRR 量
+PICASSO_TO_LEGACY = {"CBMP UP (PICASSO)": "AFRR ACTIVATED PRICE (UP)", "CBMP DOWN (PICASSO)": "AFRR ACTIVATED PRICE (DOWN)",
+                     "AFRR UP (PICASSO)": "AFRR (UP)", "AFRR DOWN (PICASSO)": "AFRR (DOWN)"}
+
+
+def _split_unit(col):
+    """'AFRR (UP) (MW)' → ('AFRR (UP)', ' (MW)')；没有单位括号时单位为空。"""
+    i = col.rfind(" (")
+    return (col[:i], col[i:]) if i > 0 and col.endswith(")") and col[:i].count("(") == col[:i].count(")") else (col, "")
+
+
+def fold_picasso(df):
+    """把 PICASSO 列并进对应的 8 列之一并去掉（同一格 PICASSO 有值就用 PICASSO，没有保留原值）；没有 PICASSO 列时原样返回。"""
+    df = df.copy()
+    for col in [c for c in df.columns if c != TIME_COL and _split_unit(c)[0].upper() in PICASSO_TO_LEGACY]:
+        base, unit = _split_unit(col)
+        target = PICASSO_TO_LEGACY[base.upper()] + unit
+        if target in df.columns:
+            df[target] = df[col].where(df[col].notna(), df[target])
+            df = df.drop(columns=col)
+        else:
+            df = df.rename(columns={col: target})
+    return df
+
+
+def order_columns(df):
+    """列顺序固定为 KEEP_XLSX 的顺序（其余列按原顺序放最后）。"""
+    rank = {b.upper(): i for i, b in enumerate(KEEP_XLSX)}
+    cols = [c for c in df.columns if c != TIME_COL]
+    cols.sort(key=lambda c: rank.get(_split_unit(c)[0].upper(), len(rank)))
+    return df[[TIME_COL] + cols]
+
+
+def write_years(new, out_dir, country="HU", prefer_new=True):
     """按当地时间的年份分文件合并写入（同一时间以新数据为准）。"""
     out_dir.mkdir(parents=True, exist_ok=True)
     for year, part in new.groupby(new[TIME_COL].str[:4]):
         path = out_dir / f"{country}_{year}.csv"
         old = pd.read_csv(path, dtype={TIME_COL: str}) if path.exists() else None
-        out = merge_cols(old, part)
+        out = order_columns(merge_cols(fold_picasso(old) if old is not None else None, fold_picasso(part), prefer_new))
         out.to_csv(path, index=False)
         print(f"{path}: +{len(part)} rows [{part[TIME_COL].iloc[0]} .. {part[TIME_COL].iloc[-1]}], "
               f"file now {len(out)} rows")
@@ -127,11 +161,11 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     if a.import_csv:
-        write_years(pd.read_csv(a.import_csv, dtype={TIME_COL: str}), a.out_dir, a.country)
+        write_years(pd.read_csv(a.import_csv, dtype={TIME_COL: str}), a.out_dir, a.country, prefer_new=False)
         return
 
     if a.import_xlsx:
-        write_years(xlsx_to_frame(a.import_xlsx), a.out_dir, a.country)
+        write_years(xlsx_to_frame(a.import_xlsx), a.out_dir, a.country, prefer_new=False)
         return
 
     code_name, keep_name, tz = COUNTRIES[a.country]
@@ -170,13 +204,13 @@ def main(argv=None):
             failed.append(f"{s}..{e}")
             continue
         if not new.empty:
-            new = select_columns(new, keep)
+            new = fold_picasso(select_columns(new, keep))
             new = new.dropna(how="all", subset=list(new.columns[1:]))
         if new.empty:
             print(f"{s} .. {e}: no data rows")
             continue
         got += len(new)
-        write_years(new, a.out_dir, a.country)
+        write_years(new, a.out_dir, a.country, prefer_new=not a.legacy)      # --legacy 补历史只填空格，不覆盖已有的（含 PICASSO 并进来的）值
     if failed:
         sys.exit(f"failed chunks (re-run with --start/--end for them): {failed}")
     if not got:

@@ -69,7 +69,7 @@ def test_import_csv_merges_into_existing_file(tmp_path):
     pd.DataFrame({T: ["2026-12-20T00:00:00+01:00", "2026-12-20T00:15:00+01:00"], "AFRR (UP) (MW)": [1.0, 2.0]}).to_csv(src, index=False)
     f.main(["--import-csv", str(src), "--out-dir", str(tmp_path)])
     out = pd.read_csv(tmp_path / "HU_2026.csv")
-    assert len(out) == 2 and out["AFRR UP (PICASSO) (MW)"].fillna(-1).tolist() == [-1, 5.0] and out["AFRR (UP) (MW)"].tolist() == [1.0, 2.0]
+    assert len(out) == 2 and out["AFRR (UP) (MW)"].tolist() == [1.0, 5.0]      # 已有的 PICASSO 值（并进 AFRR 列）不被历史覆盖，空格被填
 
 
 def test_date_chunks_cover_range_without_overlap():
@@ -100,6 +100,21 @@ def test_ro_fetch_uses_eet_eight_columns_and_ro_files(monkeypatch, tmp_path):
     assert seen["time_zone"] == "EET" and seen["code"] == "ro/elec/balancing/nivanalysis/version2"
     out = pd.read_csv(tmp_path / "RO_2026.csv")
     assert len(out.columns) == 9 and not (tmp_path / "HU_2026.csv").exists()
+
+
+def test_fold_picasso_into_the_eight_columns_and_order(tmp_path):
+    T = f.TIME_COL
+    df = pd.DataFrame({T: ["a", "b", "c"],
+                       "CBMP UP (PICASSO) (EUR/MWh)": [None, 229.0, 5.0], "AFRR UP (PICASSO) (MW)": [None, 1.4, 2.0],
+                       "AFRR ACTIVATED PRICE (UP) (EUR/MWh)": [10.0, None, 7.0], "MFRR (UP) (MW)": [3.0, 3.0, 3.0],
+                       "AFRR (UP) (MW)": [9.0, None, 9.0]})
+    out = f.order_columns(f.fold_picasso(df))
+    assert not any("PICASSO" in c for c in out.columns)
+    assert out["AFRR ACTIVATED PRICE (UP) (EUR/MWh)"].tolist() == [10.0, 229.0, 5.0]      # PICASSO 有值用 PICASSO
+    assert out["AFRR (UP) (MW)"].tolist() == [9.0, 1.4, 2.0]
+    assert out.columns.tolist() == [T, "AFRR ACTIVATED PRICE (UP) (EUR/MWh)", "AFRR (UP) (MW)", "MFRR (UP) (MW)"]
+    only = pd.DataFrame({T: ["a"], "CBMP DOWN (PICASSO) (EUR/MWh)": [1.0]})            # 目标列不存在：直接改名
+    assert f.fold_picasso(only).columns.tolist() == [T, "AFRR ACTIVATED PRICE (DOWN) (EUR/MWh)"]
 
 
 def test_fetch_skipped_without_code(monkeypatch, capsys, tmp_path):

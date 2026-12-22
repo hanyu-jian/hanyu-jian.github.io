@@ -16,7 +16,7 @@ EnAppSys 下载脚本 — HU 平衡能量激活（aFRR / mFRR 的激活价格 + 
 - 模式：
     --days-back 3            取 [今天-3 天, 明天)（默认，每次更新用，覆盖事后修正）
     --start/--end YYYY-MM-DD 补数：指定起止日期（含 start，不含 end；过大会由官方包自动分段）
-    --legacy --code <代码> --start 2026-01-01 --end 2026-10-01
+    --legacy --start 2026-01-01        （--code 可覆盖，默认 hu/elec/balancing/nivanalysis/pre）
                              用 PICASSO 之前的 Chart 代码经 API 补历史（列同 Excel 的 8 列），按列合并，和 PICASSO 列、每小时更新互不影响
     --import-csv FILE        不联网：把同格式的 CSV（如仓库里已转好的历史 HU_2026.csv）按列合并进 --out-dir（服务器补历史用）
     --import-xlsx FILE       不联网：把 EnAppSys 导出的 Excel（两行表头：名称 / 单位，时间 [dd/mm/YYYY HH:MM]）
@@ -34,7 +34,7 @@ import pandas as pd
 from fetch_enappsys_ida import TIME_COL, to_frame
 
 CODE = os.environ.get("ENAPPSYS_ENERGY_CODE") or "hu/elec/balancing/nivanalysis/version3"
-CODE_LEGACY = os.environ.get("ENAPPSYS_ENERGY_LEGACY_CODE", "")     # PICASSO 之前（2026-10 前）的 Chart 代码，只用于 --legacy 补历史；也可用 --code 直接给
+CODE_LEGACY = os.environ.get("ENAPPSYS_ENERGY_LEGACY_CODE") or "hu/elec/balancing/nivanalysis/pre"     # PICASSO 之前（2026-10 前）的 Chart 代码，只用于 --legacy 补历史；也可用 --code 直接给
 OUT_DIR_DEFAULT = Path("data/enappsys/ENERGY")
 LOCAL_TZ = "Europe/Budapest"
 # 接口返回的列很多，只留 PICASSO 的 aFRR：激活量（MW）和 CBMP 价格（EUR/MWh），上调 / 下调（名称不含单位，顺序即输出顺序）

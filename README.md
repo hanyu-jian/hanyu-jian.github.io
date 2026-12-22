@@ -358,7 +358,6 @@ aFRR 容量（Balancing 下，Imbalance Prices 后面的 aFRR Capacity 页）。
 
 - 历史（2026-01-01 起）由 EnAppSys 导出的 Excel 一次性导入：`python py/fetch/enappsys/fetch_enappsys_energy.py --import-xlsx <文件.xlsx>`（不联网，可重复运行；秋季回拨那天两遍 02:xx 按先后区分）。导入后同步到 R2：`sync_to_r2.py --subdir enappsys`（或等每天的全量核对）。
 - 之后的更新：`fetch_enappsys_energy.py` 接在 `enappsys` 任务里（和 IDA / ID3 一起，每 6 小时）。**API 的 Chart 代码还没填**（文件顶部 `CODE`，或服务器 `.env` 里的 `ENAPPSYS_ENERGY_CODE`），没填时脚本只打印 skipped、不影响 IDA / ID3；填好后列名会按名字对应，需和上面的列名一致（单位括号可变）。
-- 汇总卡片：所选年份 + 方向下 aFRR / mFRR 的激活能量（Σ MW × 0.25 h）、体积加权平均价、有激活的 15 分钟占比（只统计有量的时段）；并注明各产品量数据的最后日期（目前 aFRR 量到 2026-09-30，PICASSO 之后 EnAppSys 暂无量，只有价格）。
 - 图：柱 = 激活能量（MWh，左轴），线 = 激活价（€/MWh，右轴，按激活量加权；没有量的时段取非零价的简单平均）。控件：Year、Direction（Up / Down）、Frequency（15min / Hourly / Daily / Weekly / Monthly）、Product（aFRR + mFRR / aFRR / mFRR）。
 - 热力图：小时 × 月份，上 = 加权激活价，下 = 平均激活量（MW），可选方向和产品；Export CSV 导出所见数据。
 

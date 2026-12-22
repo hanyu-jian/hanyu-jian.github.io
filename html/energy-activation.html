@@ -138,18 +138,6 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
     </div>
 
     <div class="content-area">
-        <!-- KPI tiles for the selected year and direction -->
-        <div class="section-card">
-            <div class="section-head">
-                <h2 id="kpiTitle">Activation summary</h2>
-                <p>Selected year and direction (see Year / Direction in the chart below) &nbsp;|&nbsp; energy = Σ activated MW × 0.25 h</p>
-            </div>
-            <div class="section-body">
-                <div class="kpi-grid" id="kpiGrid"></div>
-                <div class="chart-note" id="kpiNote"></div>
-            </div>
-        </div>
-
         <div class="section-card">
             <div class="section-head" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
                 <div>
@@ -306,32 +294,6 @@ const enFreq = () => document.querySelector('#enFreq button.active').dataset.fre
 const enProdSel = () => { const v = document.querySelector('#enProd button.active').dataset.prod; return v === 'both' ? [0, 1] : [+v]; };
 const r2 = (x, d) => x === null ? null : +x.toFixed(d);
 
-/* ---------------- KPI tiles ---------------- */
-function renderKpis(rows, year, dir) {
-    const acc = [newAcc(), newAcc()], lastVol = [null, null], total = [0, 0];
-    rows.forEach(r => {
-        if (r.date.slice(0, 4) !== year) return;
-        for (let j = 0; j < 2; j++) {
-            addPoint(acc[j], r.p[dir][j], r.v[dir][j]);
-            total[j]++;
-            if (r.v[dir][j] !== null) lastVol[j] = r.date;
-        }
-    });
-    const fmt = (x, d) => x === null ? '–' : x.toLocaleString('en-US', { maximumFractionDigits: d });
-    const tiles = [];
-    for (let j = 0; j < 2; j++) {
-        const a = acc[j];
-        tiles.push([`${PRODS[j]} activated energy`, accEnergy(a) === null ? '–' : fmt(a.e, 0) + ' MWh']);
-        tiles.push([`${PRODS[j]} avg activation price`, accPrice(a) === null ? '–' : fmt(accPrice(a), 1) + ' €/MWh']);
-        tiles.push([`${PRODS[j]} intervals with activation`, a.ne ? fmt(100 * a.act / a.ne, 1) + ' %' : '–']);
-    }
-    document.getElementById('kpiTitle').textContent = `Activation summary – ${year}, ${dir === 'up' ? 'Up' : 'Down'}`;
-    document.getElementById('kpiGrid').innerHTML = tiles.map(([l, v]) =>
-        `<div class="kpi"><div class="kpi-label">${l}</div><div class="kpi-value">${v}</div></div>`).join('');
-    document.getElementById('kpiNote').textContent = 'Volume data until: ' +
-        PRODS.map((n, j) => `${n} ${lastVol[j] || 'n/a'}`).join(' · ') + ' (energy and activation share cover only the intervals with a volume).';
-}
-
 /* ---------------- main chart ---------------- */
 async function renderEnergy() {
     const sp = document.getElementById('enSpinner');
@@ -339,7 +301,6 @@ async function renderEnergy() {
     sp.classList.remove('show');
     const yearSel = document.getElementById('enYear');
     const year = yearSel.value, dir = enDir(), freq = enFreq(), sel = enProdSel();
-    renderKpis(rows, year, dir);
 
     const acc = new Map();
     rows.forEach(r => {

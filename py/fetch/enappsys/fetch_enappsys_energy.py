@@ -16,6 +16,8 @@ EnAppSys 下载脚本 — HU 平衡能量激活（aFRR / mFRR 的激活价格 + 
 - 模式：
     --days-back 3            取 [今天-3 天, 明天)（默认，每次更新用，覆盖事后修正）
     --start/--end YYYY-MM-DD 补数：指定起止日期（含 start，不含 end；过大会由官方包自动分段）
+    --legacy --code <代码> --start 2026-01-01 --end 2026-10-01
+                             用 PICASSO 之前的 Chart 代码经 API 补历史（列同 Excel 的 8 列），按列合并，和 PICASSO 列、每小时更新互不影响
     --import-csv FILE        不联网：把同格式的 CSV（如仓库里已转好的历史 HU_2026.csv）按列合并进 --out-dir（服务器补历史用）
     --import-xlsx FILE       不联网：把 EnAppSys 导出的 Excel（两行表头：名称 / 单位，时间 [dd/mm/YYYY HH:MM]）
                              转成上面的格式写进 --out-dir（一次性导入历史数据用，秋季回拨那天的两遍 02:xx 按先后区分）
@@ -32,6 +34,7 @@ import pandas as pd
 from fetch_enappsys_ida import TIME_COL, to_frame
 
 CODE = os.environ.get("ENAPPSYS_ENERGY_CODE") or "hu/elec/balancing/nivanalysis/version3"
+CODE_LEGACY = os.environ.get("ENAPPSYS_ENERGY_LEGACY_CODE", "")     # PICASSO 之前（2026-10 前）的 Chart 代码，只用于 --legacy 补历史；也可用 --code 直接给
 OUT_DIR_DEFAULT = Path("data/enappsys/ENERGY")
 LOCAL_TZ = "Europe/Budapest"
 # 接口返回的列很多，只留 PICASSO 的 aFRR：激活量（MW）和 CBMP 价格（EUR/MWh），上调 / 下调（名称不含单位，顺序即输出顺序）
@@ -99,6 +102,8 @@ def main(argv=None):
     ap.add_argument("--start", help="YYYY-MM-DD")
     ap.add_argument("--end", help="YYYY-MM-DD，缺省为明天")
     ap.add_argument("--out-dir", type=Path, default=OUT_DIR_DEFAULT)
+    ap.add_argument("--legacy", action="store_true", help="补 PICASSO 之前（2026-10 前）的历史：用 CODE_LEGACY（或 --code）和 Excel 的 8 列（KEEP_XLSX），按列合并，不影响 PICASSO 列和每小时更新")
+    ap.add_argument("--code", help="临时指定 Chart 代码（覆盖 CODE / CODE_LEGACY）")
     ap.add_argument("--import-xlsx", type=Path, help="把 EnAppSys 导出的 Excel 转成 CSV 写入 out-dir，不联网")
     ap.add_argument("--import-csv", type=Path, help="把一份同格式的 CSV（如仓库里的历史 HU_2026.csv）按列合并进 out-dir，不联网；已有的值不会被清空")
     a = ap.parse_args(argv)
@@ -111,8 +116,10 @@ def main(argv=None):
         write_years(xlsx_to_frame(a.import_xlsx), a.out_dir)
         return
 
-    if not CODE:
-        print("ENERGY: Chart code not set yet (CODE in fetch_enappsys_energy.py / ENAPPSYS_ENERGY_CODE) — skipped")
+    code = a.code or (CODE_LEGACY if a.legacy else CODE)
+    keep = KEEP_XLSX if a.legacy else KEEP
+    if not code:
+        print("ENERGY: Chart code not set (CODE / --code" + (" / ENAPPSYS_ENERGY_LEGACY_CODE" if a.legacy else "") + ") — skipped")
         return
     user = os.environ.get("ENAPPSYS_USER")
     secret = os.environ.get("ENAPPSYS_PASS") or os.environ.get("ENAPPSYS_SECRET")
@@ -124,11 +131,11 @@ def main(argv=None):
     start = datetime.strptime(a.start, "%Y-%m-%d").date() if a.start else date.today() - timedelta(days=a.days_back)
     end = datetime.strptime(a.end, "%Y-%m-%d").date() if a.end else date.today() + timedelta(days=1)
     client = EnAppSys(user=user, secret=secret)
-    chart = client.chart.get("csv", code=CODE, start_dt=f"{start}T00:00", end_dt=f"{end}T00:00",
+    chart = client.chart.get("csv", code=code, start_dt=f"{start}T00:00", end_dt=f"{end}T00:00",
                              resolution="qh", time_zone="CET", currency="EUR")
     new = to_frame(chart)
     if not new.empty:
-        new = select_columns(new)
+        new = select_columns(new, keep)
         new = new.dropna(how="all", subset=list(new.columns[1:]))
     if new.empty:
         sys.exit(f"no data rows returned for {start} .. {end}")

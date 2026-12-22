@@ -74,6 +74,9 @@ def test_import_csv_merges_into_existing_file(tmp_path):
 
 def test_fetch_skipped_without_code(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(f, "CODE", "")
+    monkeypatch.setattr(f, "CODE_LEGACY", "")
+    f.main(["--legacy", "--out-dir", str(tmp_path)])
+    assert "skipped" in capsys.readouterr().out
     f.main(["--out-dir", str(tmp_path)])
     assert "skipped" in capsys.readouterr().out and not list(tmp_path.iterdir())
 

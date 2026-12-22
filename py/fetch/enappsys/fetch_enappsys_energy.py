@@ -10,9 +10,11 @@ EnAppSys 下载脚本 — HU 平衡能量激活（aFRR / mFRR 的激活价格 + 
     datetime,CBMP UP (PICASSO) (EUR/MWh),CBMP DOWN (PICASSO) (EUR/MWh),AFRR UP (PICASSO) (MW),AFRR DOWN (PICASSO) (MW)
   历史 Excel（--import-xlsx，2026-01 ~ 12-21）是另一套列（MFRR/AFRR ACTIVATED PRICE、AFRR/MFRR 量，共 8 列），
   与上面的列并存在同一个文件里（按时间合并，列取并集）；页面同一时间优先用 PICASSO 列，没有再用历史列
-  时间列 datetime 请求 time_zone=CET，文件里存带偏移的 ISO 时间（如 2026-10-25T02:15:00+01:00），无歧义。
+  时间列 datetime 请求 time_zone=CET（RO 为 EET），文件里存带偏移的 ISO 时间（如 2026-10-25T02:15:00+01:00），无歧义。
   只保留上面这些列（select_columns，按名字对应，缺列直接报错）。
   含义：价格 0 = 该 15 分钟没有激活；下调量为负数（页面里取绝对值）；历史列里 aFRR 量 2026-10 起没有，留空；PICASSO 列从 2026-10 起有。
+- 罗马尼亚：--country RO，Chart 代码 ro/elec/balancing/nivanalysis/version2（环境变量 ENAPPSYS_ENERGY_CODE_RO 可覆盖），
+  没有加入 PICASSO，所以一直用 Excel 的那 8 列（价格已是 EUR），写 data/enappsys/ENERGY/RO_<年>.csv，时区 EET
 - 模式：
     --days-back 3            取 [今天-3 天, 明天)（默认，每次更新用，覆盖事后修正）
     --start/--end YYYY-MM-DD 补数：指定起止日期（含 start，不含 end；过大会由官方包自动分段）
@@ -36,6 +38,9 @@ from fetch_enappsys_ida import TIME_COL, to_frame
 
 CODE = os.environ.get("ENAPPSYS_ENERGY_CODE") or "hu/elec/balancing/nivanalysis/version3"
 CODE_LEGACY = os.environ.get("ENAPPSYS_ENERGY_LEGACY_CODE") or "hu/elec/balancing/nivanalysis/pre"     # PICASSO 之前（2026-10 前）的 Chart 代码，只用于 --legacy 补历史；也可用 --code 直接给
+CODE_RO = os.environ.get("ENAPPSYS_ENERGY_CODE_RO") or "ro/elec/balancing/nivanalysis/version2"      # 罗马尼亚没有加入 PICASSO，一直是同一套 8 列（KEEP_XLSX），时区 EET
+# 国家 → (Chart 代码, 保留的列, 请求时区, 输出文件前缀)；HU 的 --legacy 另用 CODE_LEGACY
+COUNTRIES = {"HU": ("CODE", "KEEP", "CET"), "RO": ("CODE_RO", "KEEP_XLSX", "EET")}
 OUT_DIR_DEFAULT = Path("data/enappsys/ENERGY")
 LOCAL_TZ = "Europe/Budapest"
 # 接口返回的列很多，只留 PICASSO 的 aFRR：激活量（MW）和 CBMP 价格（EUR/MWh），上调 / 下调（名称不含单位，顺序即输出顺序）
@@ -94,11 +99,11 @@ def date_chunks(start, end, days):
         s = e
 
 
-def write_years(new, out_dir):
+def write_years(new, out_dir, country="HU"):
     """按当地时间的年份分文件合并写入（同一时间以新数据为准）。"""
     out_dir.mkdir(parents=True, exist_ok=True)
     for year, part in new.groupby(new[TIME_COL].str[:4]):
-        path = out_dir / f"HU_{year}.csv"
+        path = out_dir / f"{country}_{year}.csv"
         old = pd.read_csv(path, dtype={TIME_COL: str}) if path.exists() else None
         out = merge_cols(old, part)
         out.to_csv(path, index=False)
@@ -112,6 +117,7 @@ def main(argv=None):
     ap.add_argument("--start", help="YYYY-MM-DD")
     ap.add_argument("--end", help="YYYY-MM-DD，缺省为明天")
     ap.add_argument("--out-dir", type=Path, default=OUT_DIR_DEFAULT)
+    ap.add_argument("--country", choices=list(COUNTRIES), default="HU", help="HU（默认）或 RO；RO 写 RO_<年>.csv，用 8 列（没有 PICASSO），时区 EET")
     ap.add_argument("--legacy", action="store_true", help="补 PICASSO 之前（2026-10 前）的历史：用 CODE_LEGACY（或 --code）和 Excel 的 8 列（KEEP_XLSX），按列合并，不影响 PICASSO 列和每小时更新")
     ap.add_argument("--chunk-days", type=int, default=31, help="每次请求最多多少天（默认 31；大范围一次请求会被服务器断开）")
     ap.add_argument("--retries", type=int, default=3, help="每段失败后的重试次数（默认 3）")
@@ -121,15 +127,18 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     if a.import_csv:
-        write_years(pd.read_csv(a.import_csv, dtype={TIME_COL: str}), a.out_dir)
+        write_years(pd.read_csv(a.import_csv, dtype={TIME_COL: str}), a.out_dir, a.country)
         return
 
     if a.import_xlsx:
-        write_years(xlsx_to_frame(a.import_xlsx), a.out_dir)
+        write_years(xlsx_to_frame(a.import_xlsx), a.out_dir, a.country)
         return
 
-    code = a.code or (CODE_LEGACY if a.legacy else CODE)
-    keep = KEEP_XLSX if a.legacy else KEEP
+    code_name, keep_name, tz = COUNTRIES[a.country]
+    default_code, keep = globals()[code_name], globals()[keep_name]
+    if a.legacy and a.country == "HU":
+        default_code, keep = CODE_LEGACY, KEEP_XLSX
+    code = a.code or default_code
     if not code:
         print("ENERGY: Chart code not set (CODE / --code" + (" / ENAPPSYS_ENERGY_LEGACY_CODE" if a.legacy else "") + ") — skipped")
         return
@@ -151,7 +160,7 @@ def main(argv=None):
         for attempt in range(1, a.retries + 1):
             try:
                 chart = client.chart.get("csv", code=code, start_dt=f"{s}T00:00", end_dt=f"{e}T00:00",
-                                         resolution="qh", time_zone="CET", currency="EUR")
+                                         resolution="qh", time_zone=tz, currency="EUR")
                 new = to_frame(chart)
                 break
             except Exception as ex:                     # 只记异常类型，不记请求参数
@@ -167,7 +176,7 @@ def main(argv=None):
             print(f"{s} .. {e}: no data rows")
             continue
         got += len(new)
-        write_years(new, a.out_dir)
+        write_years(new, a.out_dir, a.country)
     if failed:
         sys.exit(f"failed chunks (re-run with --start/--end for them): {failed}")
     if not got:

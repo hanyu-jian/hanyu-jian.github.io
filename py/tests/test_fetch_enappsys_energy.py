@@ -80,6 +80,28 @@ def test_date_chunks_cover_range_without_overlap():
     assert list(f.date_chunks(date(2026, 12, 19), date(2026, 12, 23), 31)) == [(date(2026, 12, 19), date(2026, 12, 23))]
 
 
+def test_ro_fetch_uses_eet_eight_columns_and_ro_files(monkeypatch, tmp_path):
+    import enappsys
+    from enappsys.services.chart import ChartCSV
+    seen = {}
+    head = "DateTime," + ",".join(f.KEEP_XLSX) + ",OTHER\n," + ",".join("EUR/MWh" if "PRICE" in n else "MW" for n in f.KEEP_XLSX) + ",MW\n"
+
+    class Ch:
+        def get(self, *a, **k):
+            seen.update(k)
+            return ChartCSV(head + "[01/07/2026 00:00]," + ",".join("1" for _ in range(9)) + "\n", "u", {}, "csv", k["code"], None, None, "qh", k["time_zone"], "EUR", False)
+
+    class C:
+        def __init__(self, **k):
+            self.chart = Ch()
+    monkeypatch.setattr(enappsys, "EnAppSys", C)
+    monkeypatch.setenv("ENAPPSYS_USER", "u"); monkeypatch.setenv("ENAPPSYS_PASS", "p")
+    f.main(["--country", "RO", "--start", "2026-07-01", "--end", "2026-07-02", "--out-dir", str(tmp_path)])
+    assert seen["time_zone"] == "EET" and seen["code"] == "ro/elec/balancing/nivanalysis/version2"
+    out = pd.read_csv(tmp_path / "RO_2026.csv")
+    assert len(out.columns) == 9 and not (tmp_path / "HU_2026.csv").exists()
+
+
 def test_fetch_skipped_without_code(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(f, "CODE", "")
     monkeypatch.setattr(f, "CODE_LEGACY", "")

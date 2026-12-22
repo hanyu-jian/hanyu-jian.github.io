@@ -133,7 +133,10 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
     <div class="controls">
         <div class="control-group">
             <label>🌍 Country</label>
-            <div class="country-static">HU</div>
+            <select class="ida-select" id="enCountry">
+                <option value="HU" selected>HU</option>
+                <option value="RO">RO</option>
+            </select>
         </div>
     </div>
 
@@ -173,7 +176,7 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
                 <div class="spinner-wrap show" id="enSpinner"><div class="spinner"></div> Loading data…</div>
                 <div class="no-data" id="enNoData" style="display:none"><p>No energy activation data for this selection.</p></div>
                 <div id="enChart" style="width:100%; height:460px;"></div>
-                <div class="chart-note">Direction Down: volumes are published as negative MW and shown as magnitude. aFRR from 2026-10 = PICASSO (CBMP price, PICASSO volume), before that the legacy aFRR columns; mFRR only has history up to 2026-10. Price 0 with no volume = nothing activated (left blank). Period price = volume-weighted over the activated 15-min points; where volume is missing (aFRR / mFRR volume after Sep–Oct 2026 is not delivered yet) the price is the simple mean of the non-zero prices. Time = CET/CEST (start of the 15 min); on the clock-change day the repeated 02:00 hour is aggregated together.</div>
+                <div class="chart-note">Direction Down: volumes are published as negative MW and shown as magnitude. HU: aFRR from 2026-10 = PICASSO (CBMP price, PICASSO volume), before that the pre-PICASSO columns. RO is not in PICASSO and uses the same columns throughout. Price 0 with no volume = nothing activated (left blank). Period price = volume-weighted over the activated 15-min points; where volume is missing (aFRR / mFRR volume after Sep–Oct 2026 is not delivered yet) the price is the simple mean of the non-zero prices. Time = CET/CEST (start of the 15 min); on the clock-change day the repeated 02:00 hour is aggregated together.</div>
             </div>
         </div>
 
@@ -213,7 +216,7 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
     </div>
 
     <div class="info">
-        Data source: <a href="https://www.montelnews.com/" target="_blank">Montel EnAppSys</a> (HU balancing energy: aFRR via PICASSO, mFRR history) &nbsp;|&nbsp; Volume: MW / MWh &nbsp;|&nbsp; Price: €/MWh &nbsp;|&nbsp; Author: Hanyu Jian
+        Data source: <a href="https://www.montelnews.com/" target="_blank">Montel EnAppSys</a> (balancing energy activation, aFRR / mFRR; HU aFRR via PICASSO from 2026-10, RO prices in EUR) &nbsp;|&nbsp; Volume: MW / MWh &nbsp;|&nbsp; Price: €/MWh &nbsp;|&nbsp; Author: Hanyu Jian
     </div>
 </div>
 
@@ -226,7 +229,7 @@ const VOL_COLORS   = ['#b8c4d0', '#e9b9a8'];
 const QH_H = 0.25;                                  // hours per 15-min point
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const DIRS = ['up', 'down'];
-let ROWS = null;                                    // [{date, ts, p:{up:[a,m],down:[a,m]}, v:{...}}]  v = magnitude (MW)
+const ROWS = {};   // country -> rows;                                    // [{date, ts, p:{up:[a,m],down:[a,m]}, v:{...}}]  v = magnitude (MW)
 let enChart = null, lastSeries = null, hmCache = null;
 
 /* Heatmap frequency: Month = 12 columns, three years side by side; Week = 54 columns (week 1 holds Jan 1, weeks start on Monday), one selectable year */
@@ -266,11 +269,12 @@ function csvEscape(v) { if (v === null || v === undefined) return ''; const s = 
 function toCSV(rows) { return rows.map(r => r.map(csvEscape).join(',')).join('\r\n'); }
 
 /* ---------------- data ---------------- */
-async function loadRows() {
-    if (ROWS) return ROWS;
+const enCountry = () => document.getElementById('enCountry').value;
+async function loadRows(country = enCountry()) {
+    if (ROWS[country]) return ROWS[country];
     const years = Array.from({ length: new Date().getFullYear() - 2023 }, (_, i) => 2024 + i);
     const texts = await Promise.all(years.map(y =>
-        fetch(`/r2/enappsys/ENERGY/HU_${y}.csv`).then(r => r.ok ? r.text() : null).catch(() => null)));
+        fetch(`/r2/enappsys/ENERGY/${country}_${y}.csv`).then(r => r.ok ? r.text() : null).catch(() => null)));
     const f = x => { if (x === undefined || x === '') return null; const n = parseFloat(x); return isNaN(n) ? null : n; };
     const rows = [];
     texts.filter(Boolean).forEach(t => {
@@ -301,7 +305,7 @@ async function loadRows() {
         }
     });
     rows.sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0);   // stable: keeps the two 02:xx passes in order
-    return (ROWS = rows);
+    return (ROWS[country] = rows);
 }
 
 /* one accumulator per product: energy, volume-weighted price, fallback simple price */
@@ -333,7 +337,9 @@ const r2 = (x, d) => x === null ? null : +x.toFixed(d);
 /* ---------------- main chart ---------------- */
 async function renderEnergy() {
     const sp = document.getElementById('enSpinner');
-    const rows = await loadRows();
+    const country = enCountry();
+    const rows = await loadRows(country);
+    if (country !== enCountry()) return;   // country changed while loading
     sp.classList.remove('show');
     const yearSel = document.getElementById('enYear');
     const year = yearSel.value, dir = enDir(), freq = enFreq(), sel = enProdSel();
@@ -388,7 +394,7 @@ function exportEnergyCSV() {
     d.sel.forEach(j => head.push(`${PRODS[j]} Price (EUR/MWh)`, `${PRODS[j]} Energy (MWh)`));
     const rows = [head];
     d.keys.forEach((k, i) => { const r = [k]; d.sel.forEach(j => r.push(d.price[j][i] ?? '', d.energy[j][i] ?? '')); rows.push(r); });
-    downloadCSV(`energy_activation_${d.dir}_HU_${d.year}_${d.freq}_${d.sel.length === 2 ? 'afrr_mfrr' : PRODS[d.sel[0]].toLowerCase()}.csv`, toCSV(rows));
+    downloadCSV(`energy_activation_${d.dir}_${enCountry()}_${d.year}_${d.freq}_${d.sel.length === 2 ? 'afrr_mfrr' : PRODS[d.sel[0]].toLowerCase()}.csv`, toCSV(rows));
 }
 
 /* ---------------- heatmap: hour of day x month ---------------- */
@@ -481,7 +487,9 @@ async function renderHeatmaps() {
     const spinner = document.getElementById('hmSpinner'), host = document.getElementById('hmContent');
     spinner.classList.add('show'); host.innerHTML = '';
     document.getElementById('hmNoData').style.display = 'none';
-    const rows = await loadRows();
+    const country = enCountry();
+    const rows = await loadRows(country);
+    if (country !== enCountry()) return;
     spinner.classList.remove('show');
     if (!rows.length) { hmCache = null; document.getElementById('hmNoData').style.display = 'block'; return; }
     syncHmYearUI();
@@ -505,7 +513,7 @@ function exportHeatmapCSV() {
                 out.push([hmCache.dir, name, y, `H${String(h + 1).padStart(2, '0')}`, ...hmCache.cols.labels.map((_, mo) => data[y][h][mo] === null ? '' : data[y][h][mo].toFixed(2))]);
         });
     });
-    downloadCSV(`energy_activation_heatmap_${hmCache.freq}_${hmCache.dir}_${P.toLowerCase()}_HU${hmCache.freq === 'week' ? '_' + hmCache.years[0] : ''}.csv`, toCSV(out));
+    downloadCSV(`energy_activation_heatmap_${hmCache.freq}_${hmCache.dir}_${P.toLowerCase()}_${enCountry()}${hmCache.freq === 'week' ? '_' + hmCache.years[0] : ''}.csv`, toCSV(out));
 }
 
 /* ---------------- wiring ---------------- */
@@ -521,16 +529,23 @@ window.addEventListener('DOMContentLoaded', () => {
             b.classList.add('active');
             fn();
         })));
-    loadRows().then(rows => {
-        const years = [...new Set(rows.map(r => r.date.slice(0, 4)))].sort();
-        const sel = document.getElementById('enYear');
-        sel.innerHTML = years.map(y => `<option value="${y}">${y}</option>`).join('');
-        if (years.length) sel.value = years[years.length - 1];
-        fillHmYears(years.map(Number));
-        document.getElementById('hmYear').addEventListener('change', () => renderHeatmaps().catch(fail));
-        rerender();
-        renderHeatmaps().catch(fail);
-    }).catch(fail);
+    document.getElementById('hmYear').addEventListener('change', () => renderHeatmaps().catch(fail));
+    const init = () => {
+        document.getElementById('enSpinner').classList.add('show');
+        document.getElementById('hmSpinner').classList.add('show');
+        document.getElementById('hmYear').innerHTML = '';
+        loadRows().then(rows => {
+            const years = [...new Set(rows.map(r => r.date.slice(0, 4)))].sort();
+            const sel = document.getElementById('enYear');
+            sel.innerHTML = years.map(y => `<option value="${y}">${y}</option>`).join('');
+            if (years.length) sel.value = years[years.length - 1];
+            fillHmYears(years.map(Number));
+            rerender();
+            renderHeatmaps().catch(fail);
+        }).catch(fail);
+    };
+    document.getElementById('enCountry').addEventListener('change', init);
+    init();
 });
 </script>
 </body>

@@ -268,7 +268,7 @@
     'imbalance':        { countries: 'countryCheckboxes', freq: 'freqGroup1', weekday: 'cbWeekday', weekend: 'cbWeekend', hfrom: 'hourStart', hto: 'hourEnd',
                           compare: 'compareCountrySelect', a85min: 'a85PriceMin', a85max: 'a85PriceMax', boxmin: 'boxplotPriceMin', boxmax: 'boxplotPriceMax' },
     'balancing-afrr-capacity': { country: 'afrrCountry', year: 'afrrYear', dir: 'afrrDir', freq: 'afrrFreq', thr: 'afrrSel', hmdir: 'hmDir', hmprod: 'hmProd', hmfreq: 'hmFreq', hmyear: 'hmYear' },
-    'energy-activation': { year: 'enYear', dir: 'enDir', freq: 'enFreq', prod: 'enProd', hmdir: 'hmDir', hmprod: 'hmProd', hmfreq: 'hmFreq', hmyear: 'hmYear' }
+    'energy-activation': { country: 'enCountry', year: 'enYear', dir: 'enDir', freq: 'enFreq', prod: 'enProd', hmdir: 'hmDir', hmprod: 'hmProd', hmfreq: 'hmFreq', hmyear: 'hmYear' }
   };
   const page = location.pathname.split('/').pop().replace(/\.html$/, '');
   const MAP = PAGE_PARAMS[page];

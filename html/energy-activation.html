@@ -439,9 +439,10 @@ function renderHmRow(host, title, years, cols, data, unit, digits) {
                 const cell = document.createElement('div'); cell.className = 'hm-cell';
                 if (cols.n > 12) cell.style.fontSize = '6px';
                 const v = avg[h][mo];
-                cell.style.background = v !== null ? priceColor(v, ymn, ymx, ymid) : '#e9ecef';
-                cell.textContent = v !== null ? v.toFixed(digits) : '';
-                cell.dataset.tip = `${yr} · ${cols.tag}${cols.labels[mo]} · H${String(h + 1).padStart(2, '0')} · ${v !== null ? v.toFixed(2) + ' ' + unit : 'no data'}`;
+                const dash = v === null || Number.isNaN(v);   // no data -> '-', drawn like a 0 value
+                cell.style.background = priceColor(dash ? 0 : v, ymn, ymx, ymid);
+                cell.textContent = dash ? '-' : v.toFixed(digits);
+                cell.dataset.tip = `${yr} · ${cols.tag}${cols.labels[mo]} · H${String(h + 1).padStart(2, '0')} · ${dash ? '-' : v.toFixed(2) + ' ' + unit}`;
                 cells.appendChild(cell);
             }
             cells.addEventListener('mousemove', e => {

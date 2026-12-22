@@ -13,7 +13,7 @@
     afrr        aFRR 容量         每小时                          POLL_AFRR_MIN
     capacity    装机容量          每月 1 号 05:00 UTC 之后一次
     weather     云量预报（Open-Meteo，不需要 token）   每 6 小时    POLL_WEATHER_MIN（写 data/weather/，同步到 R2 的 weather/）
-    enappsys    EnAppSys：HUPX IDA1/2/3 + ID3 价格      每 6 小时    POLL_ENAPPSYS_MIN（写 data/enappsys/，同步到 R2 的 enappsys/；要 ENAPPSYS_USER / ENAPPSYS_PASS）
+    enappsys    EnAppSys：HUPX IDA1/2/3 + ID3 价格、平衡能量激活每 6 小时    POLL_ENAPPSYS_MIN（写 data/enappsys/，同步到 R2 的 enappsys/；要 ENAPPSYS_USER / ENAPPSYS_PASS）
     mavir       MAVIR 不平衡（系统方向）                 每 6 小时    POLL_MAVIR_MIN（写 data/mavir/，同步到 R2 的 mavir/；MAVIR 本身晚几天才有数据）
     combined    HU 15 分钟整合表（日前价 / ID3 / 不平衡价 / 系统方向）  不单独定时：imbalance、enappsys、mavir 任一成功后紧接着重建
                 写 data/combined/HU_<年>.csv（同步到 R2 eu-market-data 的 combined/，给同事读），并把 /ops/imbalance 页面用的三列 + 系统方向
@@ -71,7 +71,8 @@ JOBS: dict[str, list[list[str]]] = {
     "afrr": [[PY, "py/fetch/entsoe/fetch_afrr_capacity.py", "--country", c] for c in AFRR_COUNTRIES],
     "capacity": [[PY, "py/fetch/entsoe/fetch_capacity.py"]],
     "weather": [[PY, "py/fetch/weather/fetch_cloud.py"]],
-    "enappsys": [[PY, "py/fetch/enappsys/fetch_enappsys_ida.py"], [PY, "py/fetch/enappsys/fetch_enappsys_id3.py"]],     # 默认回看 3 天、抓到明天
+    "enappsys": [[PY, "py/fetch/enappsys/fetch_enappsys_ida.py"], [PY, "py/fetch/enappsys/fetch_enappsys_id3.py"],
+                 [PY, "py/fetch/enappsys/fetch_enappsys_energy.py"]],     # 默认回看 3 天、抓到明天（ENERGY 没填 Chart 代码时自己跳过）
     "mavir": [[PY, "py/fetch/mavir/fetch_mavir_imbalance.py"]],                                                         # 默认回看 30 天，已有的日子不重抓
     "combined": [[PY, "py/build/build_hu_combined.py", "--out", "data/combined"],
                  [PY, "py/build/upload_prices_to_r2.py", "--src", "data/combined", "--out-dir", "data/market"]],     # 页面用的精简价格表，写 data/market/，同步到 R2 的 market/

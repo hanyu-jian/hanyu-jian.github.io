@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""
+EnAppSys 下载脚本 — HU 平衡能量激活（aFRR / mFRR 的激活价格 + 激活量，上调 / 下调，15min）
+- 与 fetch_enappsys_ida.py 同样用 Montel 官方 Python 包 enappsys（Chart API），凭证只从环境变量读取：
+  ENAPPSYS_USER，以及 ENAPPSYS_PASS（或 ENAPPSYS_SECRET）
+- Chart 代码（CODE）写在文件顶部；API 代码还没给，先留空，也可用环境变量 ENAPPSYS_ENERGY_CODE 临时指定。
+  CODE 为空时抓取直接跳过（退出码 0，不影响同一个 poller 任务里的 IDA / ID3），拿到代码填上就开始更新
+- 列名原样保留（带单位），和 data/enappsys/IDA 一样；按时间合并进 data/enappsys/ENERGY/HU_<年>.csv：
+    datetime,MFRR ACTIVATED PRICE (UP) (EUR/MWh),AFRR ACTIVATED PRICE (UP) (EUR/MWh),
+    MFRR ACTIVATED PRICE (DOWN) (EUR/MWh),AFRR ACTIVATED PRICE (DOWN) (EUR/MWh),
+    AFRR (UP) (MW),MFRR (UP) (MW),AFRR (DOWN) (MW),MFRR (DOWN) (MW)
+  时间列 datetime 请求 time_zone=CET，文件里存带偏移的 ISO 时间（如 2026-10-25T02:15:00+01:00），无歧义。
+  含义：价格 0 = 该 15 分钟没有激活；下调量为负数（页面里取绝对值）；aFRR 量 2026-10 起 EnAppSys 暂时没有，留空。
+- 模式：
+    --days-back 3            取 [今天-3 天, 明天)（默认，每次更新用，覆盖事后修正）
+    --start/--end YYYY-MM-DD 补数：指定起止日期（含 start，不含 end；过大会由官方包自动分段）
+    --import-xlsx FILE       不联网：把 EnAppSys 导出的 Excel（两行表头：名称 / 单位，时间 [dd/mm/YYYY HH:MM]）
+                             转成上面的格式写进 --out-dir（一次性导入历史数据用，秋季回拨那天的两遍 02:xx 按先后区分）
+"""
+
+import argparse
+import os
+import sys
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import pandas as pd
+
+from fetch_enappsys_ida import TIME_COL, merge, to_frame
+
+CODE = os.environ.get("ENAPPSYS_ENERGY_CODE", "")     # TODO: Montel 给出 API 代码后填在这里（形如 hu/elec/.../version2）
+OUT_DIR_DEFAULT = Path("data/enappsys/ENERGY")
+LOCAL_TZ = "Europe/Budapest"
+XLSX_TIME_FMT = "[%d/%m/%Y %H:%M]"
+
+
+def xlsx_to_frame(path):
+    """EnAppSys 导出的 Excel（第 1 行名称、第 2 行单位、第 3 行起数据）→ DataFrame（首列 datetime 为带偏移的 ISO 文本）。"""
+    raw = pd.read_excel(path, header=None, dtype=object)
+    names, units, body = raw.iloc[0], raw.iloc[1], raw.iloc[2:].reset_index(drop=True)
+    cols = [TIME_COL] + [f"{n} ({u})" if isinstance(u, str) and u else str(n) for n, u in zip(names[1:], units[1:])]
+    naive = pd.to_datetime(body.iloc[:, 0].astype(str).str.strip(), format=XLSX_TIME_FMT)
+    # 秋季回拨那天 02:00~02:45 出现两遍：先出现的是夏令时（+02:00），后出现的是 +01:00
+    first_pass = ~naive.duplicated(keep="first")
+    aware = naive.dt.tz_localize(LOCAL_TZ, ambiguous=first_pass.to_numpy())
+    out = body.iloc[:, 1:].apply(pd.to_numeric, errors="coerce")
+    out.columns = cols[1:]
+    out.insert(0, TIME_COL, [t.isoformat() for t in aware])
+    return out.dropna(how="all", subset=cols[1:]).reset_index(drop=True)
+
+
+def write_years(new, out_dir):
+    """按当地时间的年份分文件合并写入（同一时间以新数据为准）。"""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for year, part in new.groupby(new[TIME_COL].str[:4]):
+        path = out_dir / f"HU_{year}.csv"
+        old = pd.read_csv(path, dtype={TIME_COL: str}) if path.exists() else None
+        out = merge(old, part)
+        out.to_csv(path, index=False)
+        print(f"{path}: +{len(part)} rows [{part[TIME_COL].iloc[0]} .. {part[TIME_COL].iloc[-1]}], "
+              f"file now {len(out)} rows")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--days-back", type=int, default=3)
+    ap.add_argument("--start", help="YYYY-MM-DD")
+    ap.add_argument("--end", help="YYYY-MM-DD，缺省为明天")
+    ap.add_argument("--out-dir", type=Path, default=OUT_DIR_DEFAULT)
+    ap.add_argument("--import-xlsx", type=Path, help="把 EnAppSys 导出的 Excel 转成 CSV 写入 out-dir，不联网")
+    a = ap.parse_args(argv)
+
+    if a.import_xlsx:
+        write_years(xlsx_to_frame(a.import_xlsx), a.out_dir)
+        return
+
+    if not CODE:
+        print("ENERGY: Chart code not set yet (CODE in fetch_enappsys_energy.py / ENAPPSYS_ENERGY_CODE) — skipped")
+        return
+    user = os.environ.get("ENAPPSYS_USER")
+    secret = os.environ.get("ENAPPSYS_PASS") or os.environ.get("ENAPPSYS_SECRET")
+    if not user or not secret:
+        sys.exit("ENAPPSYS_USER / ENAPPSYS_PASS not set")
+
+    from enappsys import EnAppSys    # 放在这里：只导入 Excel 时不需要装官方包
+
+    start = datetime.strptime(a.start, "%Y-%m-%d").date() if a.start else date.today() - timedelta(days=a.days_back)
+    end = datetime.strptime(a.end, "%Y-%m-%d").date() if a.end else date.today() + timedelta(days=1)
+    client = EnAppSys(user=user, secret=secret)
+    chart = client.chart.get("csv", code=CODE, start_dt=f"{start}T00:00", end_dt=f"{end}T00:00",
+                             resolution="qh", time_zone="CET", currency="EUR")
+    new = to_frame(chart)
+    if new.empty:
+        sys.exit(f"no data rows returned for {start} .. {end}")
+    write_years(new, a.out_dir)
+
+
+if __name__ == "__main__":
+    main()

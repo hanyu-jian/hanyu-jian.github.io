@@ -16,7 +16,7 @@
 // OPS_TOKENS 没配置时 /ops/ 一律拒绝，不影响其它页面。
 
 const PAGES = new Set([
-  "capacity", "capture-price", "generation-overview", "generation-type", "imbalance", "balancing-afrr-capacity",
+  "capacity", "capture-price", "generation-overview", "generation-type", "imbalance", "balancing-afrr-capacity", "energy-activation",
   "load", "price-intraday", "price-overview", "price-spread", "project",
 ]);
 const OPS_COOKIE = "ops_token";

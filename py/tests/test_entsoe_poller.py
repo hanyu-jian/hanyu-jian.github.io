@@ -139,7 +139,7 @@ def test_combined_follows_imbalance_enappsys_mavir_only_after_success(monkeypatc
 
 
 def test_new_jobs_scripts_and_dirs():
-    assert [c[1] for c in P.JOBS["enappsys"]] == ["py/fetch/enappsys/fetch_enappsys_ida.py", "py/fetch/enappsys/fetch_enappsys_id3.py"]
+    assert [c[1] for c in P.JOBS["enappsys"]] == ["py/fetch/enappsys/fetch_enappsys_ida.py", "py/fetch/enappsys/fetch_enappsys_id3.py", "py/fetch/enappsys/fetch_enappsys_energy.py"]
     assert P.JOBS["mavir"] == [[P.PY, "py/fetch/mavir/fetch_mavir_imbalance.py"]]
     assert [c[1] for c in P.JOBS["combined"]] == ["py/build/build_hu_combined.py", "py/build/upload_prices_to_r2.py"]
     assert {"enappsys", "mavir", "combined", "market"} <= set(P.SYNC_SUBDIRS) and {"enappsys", "mavir"} <= set(P.PULL_SUBDIRS) and "combined" not in P.PULL_SUBDIRS
@@ -152,7 +152,7 @@ def test_enappsys_needs_credentials(monkeypatch):
         monkeypatch.delenv(k, raising=False)
     assert P.run_job("enappsys") is False and cmds == []              # 没配账号：跳过，不去抓
     monkeypatch.setenv("ENAPPSYS_USER", "u"); monkeypatch.setenv("ENAPPSYS_PASS", "p")
-    assert P.run_job("enappsys") is True and len(cmds) == 2
+    assert P.run_job("enappsys") is True and len(cmds) == 3
 
 
 def test_page_price_table_is_written_locally_and_synced_like_entsoe():

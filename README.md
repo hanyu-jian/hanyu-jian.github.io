@@ -352,6 +352,18 @@ aFRR 容量（Balancing 下，Imbalance Prices 后面的 aFRR Capacity 页）。
 
 ---
 
+## energy-activation.html
+
+平衡能量激活（Balancing 下第三个标签 Energy Activation，仅 HU）。数据 `enappsys/ENERGY/HU_<年>.csv`（EnAppSys / Montel，15 分钟，时间带偏移的 ISO 文本，列：`MFRR/AFRR ACTIVATED PRICE (UP/DOWN) (EUR/MWh)` 和 `AFRR/MFRR (UP/DOWN) (MW)`），页面读 `/r2/enappsys/ENERGY/HU_<年>.csv`。价格 0 且没有量 = 该 15 分钟没有激活；下调量在数据里是负数，页面取绝对值。
+
+- 历史（2026-01-01 起）由 EnAppSys 导出的 Excel 一次性导入：`python py/fetch/enappsys/fetch_enappsys_energy.py --import-xlsx <文件.xlsx>`（不联网，可重复运行；秋季回拨那天两遍 02:xx 按先后区分）。导入后同步到 R2：`sync_to_r2.py --subdir enappsys`（或等每天的全量核对）。
+- 之后的更新：`fetch_enappsys_energy.py` 接在 `enappsys` 任务里（和 IDA / ID3 一起，每 6 小时）。**API 的 Chart 代码还没填**（文件顶部 `CODE`，或服务器 `.env` 里的 `ENAPPSYS_ENERGY_CODE`），没填时脚本只打印 skipped、不影响 IDA / ID3；填好后列名会按名字对应，需和上面的列名一致（单位括号可变）。
+- 汇总卡片：所选年份 + 方向下 aFRR / mFRR 的激活能量（Σ MW × 0.25 h）、体积加权平均价、有激活的 15 分钟占比（只统计有量的时段）；并注明各产品量数据的最后日期（目前 aFRR 量到 2026-09-30，PICASSO 之后 EnAppSys 暂无量，只有价格）。
+- 图：柱 = 激活能量（MWh，左轴），线 = 激活价（€/MWh，右轴，按激活量加权；没有量的时段取非零价的简单平均）。控件：Year、Direction（Up / Down）、Frequency（15min / Hourly / Daily / Weekly / Monthly）、Product（aFRR + mFRR / aFRR / mFRR）。
+- 热力图：小时 × 月份，上 = 加权激活价，下 = 平均激活量（MW），可选方向和产品；Export CSV 导出所见数据。
+
+---
+
 ## Hungary Operations 运营数据（独立权限）
 
 入口：`project.html` 里点 TOKAJ 卡片 → `/ops/overview`（文件 `ops/ops-overview.html`）。页面全英文，样式和主看板一致：共用 `html/nav.js` 的头部（运营会话通过 `/ops/nav.js` 取到同一份），`/ops` 页面的一级导航是单独的 TOKAJ 标签（`nav.js` 里的 `OPS_NAV_ITEMS`），二级导航是 Overview / Capture Price / Imbalance / GO / ID Curtailment；点左上角标题 “European Electricity Dashboard” 回到看板。

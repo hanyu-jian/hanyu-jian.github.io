@@ -16,6 +16,7 @@ EnAppSys 下载脚本 — HU 平衡能量激活（aFRR / mFRR 的激活价格 + 
 - 模式：
     --days-back 3            取 [今天-3 天, 明天)（默认，每次更新用，覆盖事后修正）
     --start/--end YYYY-MM-DD 补数：指定起止日期（含 start，不含 end；过大会由官方包自动分段）
+    --import-csv FILE        不联网：把同格式的 CSV（如仓库里已转好的历史 HU_2026.csv）按列合并进 --out-dir（服务器补历史用）
     --import-xlsx FILE       不联网：把 EnAppSys 导出的 Excel（两行表头：名称 / 单位，时间 [dd/mm/YYYY HH:MM]）
                              转成上面的格式写进 --out-dir（一次性导入历史数据用，秋季回拨那天的两遍 02:xx 按先后区分）
 """
@@ -28,7 +29,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from fetch_enappsys_ida import TIME_COL, merge, to_frame
+from fetch_enappsys_ida import TIME_COL, to_frame
 
 CODE = os.environ.get("ENAPPSYS_ENERGY_CODE") or "hu/elec/balancing/nivanalysis/version3"
 OUT_DIR_DEFAULT = Path("data/enappsys/ENERGY")
@@ -69,13 +70,24 @@ def xlsx_to_frame(path):
     return out.dropna(how="all", subset=list(out.columns[1:])).reset_index(drop=True)
 
 
+def merge_cols(old, new):
+    """按列合并：同一时间 new 里有值的格子覆盖 old，new 没有值的格子保留 old。
+    历史列（Excel 导入）和 PICASSO 列（接口）在同一个文件里互不覆盖，重叠的时间段（接口只带 PICASSO 列）不会把历史列清空。"""
+    if old is None or old.empty:
+        return new
+    cols = old.columns.tolist() + [c for c in new.columns if c not in old.columns]
+    out = new.set_index(TIME_COL).combine_first(old.set_index(TIME_COL)).reindex(columns=cols[1:]).reset_index()
+    key = pd.to_datetime(out[TIME_COL], utc=True)
+    return out.assign(_k=key).sort_values("_k").drop(columns="_k").reset_index(drop=True)[cols]
+
+
 def write_years(new, out_dir):
     """按当地时间的年份分文件合并写入（同一时间以新数据为准）。"""
     out_dir.mkdir(parents=True, exist_ok=True)
     for year, part in new.groupby(new[TIME_COL].str[:4]):
         path = out_dir / f"HU_{year}.csv"
         old = pd.read_csv(path, dtype={TIME_COL: str}) if path.exists() else None
-        out = merge(old, part)
+        out = merge_cols(old, part)
         out.to_csv(path, index=False)
         print(f"{path}: +{len(part)} rows [{part[TIME_COL].iloc[0]} .. {part[TIME_COL].iloc[-1]}], "
               f"file now {len(out)} rows")
@@ -88,7 +100,12 @@ def main(argv=None):
     ap.add_argument("--end", help="YYYY-MM-DD，缺省为明天")
     ap.add_argument("--out-dir", type=Path, default=OUT_DIR_DEFAULT)
     ap.add_argument("--import-xlsx", type=Path, help="把 EnAppSys 导出的 Excel 转成 CSV 写入 out-dir，不联网")
+    ap.add_argument("--import-csv", type=Path, help="把一份同格式的 CSV（如仓库里的历史 HU_2026.csv）按列合并进 out-dir，不联网；已有的值不会被清空")
     a = ap.parse_args(argv)
+
+    if a.import_csv:
+        write_years(pd.read_csv(a.import_csv, dtype={TIME_COL: str}), a.out_dir)
+        return
 
     if a.import_xlsx:
         write_years(xlsx_to_frame(a.import_xlsx), a.out_dir)

@@ -50,6 +50,28 @@ def test_select_columns_keeps_only_picasso_afrr():
         raise AssertionError("missing column must stop")
 
 
+def test_merge_cols_keeps_history_columns_and_fills_picasso(tmp_path):
+    T = f.TIME_COL
+    hist = pd.DataFrame({T: ["2026-12-20T00:00:00+01:00", "2026-12-20T00:15:00+01:00"], "AFRR (UP) (MW)": [1.0, 2.0]})
+    api = pd.DataFrame({T: ["2026-12-20T00:15:00+01:00", "2026-12-20T00:30:00+01:00"], "AFRR UP (PICASSO) (MW)": [5.0, 6.0]})
+    a = f.merge_cols(hist, api)                           # 先有历史，再来接口（正常每小时更新）
+    b = f.merge_cols(api, hist)                           # 先有接口，再导入历史（服务器补历史）
+    for out in (a, b.sort_values(T).reset_index(drop=True)[a.columns]):
+        assert out[T].tolist() == ["2026-12-20T00:00:00+01:00", "2026-12-20T00:15:00+01:00", "2026-12-20T00:30:00+01:00"]
+        assert out["AFRR (UP) (MW)"].fillna(-1).tolist() == [1.0, 2.0, -1]
+        assert out["AFRR UP (PICASSO) (MW)"].fillna(-1).tolist() == [-1, 5.0, 6.0]
+
+
+def test_import_csv_merges_into_existing_file(tmp_path):
+    T = f.TIME_COL
+    pd.DataFrame({T: ["2026-12-20T00:15:00+01:00"], "AFRR UP (PICASSO) (MW)": [5.0]}).to_csv(tmp_path / "HU_2026.csv", index=False)
+    src = tmp_path / "legacy.csv"
+    pd.DataFrame({T: ["2026-12-20T00:00:00+01:00", "2026-12-20T00:15:00+01:00"], "AFRR (UP) (MW)": [1.0, 2.0]}).to_csv(src, index=False)
+    f.main(["--import-csv", str(src), "--out-dir", str(tmp_path)])
+    out = pd.read_csv(tmp_path / "HU_2026.csv")
+    assert len(out) == 2 and out["AFRR UP (PICASSO) (MW)"].fillna(-1).tolist() == [-1, 5.0] and out["AFRR (UP) (MW)"].tolist() == [1.0, 2.0]
+
+
 def test_fetch_skipped_without_code(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(f, "CODE", "")
     f.main(["--out-dir", str(tmp_path)])

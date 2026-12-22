@@ -13,6 +13,7 @@
     afrr        aFRR 容量         每小时                          POLL_AFRR_MIN
     capacity    装机容量          每月 1 号 05:00 UTC 之后一次
     weather     云量预报（Open-Meteo，不需要 token）   每 6 小时    POLL_WEATHER_MIN（写 data/weather/，同步到 R2 的 weather/）
+    energy      EnAppSys：HU、RO 平衡能量激活（aFRR / mFRR 价格 + 激活量）  每小时       POLL_ENERGY_MIN（写 data/enappsys/ENERGY/，同 enappsys 同步到 R2；要 ENAPPSYS_USER / ENAPPSYS_PASS）
     enappsys    EnAppSys：HUPX IDA1/2/3 + ID3 价格      每 6 小时    POLL_ENAPPSYS_MIN（写 data/enappsys/，同步到 R2 的 enappsys/；要 ENAPPSYS_USER / ENAPPSYS_PASS）
     mavir       MAVIR 不平衡（系统方向）                 每 6 小时    POLL_MAVIR_MIN（写 data/mavir/，同步到 R2 的 mavir/；MAVIR 本身晚几天才有数据）
     combined    HU 15 分钟整合表（日前价 / ID3 / 不平衡价 / 系统方向）  不单独定时：imbalance、enappsys、mavir 任一成功后紧接着重建
@@ -72,6 +73,8 @@ JOBS: dict[str, list[list[str]]] = {
     "capacity": [[PY, "py/fetch/entsoe/fetch_capacity.py"]],
     "weather": [[PY, "py/fetch/weather/fetch_cloud.py"]],
     "enappsys": [[PY, "py/fetch/enappsys/fetch_enappsys_ida.py"], [PY, "py/fetch/enappsys/fetch_enappsys_id3.py"]],     # 默认回看 3 天、抓到明天
+    "energy": [[PY, "py/fetch/enappsys/fetch_enappsys_energy.py"],
+               [PY, "py/fetch/enappsys/fetch_enappsys_energy.py", "--country", "RO"]],                                   # HU（PICASSO aFRR）和 RO 的平衡能量激活，默认回看 3 天、抓到明天
     "mavir": [[PY, "py/fetch/mavir/fetch_mavir_imbalance.py"]],                                                         # 默认回看 30 天，已有的日子不重抓
     "combined": [[PY, "py/build/build_hu_combined.py", "--out", "data/combined"],
                  [PY, "py/build/upload_prices_to_r2.py", "--src", "data/combined", "--out-dir", "data/market"]],     # 页面用的精简价格表，写 data/market/，同步到 R2 的 market/
@@ -96,6 +99,7 @@ def intervals() -> dict[str, int]:
         "afrr": env_int("POLL_AFRR_MIN", 60),
         "weather": env_int("POLL_WEATHER_MIN", 360),
         "enappsys": env_int("POLL_ENAPPSYS_MIN", 360),
+        "energy": env_int("POLL_ENERGY_MIN", 60),
         "mavir": env_int("POLL_MAVIR_MIN", 360),
     }
 
@@ -125,6 +129,8 @@ def due_jobs(now: datetime, last: dict[str, datetime], iv: dict[str, int] | None
         out.append("weather")
     if older_than("enappsys", iv.get("enappsys", 360)):
         out.append("enappsys")
+    if older_than("energy", iv.get("energy", 60)):
+        out.append("energy")
     if older_than("mavir", iv.get("mavir", 360)):
         out.append("mavir")
     utc = now.astimezone(timezone.utc)
@@ -172,7 +178,7 @@ def run_job(job: str) -> bool:
     if job == "afrr" and not (ROOT / "data" / "fx" / "MNB.csv").exists():
         log("没有 data/fx/MNB.csv（汇率），跳过罗马尼亚（RON→EUR 要用它）的 aFRR；其他国家照常")
         cmds = [c for c in cmds if c[-1] != "RO"]
-    if job in ("enappsys",) and not (os.environ.get("ENAPPSYS_USER") and (os.environ.get("ENAPPSYS_PASS") or os.environ.get("ENAPPSYS_SECRET"))):
+    if job in ("enappsys", "energy") and not (os.environ.get("ENAPPSYS_USER") and (os.environ.get("ENAPPSYS_PASS") or os.environ.get("ENAPPSYS_SECRET"))):
         log("没有设置 ENAPPSYS_USER / ENAPPSYS_PASS，跳过 EnAppSys")
         return False
     return all([run_cmd(c) for c in cmds])

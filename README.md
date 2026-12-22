@@ -346,9 +346,23 @@ aFRR 容量（Balancing 下，Imbalance Prices 后面的 aFRR Capacity 页）。
 
 - 控件：Year、Direction（Up / Down）、Frequency（15min / Hourly / Daily / Weekly / Monthly，周以周一为起点）、Product（Total / Hourly / Daily / Monthly）。默认 15min，年份默认数据中最新的一年，图上默认显示该年最近一个月，拖动下方缩放条可看更早的数据。
 - 图：柱 = 容量（MW，左轴），线 = 加权平均价 WAP（€/MW/h，右轴）。Product = Total 时，柱为 hourly / daily / monthly 三个产品的堆叠（顶部即 Total volume），并画三条 WAP 线；选单个产品时只画该产品的容量和 WAP。
+- 热力图可切 Month / Week（Week：54 周 × 24 小时，单个年份，默认今年，Year 下拉可换）。
 - 周期值 = 该周期内 15 分钟点的简单平均（价格和容量各自只对有值的点求均值）。
 - Export CSV 导出当前图表所见的序列。
 
+
+---
+
+## energy-activation.html
+
+平衡能量激活（Balancing 下第三个标签 Energy Activation，Country 可选 HU / RO）。**RO**：`enappsys/ENERGY/RO_<年>.csv`，Chart 代码 `ro/elec/balancing/nivanalysis/version2`（时区 EET，价格已是 EUR；`ENAPPSYS_ENERGY_CODE_RO` 可覆盖），罗马尼亚没有加入 PICASSO，所以一直是 Excel 那 8 列（`fetch_enappsys_energy.py --country RO`，和 HU 一起由 `energy` 任务每小时抓；补历史：`--country RO --start 2024-01-01`）。以下除特别注明外按 HU 说明。数据 `enappsys/ENERGY/HU_<年>.csv`（EnAppSys / Montel，15 分钟，时间带偏移的 ISO 文本）。只有 8 列：`MFRR/AFRR ACTIVATED PRICE (UP/DOWN) (EUR/MWh)` 和 `AFRR/MFRR (UP/DOWN) (MW)`。HU 2026-10 起加入 PICASSO，接口 `nivanalysis/version3` 只取 PICASSO 的 aFRR 四列并放进同一套列里（`CBMP UP/DOWN` → `AFRR ACTIVATED PRICE (UP/DOWN)`，`AFRR UP/DOWN (PICASSO)` → `AFRR (UP/DOWN)`，mFRR 列留空），接口的其余列一律不要；补历史（`--legacy`、`--import-csv`）只填空格、不覆盖已有值，页面读 `/r2/enappsys/ENERGY/HU_<年>.csv`。价格 0 且没有量 = 该 15 分钟没有激活；下调量在数据里是负数，页面取绝对值。
+
+- 历史（2026-01-01 起）由 EnAppSys 导出的 Excel 一次性导入：`python py/fetch/enappsys/fetch_enappsys_energy.py --import-xlsx <文件.xlsx>`（不联网，可重复运行；秋季回拨那天两遍 02:xx 按先后区分）。导入后同步到 R2：`sync_to_r2.py --subdir enappsys`（或等每天的全量核对）。
+- 也可以不用 Excel，直接用 PICASSO 之前的 Chart 代码经 API 补历史（列名同 Excel 的 8 列）：`... fetch_enappsys_energy.py --legacy --start 2026-01-01`（Chart 代码默认 `hu/elec/balancing/nivanalysis/pre`，`--code` 可覆盖；大范围会按 `--chunk-days`（默认 31 天）分段请求、每段成功就先写入，失败的段重试 `--retries` 次并在最后汇总报错）``，按列合并，不影响 PICASSO 列和每小时更新。
+- 服务器的数据目录是挂载的卷，不含仓库里的 `data/`：第一次要把历史补进去——`docker compose -p market-poller -f deploy/docker-compose.yml run --rm -v "$PWD/data/enappsys/ENERGY/HU_2026.csv:/tmp/legacy.csv" entsoe-poller python py/fetch/enappsys/fetch_enappsys_energy.py --import-csv /tmp/legacy.csv`（按列合并，已有的 PICASSO 值不会被清空），再 `--once energy`（不带 `--no-pull`）同步到 R2。
+- 之后的更新：`fetch_enappsys_energy.py` 由 poller 的独立任务 `energy` 每小时跑一次（和 aFRR 容量同频，`POLL_ENERGY_MIN` 可调；写入后随 `enappsys/` 一起同步到 R2）。Chart 代码 `hu/elec/balancing/nivanalysis/version3`（文件顶部 `CODE`，服务器 `.env` 里可用 `ENAPPSYS_ENERGY_CODE` 覆盖；留空则脚本只打印 skipped、不影响 IDA / ID3）。页面按列名读取，列名需和上面一致（单位括号可变）。
+- 图：柱 = 激活能量（MWh，左轴），线 = 激活价（€/MWh，右轴，按激活量加权；没有量的时段取非零价的简单平均）。控件：Year、Direction（Up / Down）、Frequency（15min / Hourly / Daily / Weekly / Monthly）、Product（aFRR + mFRR / aFRR / mFRR）。
+- 热力图：小时 × 月份（默认，三年并排）或小时 × 周（Week 按钮：54 周，第 1 周含 1 月 1 日、周一起算，单个年份，Year 下拉默认今年），上 = 加权激活价，下 = 平均激活量（MW），可选方向和产品；Export CSV 导出所见数据。
 
 ---
 

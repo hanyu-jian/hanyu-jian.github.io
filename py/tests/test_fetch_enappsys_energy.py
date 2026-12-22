@@ -6,7 +6,7 @@ import fetch_enappsys_energy as f
 
 
 def make_xlsx(path):
-    names = f.KEEP + ["EXTRA COLUMN"]                      # 多出来的列要被丢掉
+    names = f.KEEP_XLSX + ["EXTRA COLUMN"]                      # 多出来的列要被丢掉
     units = ["EUR/MWh" if "PRICE" in n else "MW" for n in names]
     def row(t, v):
         return [t] + [None if v is None else (v + i if "PRICE" in n else -v if "DOWN)" in n and "PRICE" not in n else v) for i, n in enumerate(names)]
@@ -36,15 +36,14 @@ def test_import_is_idempotent_and_merges(tmp_path):
     assert len(pd.read_csv(out / "HU_2026.csv")) == 3
 
 
-def test_select_columns_keeps_only_the_eight(tmp_path):
-    cols = [f.TIME_COL, "Other (MW)", "AFRR (UP) (MW)", "AFRR (UP) FOO (MW)"] + [f"{k} ({'EUR/MWh' if 'PRICE' in k else 'MW'})" for k in f.KEEP if k != "AFRR (UP)"]
-    df = pd.DataFrame([[0] * len(cols)], columns=cols)
+def test_select_columns_keeps_only_picasso_afrr():
+    cols = [f.TIME_COL, "DAY AHEAD PRICE (EUR/MWh)", "AFRR UP (DOMESTIC) (MW)", "AFRR UP (PICASSO) (MW)", "AFRR DOWN (PICASSO) (MW)",
+            "MFRR UP (SA) (MW)", "CBMP UP (PICASSO) (EUR/MWh)", "CBMP DOWN (PICASSO) (EUR/MWh)", "NET DISPATCH (MW)"]
+    df = pd.DataFrame([list(range(len(cols)))], columns=cols)
     out = f.select_columns(df)
-    assert out.columns.tolist() == [f.TIME_COL] + [c for k in f.KEEP for c in cols if c.startswith(k + " (") and c.count("(") == (k.count("(") + 1)]
-    assert len(out.columns) == 9
-    df2 = df.drop(columns=["AFRR (UP) (MW)"])
+    assert out.columns.tolist() == [f.TIME_COL, "CBMP UP (PICASSO) (EUR/MWh)", "CBMP DOWN (PICASSO) (EUR/MWh)", "AFRR UP (PICASSO) (MW)", "AFRR DOWN (PICASSO) (MW)"]
     try:
-        f.select_columns(df2)
+        f.select_columns(df.drop(columns=["AFRR UP (PICASSO) (MW)"]))
     except SystemExit:
         pass
     else:

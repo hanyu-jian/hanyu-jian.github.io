@@ -346,6 +346,7 @@ aFRR 容量（Balancing 下，Imbalance Prices 后面的 aFRR Capacity 页）。
 
 - 控件：Year、Direction（Up / Down）、Frequency（15min / Hourly / Daily / Weekly / Monthly，周以周一为起点）、Product（Total / Hourly / Daily / Monthly）。默认 15min，年份默认数据中最新的一年，图上默认显示该年最近一个月，拖动下方缩放条可看更早的数据。
 - 图：柱 = 容量（MW，左轴），线 = 加权平均价 WAP（€/MW/h，右轴）。Product = Total 时，柱为 hourly / daily / monthly 三个产品的堆叠（顶部即 Total volume），并画三条 WAP 线；选单个产品时只画该产品的容量和 WAP。
+- 热力图可切 Month / Week（Week：54 周 × 24 小时，单个年份，默认今年，Year 下拉可换）。
 - 周期值 = 该周期内 15 分钟点的简单平均（价格和容量各自只对有值的点求均值）。
 - Export CSV 导出当前图表所见的序列。
 
@@ -359,7 +360,7 @@ aFRR 容量（Balancing 下，Imbalance Prices 后面的 aFRR Capacity 页）。
 - 历史（2026-01-01 起）由 EnAppSys 导出的 Excel 一次性导入：`python py/fetch/enappsys/fetch_enappsys_energy.py --import-xlsx <文件.xlsx>`（不联网，可重复运行；秋季回拨那天两遍 02:xx 按先后区分）。导入后同步到 R2：`sync_to_r2.py --subdir enappsys`（或等每天的全量核对）。
 - 之后的更新：`fetch_enappsys_energy.py` 由 poller 的独立任务 `energy` 每小时跑一次（和 aFRR 容量同频，`POLL_ENERGY_MIN` 可调；写入后随 `enappsys/` 一起同步到 R2）。Chart 代码 `hu/elec/balancing/nivanalysis/version3`（文件顶部 `CODE`，服务器 `.env` 里可用 `ENAPPSYS_ENERGY_CODE` 覆盖；留空则脚本只打印 skipped、不影响 IDA / ID3）。页面按列名读取，列名需和上面一致（单位括号可变）。
 - 图：柱 = 激活能量（MWh，左轴），线 = 激活价（€/MWh，右轴，按激活量加权；没有量的时段取非零价的简单平均）。控件：Year、Direction（Up / Down）、Frequency（15min / Hourly / Daily / Weekly / Monthly）、Product（aFRR + mFRR / aFRR / mFRR）。
-- 热力图：小时 × 月份，上 = 加权激活价，下 = 平均激活量（MW），可选方向和产品；Export CSV 导出所见数据。
+- 热力图：小时 × 月份（默认，三年并排）或小时 × 周（Week 按钮：54 周，第 1 周含 1 月 1 日、周一起算，单个年份，Year 下拉默认今年），上 = 加权激活价，下 = 平均激活量（MW），可选方向和产品；Export CSV 导出所见数据。
 
 ---
 

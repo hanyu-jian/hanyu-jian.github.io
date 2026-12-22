@@ -204,6 +204,12 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
                     <div class="btn-group-inline" id="hmProd">
                         <button class="active" data-prod="1">Daily</button>
                     </div>
+                    <div class="btn-group-inline" id="hmFreq">
+                        <button data-freq="week">Week</button>
+                        <button class="active" data-freq="month">Month</button>
+                    </div>
+                    <label id="hmYearLbl" style="display:none">Year</label>
+                    <select class="ida-select" id="hmYear" style="display:none"></select>
                 </div>
                 <div class="spinner-wrap show" id="hmSpinner"><div class="spinner"></div> Loading data…</div>
                 <div id="hmContent"></div>
@@ -436,21 +442,46 @@ window.addEventListener('DOMContentLoaded', () => {
 /* ================= Heatmap: hour of day x month, price (top) / volume (bottom) ================= */
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const HM_YEARS = [2024, 2025, 2026];
-let hmCache = null;   // {dir, price:[3]{yr:[24][12]}, vol:[3]{yr:[24][12]}}
+let hmCache = null;   // {dir, price:[3]{yr:[24][cols]}, vol:[3]{yr:[24][cols]}}
 
-function buildHeatmap(rows) {
-    const mk = () => Array.from({ length: 24 }, () => Array.from({ length: 12 }, () => ({ pv: [0, 0, 0], v: [0, 0, 0], vs: [0, 0, 0], vn: [0, 0, 0], dp: [0, 0, 0], dv: [0, 0, 0] })));
-    const acc = {}; HM_YEARS.forEach(y => acc[y] = mk());
+/* Heatmap frequency: Month = 12 columns, three years side by side; Week = 54 columns (week 1 holds Jan 1, weeks start on Monday), one selectable year */
+const hmFreq = () => document.querySelector('#hmFreq button.active').dataset.freq;
+function weekOf(date) {
+    const y = +date.slice(0, 4), d = Date.UTC(y, +date.slice(5, 7) - 1, +date.slice(8, 10)), jan1 = Date.UTC(y, 0, 1);
+    return Math.floor(((d - jan1) / 864e5 + (new Date(jan1).getUTCDay() + 6) % 7) / 7);
+}
+function hmCols(freq) {
+    return freq === 'week'
+        ? { n: 54, labels: Array.from({ length: 54 }, (_, i) => String(i + 1)), colFn: r => weekOf(r.date), tag: 'W' }
+        : { n: 12, labels: MONTHS, colFn: r => +r.date.slice(5, 7) - 1, tag: '' };
+}
+function fillHmYears(years, preferCurrent) {
+    const sel = document.getElementById('hmYear');
+    if (sel.options.length) return;
+    sel.innerHTML = years.map(y => `<option value="${y}">${y}</option>`).join('');
+    const cur = String(new Date().getFullYear());
+    sel.value = years.map(String).includes(cur) ? cur : String(years[years.length - 1]);
+}
+function syncHmYearUI() {
+    const week = hmFreq() === 'week';
+    document.getElementById('hmYear').style.display = week ? '' : 'none';
+    document.getElementById('hmYearLbl').style.display = week ? '' : 'none';
+}
+
+
+function buildHeatmap(rows, cols, years) {
+    const mk = () => Array.from({ length: 24 }, () => Array.from({ length: cols.n }, () => ({ pv: [0, 0, 0], v: [0, 0, 0], vs: [0, 0, 0], vn: [0, 0, 0], dp: [0, 0, 0], dv: [0, 0, 0] })));
+    const acc = {}; years.forEach(y => acc[y] = mk());
     rows.forEach(r => {
         const y = +r.date.slice(0, 4);
         if (!acc[y]) return;
-        const c = acc[y][+r.ts.slice(11, 13)][+r.date.slice(5, 7) - 1];
+        const c = acc[y][+r.ts.slice(11, 13)][cols.colFn(r)];
         for (let j = 0; j < 3; j++) if (r.p[j] !== null && r.v[j] !== null && r.v[j] > 0) { c.pv[j] += r.p[j] * r.v[j]; c.v[j] += r.v[j]; }
         for (let j = 0; j < 3; j++) if (r.v[j] !== null) { c.vs[j] += r.v[j]; c.vn[j]++; }
         for (let j = 0; j < 3; j++) { if (r.dp[j]) c.dp[j]++; if (r.dv[j]) c.dv[j]++; }
     });
     const price = [0, 1, 2].map(() => ({})), vol = [0, 1, 2].map(() => ({}));
-    HM_YEARS.forEach(y => {
+    years.forEach(y => {
         for (let j = 0; j < 3; j++) {
             price[j][y] = acc[y].map(row => row.map(c => c.v[j] > 0 ? c.pv[j] / c.v[j] : (c.dp[j] + c.dv[j] > 0 ? NaN : null)));   // NaN = "-" (nothing traded), null = no data
             vol[j][y]   = acc[y].map(row => row.map(c => c.vn[j] > 0 ? c.vs[j] / c.vn[j] : (c.dv[j] > 0 ? NaN : null)));
@@ -469,13 +500,13 @@ function priceColor(v, mn, mx, mid) {
     return `rgb(${Math.round(c0[0] + f * (c1[0] - c0[0]))},${Math.round(c0[1] + f * (c1[1] - c0[1]))},${Math.round(c0[2] + f * (c1[2] - c0[2]))})`;
 }
 
-function renderHmRow(host, title, data, unit, digits) {
+function renderHmRow(host, title, years, cols, data, unit, digits) {
     const tooltip = document.getElementById('hmTooltip');
     const head = document.createElement('div');
     head.className = 'chart-title'; head.style.margin = '6px 0 8px'; head.textContent = `${title} (${unit})`;
     host.appendChild(head);
     const threeYear = document.createElement('div'); threeYear.className = 'three-year-hm';
-    HM_YEARS.forEach(yr => {
+    years.forEach(yr => {
         const avg = data[yr];
         let ymn = Infinity, ymx = -Infinity; const yVals = [];
         avg.forEach(row => row.forEach(v => { if (v !== null && isFinite(v)) { ymn = Math.min(ymn, v); ymx = Math.max(ymx, v); yVals.push(v); } }));
@@ -483,23 +514,27 @@ function renderHmRow(host, title, data, unit, digits) {
         yVals.sort((a, b) => a - b);
         const ymid = yVals[Math.floor(yVals.length / 2)];
         const block = document.createElement('div'); block.className = 'year-hm-block';
+        if (cols.n > 12) block.style.minWidth = '1250px';
         block.appendChild(Object.assign(document.createElement('div'), { className: 'year-hm-title', textContent: String(yr) }));
         const mh = document.createElement('div'); mh.className = 'hm-month-header';
         mh.appendChild(Object.assign(document.createElement('div'), { className: 'hm-month-spacer' }));
         const ml = document.createElement('div'); ml.className = 'hm-month-labels';
-        MONTHS.forEach(mo => ml.appendChild(Object.assign(document.createElement('div'), { className: 'hm-month-label', textContent: mo })));
+        if (cols.n > 12) ml.style.gridTemplateColumns = `repeat(${cols.n}, 1fr)`;
+        cols.labels.forEach(mo => ml.appendChild(Object.assign(document.createElement('div'), { className: 'hm-month-label', textContent: mo })));
         mh.appendChild(ml); block.appendChild(mh);
         for (let h = 0; h < 24; h++) {
             const row = document.createElement('div'); row.className = 'hm-row';
             row.appendChild(Object.assign(document.createElement('div'), { className: 'hm-ylabel', textContent: `H${String(h + 1).padStart(2, '0')}` }));
             const cells = document.createElement('div'); cells.className = 'hm-cells-row';
-            for (let mo = 0; mo < 12; mo++) {
+            if (cols.n > 12) cells.style.gridTemplateColumns = `repeat(${cols.n}, 1fr)`;
+            for (let mo = 0; mo < cols.n; mo++) {
                 const cell = document.createElement('div'); cell.className = 'hm-cell';
+                if (cols.n > 12) cell.style.fontSize = '6px';
                 const v = avg[h][mo];
                 const dash = v !== null && Number.isNaN(v);   // "-": recorded but nothing traded -> lowest colour, not the grey no-data cell
                 cell.style.background = dash ? priceColor(ymn, ymn, ymx, ymid) : v !== null ? priceColor(v, ymn, ymx, ymid) : '#e9ecef';
                 cell.textContent = dash ? '-' : v !== null ? v.toFixed(digits) : '';
-                cell.dataset.tip = `${yr} · ${MONTHS[mo]} · H${String(h + 1).padStart(2, '0')} · ${dash ? '-' : v !== null ? v.toFixed(2) + ' ' + unit : 'no data'}`;
+                cell.dataset.tip = `${yr} · ${cols.tag}${cols.labels[mo]} · H${String(h + 1).padStart(2, '0')} · ${dash ? '-' : v !== null ? v.toFixed(2) + ' ' + unit : 'no data'}`;
                 cells.appendChild(cell);
             }
             cells.addEventListener('mousemove', e => {
@@ -536,35 +571,39 @@ async function renderHeatmaps() {
     if (dir !== document.querySelector('#hmDir button.active').dataset.dir || country !== afrrCountry()) return;   // direction / country changed while loading
     spinner.classList.remove('show');
     if (!rows.length) { hmCache = null; document.getElementById('hmNoData').style.display = 'block'; return; }
-    const hm = buildHeatmap(rows);
-    hmCache = { dir, country, ...hm };
+    syncHmYearUI();
+    const freq = hmFreq(), cols = hmCols(freq), years = freq === 'week' ? [+document.getElementById('hmYear').value] : HM_YEARS;
+    const hm = buildHeatmap(rows, cols, years);
+    hmCache = { dir, country, freq, cols, years, ...hm };
     const prod = +document.querySelector('#hmProd button.active').dataset.prod;
-    renderHmRow(host, `Weighted average price – ${PRODUCTS[prod]}`, hm.price[prod], '€/MW/h', 1);
+    renderHmRow(host, `Weighted average price – ${PRODUCTS[prod]}`, years, cols, hm.price[prod], '€/MW/h', 1);
     const gap = document.createElement('div'); gap.style.height = '22px'; host.appendChild(gap);
-    renderHmRow(host, `Volume – ${PRODUCTS[prod]}`, hm.vol[prod], 'MW', 0);
+    renderHmRow(host, `Volume – ${PRODUCTS[prod]}`, years, cols, hm.vol[prod], 'MW', 0);
 }
 
 function exportHeatmapCSV() {
     if (!hmCache) { alert('No data loaded yet.'); return; }
-    const out = [['Direction', 'Metric', 'Year', 'Hour', ...MONTHS]];
+    const out = [['Direction', 'Metric', 'Year', 'Hour', ...hmCache.cols.labels.map(l => hmCache.cols.tag + l)]];
     const prod = +document.querySelector('#hmProd button.active').dataset.prod;
     [[`${PRODUCTS[prod]} WAP (EUR/MW/h)`, hmCache.price[prod]], [`${PRODUCTS[prod]} Volume (MW)`, hmCache.vol[prod]]].forEach(([name, data]) => {
-        HM_YEARS.forEach(y => {
+        hmCache.years.forEach(y => {
             for (let h = 0; h < 24; h++) {
                 out.push([hmCache.dir, name, y, `H${String(h + 1).padStart(2, '0')}`,
-                    ...MONTHS.map((_, mo) => data[y][h][mo] === null ? '' : Number.isNaN(data[y][h][mo]) ? '-' : data[y][h][mo].toFixed(2))]);
+                    ...hmCache.cols.labels.map((_, mo) => data[y][h][mo] === null ? '' : Number.isNaN(data[y][h][mo]) ? '-' : data[y][h][mo].toFixed(2))]);
             }
         });
     });
-    downloadCSV(`afrr_capacity_heatmap_${hmCache.dir}_${PRODUCTS[prod].toLowerCase()}_${hmCache.country}.csv`, toCSV(out));
+    downloadCSV(`afrr_capacity_heatmap_${hmCache.freq}_${hmCache.dir}_${PRODUCTS[prod].toLowerCase()}_${hmCache.country}${hmCache.freq === 'week' ? '_' + hmCache.years[0] : ''}.csv`, toCSV(out));
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-    ['hmDir', 'hmProd'].forEach(g => document.querySelectorAll('#' + g + ' button').forEach(b => b.addEventListener('click', () => {
+    ['hmDir', 'hmProd', 'hmFreq'].forEach(g => document.querySelectorAll('#' + g + ' button').forEach(b => b.addEventListener('click', () => {
         document.querySelectorAll('#' + g + ' button').forEach(x => x.classList.remove('active'));
         b.classList.add('active');
         renderHeatmaps().catch(e => { console.error(e.message); document.getElementById('hmNoData').style.display = 'block'; });
     })));
+    fillHmYears(HM_YEARS);
+    document.getElementById('hmYear').addEventListener('change', () => renderHeatmaps().catch(e => console.error(e.message)));
     renderHeatmaps().catch(e => { console.error(e.message); document.getElementById('hmSpinner').classList.remove('show'); document.getElementById('hmNoData').style.display = 'block'; });
 });
 </script>

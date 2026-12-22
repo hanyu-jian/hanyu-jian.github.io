@@ -10,6 +10,7 @@ EnAppSys 下载脚本 — HU 平衡能量激活（aFRR / mFRR 的激活价格 + 
     MFRR ACTIVATED PRICE (DOWN) (EUR/MWh),AFRR ACTIVATED PRICE (DOWN) (EUR/MWh),
     AFRR (UP) (MW),MFRR (UP) (MW),AFRR (DOWN) (MW),MFRR (DOWN) (MW)
   时间列 datetime 请求 time_zone=CET，文件里存带偏移的 ISO 时间（如 2026-10-25T02:15:00+01:00），无歧义。
+  接口 / Excel 里有很多列，只保留上面这 8 列（select_columns，按名字对应，缺列直接报错）。
   含义：价格 0 = 该 15 分钟没有激活；下调量为负数（页面里取绝对值）；aFRR 量 2026-10 起 EnAppSys 暂时没有，留空。
 - 模式：
     --days-back 3            取 [今天-3 天, 明天)（默认，每次更新用，覆盖事后修正）
@@ -31,6 +32,21 @@ from fetch_enappsys_ida import TIME_COL, merge, to_frame
 CODE = os.environ.get("ENAPPSYS_ENERGY_CODE") or "hu/elec/balancing/nivanalysis/version3"
 OUT_DIR_DEFAULT = Path("data/enappsys/ENERGY")
 LOCAL_TZ = "Europe/Budapest"
+# 接口 / 导出表里有很多列，只留这 8 列（名称不含单位，顺序即输出顺序）
+KEEP = ["MFRR ACTIVATED PRICE (UP)", "AFRR ACTIVATED PRICE (UP)", "MFRR ACTIVATED PRICE (DOWN)", "AFRR ACTIVATED PRICE (DOWN)",
+        "AFRR (UP)", "MFRR (UP)", "AFRR (DOWN)", "MFRR (DOWN)"]
+
+
+def select_columns(df):
+    """只保留 KEEP 里的 8 列（按名字对应，忽略大小写；名字后面可带 " (单位)"）；缺列就报错并打出全部列名，避免静默少数据。"""
+    chosen, missing = [], []
+    for base in KEEP:
+        hits = [c for c in df.columns if c != TIME_COL and c.upper().startswith(base)
+                and (c[len(base):] == "" or (c[len(base):].startswith(" (") and c[len(base):].count("(") == 1))]
+        (chosen.append(hits[0]) if len(hits) == 1 else missing.append(base))
+    if missing:
+        sys.exit(f"cannot find a single column for {missing} in {list(df.columns)}")
+    return df[[TIME_COL] + chosen]
 XLSX_TIME_FMT = "[%d/%m/%Y %H:%M]"
 
 
@@ -46,7 +62,8 @@ def xlsx_to_frame(path):
     out = body.iloc[:, 1:].apply(pd.to_numeric, errors="coerce")
     out.columns = cols[1:]
     out.insert(0, TIME_COL, [t.isoformat() for t in aware])
-    return out.dropna(how="all", subset=cols[1:]).reset_index(drop=True)
+    out = select_columns(out)
+    return out.dropna(how="all", subset=list(out.columns[1:])).reset_index(drop=True)
 
 
 def write_years(new, out_dir):
@@ -90,6 +107,9 @@ def main(argv=None):
     chart = client.chart.get("csv", code=CODE, start_dt=f"{start}T00:00", end_dt=f"{end}T00:00",
                              resolution="qh", time_zone="CET", currency="EUR")
     new = to_frame(chart)
+    if not new.empty:
+        new = select_columns(new)
+        new = new.dropna(how="all", subset=list(new.columns[1:]))
     if new.empty:
         sys.exit(f"no data rows returned for {start} .. {end}")
     write_years(new, a.out_dir)

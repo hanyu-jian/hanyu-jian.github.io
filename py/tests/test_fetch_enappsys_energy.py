@@ -72,6 +72,14 @@ def test_import_csv_merges_into_existing_file(tmp_path):
     assert len(out) == 2 and out["AFRR UP (PICASSO) (MW)"].fillna(-1).tolist() == [-1, 5.0] and out["AFRR (UP) (MW)"].tolist() == [1.0, 2.0]
 
 
+def test_date_chunks_cover_range_without_overlap():
+    from datetime import date
+    ch = list(f.date_chunks(date(2024, 1, 1), date(2024, 3, 15), 31))
+    assert ch[0] == (date(2024, 1, 1), date(2024, 2, 1)) and ch[-1][1] == date(2024, 3, 15)
+    assert all(a[1] == b[0] for a, b in zip(ch, ch[1:])) and len(ch) == 3
+    assert list(f.date_chunks(date(2026, 12, 19), date(2026, 12, 23), 31)) == [(date(2026, 12, 19), date(2026, 12, 23))]
+
+
 def test_fetch_skipped_without_code(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(f, "CODE", "")
     monkeypatch.setattr(f, "CODE_LEGACY", "")

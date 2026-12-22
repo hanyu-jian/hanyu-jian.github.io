@@ -26,6 +26,7 @@ EnAppSys 下载脚本 — HU 平衡能量激活（aFRR / mFRR 的激活价格 + 
 import argparse
 import os
 import sys
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -84,6 +85,15 @@ def merge_cols(old, new):
     return out.assign(_k=key).sort_values("_k").drop(columns="_k").reset_index(drop=True)[cols]
 
 
+def date_chunks(start, end, days):
+    """[start, end) 切成每段最多 days 天的 (起, 止) 日期对。"""
+    s = start
+    while s < end:
+        e = min(s + timedelta(days=days), end)
+        yield s, e
+        s = e
+
+
 def write_years(new, out_dir):
     """按当地时间的年份分文件合并写入（同一时间以新数据为准）。"""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -103,6 +113,8 @@ def main(argv=None):
     ap.add_argument("--end", help="YYYY-MM-DD，缺省为明天")
     ap.add_argument("--out-dir", type=Path, default=OUT_DIR_DEFAULT)
     ap.add_argument("--legacy", action="store_true", help="补 PICASSO 之前（2026-10 前）的历史：用 CODE_LEGACY（或 --code）和 Excel 的 8 列（KEEP_XLSX），按列合并，不影响 PICASSO 列和每小时更新")
+    ap.add_argument("--chunk-days", type=int, default=31, help="每次请求最多多少天（默认 31；大范围一次请求会被服务器断开）")
+    ap.add_argument("--retries", type=int, default=3, help="每段失败后的重试次数（默认 3）")
     ap.add_argument("--code", help="临时指定 Chart 代码（覆盖 CODE / CODE_LEGACY）")
     ap.add_argument("--import-xlsx", type=Path, help="把 EnAppSys 导出的 Excel 转成 CSV 写入 out-dir，不联网")
     ap.add_argument("--import-csv", type=Path, help="把一份同格式的 CSV（如仓库里的历史 HU_2026.csv）按列合并进 out-dir，不联网；已有的值不会被清空")
@@ -131,15 +143,35 @@ def main(argv=None):
     start = datetime.strptime(a.start, "%Y-%m-%d").date() if a.start else date.today() - timedelta(days=a.days_back)
     end = datetime.strptime(a.end, "%Y-%m-%d").date() if a.end else date.today() + timedelta(days=1)
     client = EnAppSys(user=user, secret=secret)
-    chart = client.chart.get("csv", code=code, start_dt=f"{start}T00:00", end_dt=f"{end}T00:00",
-                             resolution="qh", time_zone="CET", currency="EUR")
-    new = to_frame(chart)
-    if not new.empty:
-        new = select_columns(new, keep)
-        new = new.dropna(how="all", subset=list(new.columns[1:]))
-    if new.empty:
+    # 一次请求太长会被服务器中途断开（ChunkedEncodingError），所以按 chunk-days 天分段请求，每段成功就先写入；
+    # 失败的段重试几次，最后汇总报错（日志里不输出带账号的请求参数）
+    failed, got = [], 0
+    for s, e in date_chunks(start, end, a.chunk_days):
+        new = None
+        for attempt in range(1, a.retries + 1):
+            try:
+                chart = client.chart.get("csv", code=code, start_dt=f"{s}T00:00", end_dt=f"{e}T00:00",
+                                         resolution="qh", time_zone="CET", currency="EUR")
+                new = to_frame(chart)
+                break
+            except Exception as ex:                     # 只记异常类型，不记请求参数
+                print(f"{s} .. {e}: attempt {attempt}/{a.retries} failed ({type(ex).__name__})", file=sys.stderr)
+                time.sleep(2 * attempt)
+        if new is None:
+            failed.append(f"{s}..{e}")
+            continue
+        if not new.empty:
+            new = select_columns(new, keep)
+            new = new.dropna(how="all", subset=list(new.columns[1:]))
+        if new.empty:
+            print(f"{s} .. {e}: no data rows")
+            continue
+        got += len(new)
+        write_years(new, a.out_dir)
+    if failed:
+        sys.exit(f"failed chunks (re-run with --start/--end for them): {failed}")
+    if not got:
         sys.exit(f"no data rows returned for {start} .. {end}")
-    write_years(new, a.out_dir)
 
 
 if __name__ == "__main__":

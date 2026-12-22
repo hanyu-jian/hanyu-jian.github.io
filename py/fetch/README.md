@@ -37,7 +37,7 @@ R2 的对象键 = 服务器 `data/` 下的相对路径（例如 `entsoe/price/HU
 | `ENTSOE_TOKEN` | 必填 | ENTSO-E token |
 | `R2_ACCOUNT_ID` / `R2_MARKET_ACCESS_KEY_ID` / `R2_MARKET_SECRET_ACCESS_KEY` / `R2_MARKET_BUCKET` | 必填 | R2 读写 |
 | `DATA_DIR` | `/srv/entsoe-data` | 服务器上的数据目录 |
-| `POLL_IMBALANCE_MIN` / `POLL_GEN_LOAD_MIN` / `POLL_AFRR_MIN` / `POLL_WEATHER_MIN` / `POLL_ENAPPSYS_MIN` / `POLL_MAVIR_MIN` | 15 / 30 / 60 / 360 / 360 / 360 | 各任务间隔（分钟） |
+| `POLL_IMBALANCE_MIN` / `POLL_GEN_LOAD_MIN` / `POLL_AFRR_MIN` / `POLL_WEATHER_MIN` / `POLL_ENAPPSYS_MIN` / `POLL_ENERGY_MIN` / `POLL_MAVIR_MIN` | 15 / 30 / 60 / 360 / 360 / 60 / 360 | 各任务间隔（分钟） |
 | `ENAPPSYS_USER` / `ENAPPSYS_PASS` | 必填（`enappsys` 任务用） | EnAppSys 账号 |
 | `POLL_PRICE_WINDOW_MIN` / `POLL_PRICE_IDLE_MIN` | 10 / 60 | 日前价在 / 不在 12:00–15:00（布鲁塞尔）的间隔 |
 | `ENTSOE_COUNTRY_WORKERS` / `ENTSOE_GEN_WORKERS` | 2 / 5 | ENTSO-E 并行数（被限流时调小） |

@@ -19,7 +19,7 @@ R2 的对象键 = 服务器 `data/` 下的相对路径（例如 `entsoe/price/HU
 | 装机容量 | ENTSO-E A68 | `entsoe/capacity/capacity.csv` | 当前年 | 每月 1 号 05:00 UTC 后一次 | `entsoe/fetch_capacity.py` |
 | 云量预报 | Open-Meteo：Previous Runs API（day1）+ Historical Forecast API（hist），模型 ifs025 / arpege_europe / icon_eu | `weather/cloud_<模型>_<day1\|hist>.csv`、`weather/models.json`；`avg` 是三个模型的平均，由脚本生成 | 最近 4 天 → 今天（已有数据更旧时从末尾补起） | 每 6 小时 | `weather/fetch_cloud.py`，再 `build/average_cloud_models.py` |
 | HUPX IDA1/2/3、ID3 | EnAppSys（Montel），需要 `ENAPPSYS_USER` / `ENAPPSYS_PASS` | `enappsys/{IDA,ID3}/HU_<年>.csv` | 最近 3 天 → 明天 | 每 6 小时 | `enappsys/fetch_enappsys_ida.py`、`fetch_enappsys_id3.py` |
-| HU 平衡能量激活（aFRR / mFRR 价格 + 激活量，上调 / 下调） | EnAppSys（Montel）Chart API，需要 `ENAPPSYS_USER` / `ENAPPSYS_PASS`；Chart 代码 `hu/elec/balancing/nivanalysis/version3`，在 `fetch_enappsys_energy.py` 顶部 `CODE`（可用 `ENAPPSYS_ENERGY_CODE` 覆盖） | `enappsys/ENERGY/HU_<年>.csv`（列带单位，下调量为负） | 最近 3 天 → 明天；历史用 `--import-xlsx` 一次性导入 | 每 6 小时（和 IDA / ID3 同一个 `enappsys` 任务） | `enappsys/fetch_enappsys_energy.py` |
+| HU 平衡能量激活（aFRR / mFRR 价格 + 激活量，上调 / 下调） | EnAppSys（Montel）Chart API，需要 `ENAPPSYS_USER` / `ENAPPSYS_PASS`；Chart 代码 `hu/elec/balancing/nivanalysis/version3`，在 `fetch_enappsys_energy.py` 顶部 `CODE`（可用 `ENAPPSYS_ENERGY_CODE` 覆盖） | `enappsys/ENERGY/HU_<年>.csv`（列带单位，下调量为负） | 最近 3 天 → 明天；历史用 `--import-xlsx` 一次性导入 | 每小时（独立任务 `energy`，`POLL_ENERGY_MIN`，和 aFRR 容量同频） | `enappsys/fetch_enappsys_energy.py` |
 | HUPX 日内连续（QH）成交窗口 VWAP | EnAppSys 成交下载接口（`hu/elec/hupx/tradeevo/download`，每个产品一次请求），需要 `ENAPPSYS_USER` / `ENAPPSYS_PASS` | `enappsys/hupx_id/vwap/<年>/<交割日>.csv`（每个交割日一个文件，每个产品一行：交割前 90~60 分钟的成交量加权均价、窗口成交量和笔数、整个产品的成交量和笔数、是否定稿） | 还没定稿的产品（约 7 个），交割开始后 2 分钟定稿；同时存逐笔成交 `enappsys/hupx_id/trades/<年>/<交割日>.csv.gz` | 每分钟（独立容器 `hupx-poller`，见 `deploy/docker-compose.yml`） | `enappsys/fetch_hupx_trades.py`、`../poller/hupx_poller.py` |
 | MAVIR 不平衡价（系统方向） | MAVIR | `mavir/imbalance/HU_<年>.csv` | 最近 30 天内尚未入库的数据日（MAVIR 晚几天才发布） | 每 6 小时 | `mavir/fetch_mavir_imbalance.py` |
 | HU 15 分钟整合表 | 上面的日前价 / ID3 / 不平衡价 / 系统方向 | `combined/HU_<年>.csv`（给同事读）、`market/prices_HU_<年>.csv`（页面价格表） | 全部年份重建 | `imbalance`、`enappsys`、`mavir` 任一成功后紧接着 | `build/build_hu_combined.py`，再 `build/upload_prices_to_r2.py` |
@@ -55,7 +55,7 @@ R2 的对象键 = 服务器 `data/` 下的相对路径（例如 `entsoe/price/HU
 docker compose -p market-poller -f deploy/docker-compose.yml logs -f --tail 50
 # 各任务上次运行（last_run）和上次完全成功（last_ok）；只有 last_run 没有 last_ok 说明在失败
 cat /srv/entsoe-data/poller_status.json
-# 手动跑指定任务并同步（任务：imbalance gen_load price afrr capacity weather enappsys mavir full_sync）
+# 手动跑指定任务并同步（任务：imbalance gen_load price afrr capacity weather enappsys energy mavir full_sync）
 docker compose -p market-poller -f deploy/docker-compose.yml run --rm entsoe-poller python py/poller/entsoe_poller.py --once weather --no-pull
 # 补一段 ENTSO-E 数据（--start 必须给，否则从 2024-01-01 全量拉）
 docker compose -p market-poller -f deploy/docker-compose.yml run --rm entsoe-poller python py/fetch/entsoe/fetch_entsoe.py --mode gen_load --start 2026-12-07

@@ -21,7 +21,7 @@ const PAGES = new Set([
 ]);
 const OPS_COOKIE = "ops_token";
 // 运营页面：对外地址 /ops/<name> → 文件 ops/ops-<name>.html。新增页面（如 capture-price）时把名字加进来即可。
-const OPS_PAGE_NAMES = new Set(["overview", "capture-price", "imbalance", "go", "id-curtailment", "trading"]);
+const OPS_PAGE_NAMES = new Set(["overview", "capture-price", "imbalance", "go", "id-curtailment", "trading", "victor"]);
 const OPS_HOME = "/ops/overview";
 const MAX_AGE = 60 * 60 * 24 * 30;
 
@@ -465,6 +465,73 @@ function ustRangeFill(text, startKey, endKey, into) {
       if (i > 0 && row[2 + k] === null && f[i] !== undefined && f[i] !== "") row[2 + k] = Number(f[i]);
     });
   }
+}
+
+// ── /victor-range：Victor 场站（Inarcs 1/2，固定电价，没有预测数据）。15 分钟、布达佩斯当地时间、区间起点。
+// 列：Date, available_kwh, actual_kwh（远景 SITE.AvailablePW / GenActivePW，R2）, poa_wm2, ghi_wm2（R2 irradiance，各传感器平均）,
+// metered_kwh（vcom data/meter/victor）。没有的值是 null；表计读不到时只少这一列（meter_error 说明原因），其它照常返回。
+const VICTOR_SITES = ["Inarcs 1", "Inarcs 2"];
+const VICTOR_MAX_DAYS = 62;
+
+async function handleVictorRange(url, env) {
+  const q = url.searchParams;
+  const site = q.get("site");
+  const start = q.get("start");
+  const end = q.get("end") || start;
+  if (!VICTOR_SITES.includes(site)) return json({ error: `site must be one of ${VICTOR_SITES.join(" / ")}` }, 400);
+  if (!DATE_RE.test(start || "") || !DATE_RE.test(end) || Number.isNaN(Date.parse(start)) || Number.isNaN(Date.parse(end)))
+    return json({ error: "start / end must be YYYY-MM-DD" }, 400);
+  if (end < start) return json({ error: "end must not be before start" }, 400);
+  if (daysBetween(start, end) + 1 > VICTOR_MAX_DAYS) return json({ error: `at most ${VICTOR_MAX_DAYS} days per request` }, 400);
+
+  const startKey = `${start} 00:00:00`;
+  const endKey = `${nextDay(end)} 00:00:00`;
+  const y0 = Math.max(FIRST_YEAR, Number(start.slice(0, 4)));
+  const y1 = Number(end.slice(0, 4));
+
+  const rows = new Map();                                   // t -> [available, actual, poa, ghi, metered]
+  const row = (t) => { let r = rows.get(t); if (!r) { r = [null, null, null, null, null]; rows.set(t, r); } return r; };
+  const [available, actual] = await Promise.all(
+    [AVAIL_PREFIX, ACTUAL_PREFIX].map((p) => loadAvailable(env, y0, y1, site, startKey, endKey, "15min", p)));
+  for (const [t, v] of available) row(t)[0] = v;
+  for (const [t, v] of actual) row(t)[1] = v;
+
+  let meterError = null;
+  for (let y = y0; y <= y1; y++) {
+    const irr = await loadR2(env, `${IRRADIANCE_PREFIX}/${r2Slug(site)}/15min/${y}.csv`);
+    if (irr) {
+      const header = irr.slice(0, irr.indexOf("\n")).replace(/\r/g, "").split(",");
+      const kinds = ["POA", "GHI"].map((k) => header.map((h, i) => (h.includes(`${k}) [`) ? i : -1)).filter((i) => i > 0));
+      const found = new Map();
+      sliceRows(irr, startKey, endKey, [...kinds[0], ...kinds[1]], found, 0, kinds[0].length + kinds[1].length);
+      for (const [t, v] of found) {
+        [v.slice(0, kinds[0].length), v.slice(kinds[0].length)].forEach((vals, k) => {
+          const ok = vals.filter((x) => x !== null && !Number.isNaN(x));
+          if (ok.length) row(t)[2 + k] = Math.round(ok.reduce((a, b) => a + b, 0) / ok.length * 10) / 10;
+        });
+      }
+    }
+    if (!env.GITHUB_TOKEN) { meterError = "GITHUB_TOKEN is not configured"; continue; }
+    try {
+      // 表计列：Date, Meter [MWh], Meter [kWh] → 取第 2 列（kWh）
+      const text = await loadFile(env, `data/meter/victor/${y}/15min/${encodeURIComponent(site)}.csv`);
+      if (text === null) continue;
+      const found = new Map();
+      sliceRows(text, startKey, endKey, [2], found, 0, 1);
+      for (const [t, v] of found) if (v[0] !== null && !Number.isNaN(v[0])) row(t)[4] = v[0];
+    } catch (e) {
+      meterError = String(e.message || e);
+    }
+  }
+  if (!rows.size) return json({ error: "No data for this site / period" }, 404);
+
+  return json({
+    site,
+    timezone: "Europe/Budapest (local time, interval start)",
+    columns: ["Date", "available_kwh", "actual_kwh", "poa_wm2", "ghi_wm2", "metered_kwh"],
+    meter_error: meterError,
+    rows: [...rows.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([t, v]) => [t, ...v]),
+  });
 }
 
 // ── /axpo-deals：服务器上的 axpo-trader 把 Axpo 的成交按交割日写进 R2（UST 桶）axpo/deals/<日期>.json，这里读出来给 ops/trading ──
@@ -1123,6 +1190,17 @@ async function handleOps(request, env, url, path) {
     if (!env.UST) return json({ error: "R2 binding UST is not configured" }, 500);
     try {
       return await handleUstRange(url, env);
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
+    }
+  }
+
+  // Victor 场站页面：可发 / 实际功率、辐照、表计
+  if (path === "/ops/api/victor-range") {
+    if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+    if (!env.UST) return json({ error: "R2 binding UST is not configured" }, 500);
+    try {
+      return await handleVictorRange(url, env);
     } catch (e) {
       return json({ error: String(e.message || e) }, 502);
     }

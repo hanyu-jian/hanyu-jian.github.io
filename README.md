@@ -370,6 +370,11 @@ aFRR 容量（Balancing 下，Imbalance Prices 后面的 aFRR Capacity 页）。
 
 入口：`project.html` 里点 TOKAJ 卡片 → `/ops/overview`（文件 `ops/ops-overview.html`）。页面全英文，样式和主看板一致：共用 `html/nav.js` 的头部（运营会话通过 `/ops/nav.js` 取到同一份），`/ops` 页面的一级导航是单独的 TOKAJ 标签（`nav.js` 里的 `OPS_NAV_ITEMS`），二级导航是 Overview / Capture Price / Imbalance / GO / ID Curtailment；点左上角标题 “European Electricity Dashboard” 回到看板。
 
+**Victor 页面**（`ops/ops-victor.html`，`/ops/victor`，Inarcs 1/2；`project.html` 的 VICTOR 卡片或 `/ops` 一级导航进入）：可发功率 / 实际功率 / 表计、限电损失、POA / GHI。没有 DA、超短期预测（元储返回的数据里没有 Inarcs），也没有理论发电量（没有 DC / PR / AC 参数）。
+- 数据接口 `/ops/api/victor-range?site=Inarcs 1|Inarcs 2&start=&end=`（≤ 62 天，15 分钟）：功率和辐照读 R2（`availablePW/`、`GenActivePW/`、`irradiance/`），表计用 `GITHUB_TOKEN` 读 vcom `data/meter/victor/`。
+- 限电量 = 逐站逐 15 分钟 `max(0, 可发 − 实际)` 之和（两者都有值才算）；限电率 = 限电量 / 同一批时段的可发电量。All sites 时，某个时段两站都有值才计入。
+- 网址参数：`/ops/victor?site=ALL|Inarcs 1|Inarcs 2&start=&end=&res=15min|hourly|daily`。
+
 **新增运营页面**：① 建 `ops/ops-<name>.html`（页首加 `<script src="/ops/nav.js"></script>`，并写好二级导航 `.sub-nav`）；② 把 `<name>` 加进 `gate/worker.js` 的 `OPS_PAGE_NAMES`；
 ③ 在每个运营页的 `.sub-nav` 里加一项（目前有 Overview、Capture Price 和 Imbalance）。对外地址是 `/ops/<name>`。
 

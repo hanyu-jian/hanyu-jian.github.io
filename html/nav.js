@@ -117,15 +117,16 @@
   const pageName = p => (String(p).split(/[?#]/)[0].replace(/\/+$/, '').split('/').pop() || '').replace(/\.html$/, '');
   const currentPage = pageName(window.location.pathname);
 
-  // /ops/… 运营页面：一级导航换成 TOKAJ（和主看板的标签分开）；以后有别的运营项目在这里加
+  // /ops/… 运营页面：一级导航换成运营项目 TOKAJ / VICTOR（和主看板的标签分开）；以后有别的运营项目在这里加
   const inOps = /^\/ops(\/|$)/i.test(window.location.pathname);
   const OPS_NAV_ITEMS = [
     { label: 'TOKAJ', href: '/ops/overview' },
+    { label: 'VICTOR', href: '/ops/victor' },
   ];
   const navItems = inOps ? OPS_NAV_ITEMS : NAV_ITEMS;
 
   function isActive(item) {
-    if (inOps) return true;   // 目前运营区只有 TOKAJ 一项，永远高亮
+    if (inOps) return (currentPage === 'victor') === (item.label === 'VICTOR');   // TOKAJ 有多个子页面，除 victor 外都算它
     return (item.match || [item.href]).some(h => pageName(h) === currentPage);
   }
 

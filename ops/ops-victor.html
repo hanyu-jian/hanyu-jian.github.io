@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Victor Overview</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<script src="/ops/nav.js"></script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f0f2f5; padding: 20px; }
+.container { max-width: 1600px; margin: 0 auto; background: white; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,.1); overflow: hidden; }
+
+.sub-nav { background: #f8f9fa; border-bottom: 2px solid #e6e9ed; padding: 0 30px; display: flex; }
+.sub-nav-link { display: inline-block; padding: 14px 22px; font-size: 14px; font-weight: 600; color: #6c757d; text-decoration: none;
+  border-bottom: 3px solid transparent; margin-bottom: -2px; transition: color .2s, border-color .2s; white-space: nowrap; cursor: pointer; }
+.sub-nav-link:hover { color: #2c3e50; }
+.sub-nav-link.active { color: #2c3e50; border-bottom-color: #2c3e50; }
+
+.controls { padding: 20px 30px; display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-end; background: #fff; border-bottom: 1px solid #e6e9ed; }
+.control-group { display: flex; flex-direction: column; gap: 6px; }
+.control-group label { font-size: 13px; font-weight: 600; color: #2c3e50; white-space: nowrap; }
+.control-group select, .control-group input[type=date] { font-family: inherit; height: 36px; padding: 0 12px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; color: #2c3e50; background: #fff; cursor: pointer; }
+.control-group select { min-width: 120px; }
+.btn-group-inline { display: flex; border: 1px solid #ccc; border-radius: 6px; overflow: hidden; height: 36px; }
+.btn-group-inline button { padding: 0 13px; font-size: 13px; font-family: inherit; font-weight: 500; background: #fff; border: none; border-right: 1px solid #ccc; cursor: pointer; color: #555; transition: background .15s, color .15s; white-space: nowrap; }
+.btn-group-inline button:last-child { border-right: none; }
+.btn-group-inline button:hover { background: #f0f2f5; color: #2c3e50; }
+.btn-group-inline button.active { background: #2c3e50; color: #fff; }
+.status { padding: 10px 30px 0; font-size: 13px; color: #888; min-height: 28px; }
+.status.err { color: #e74c3c; }
+
+.chart-grid { display: grid; grid-template-columns: 1fr; gap: 24px; padding: 24px 30px 30px; }
+.chart-card { background: #fff; border-radius: 8px; border: 1px solid #e6e9ed; padding: 16px; }
+.chart-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.chart-card-header h3 { font-size: 18px; font-weight: 500; color: #2c3e50; border-left: 4px solid #2c3e50; padding-left: 12px; margin: 0; line-height: 1.3; }
+.chart-card-header .subtitle { font-size: 12px; color: #888; margin-top: 4px; padding-left: 16px; }
+#chart { height: 380px; } #irr { height: 260px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; }
+.tile { border: 1px solid #e6e9ed; border-radius: 8px; padding: 14px 16px; }
+.tile .k { font-size: 12px; color: #888; } .tile .v { font-size: 24px; font-weight: 600; color: #2c3e50; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.tile .s { font-size: 12px; color: #888; margin-top: 2px; }
+.live { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; color: #2c3e50; font-variant-numeric: tabular-nums; }
+.live .dot { width: 9px; height: 9px; border-radius: 50%; background: #27ae60; animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 0%,100% { opacity: 1; box-shadow: 0 0 0 0 rgba(39,174,96,.5); } 50% { opacity: .55; box-shadow: 0 0 0 6px rgba(39,174,96,0); } }
+.note { font-size: 12px; color: #888; line-height: 1.6; margin-top: 10px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { padding: 8px 10px; text-align: right; border-bottom: 1px solid #eef0f3; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { background: #f3f5f7; font-size: 12px; color: #4a5560; }
+tr.total td { font-weight: 700; background: #fafbfc; }
+.pos { color: #c0392b; } .neg { color: #27ae60; }
+
+@media (max-width: 700px) {
+  body { padding: 8px; }
+  .controls { flex-direction: column; align-items: stretch; padding: 16px; }
+  .chart-grid { padding: 16px; }
+  .sub-nav { padding: 0 10px; overflow-x: auto; }
+  .sub-nav-link { padding: 14px 14px; font-size: 13px; }
+}
+</style>
+<style id="fullscreen-override">
+/* full-bleed layout: no outer gaps, no max-width */
+html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
+.container { max-width: none !important; width: 100% !important; margin: 0 !important; border-radius: 0 !important; box-shadow: none !important; min-height: 100vh; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <div class="sub-nav">
+    <a class="sub-nav-link active" href="/ops/victor">Overview</a>
+  </div>
+
+  <div class="controls">
+    <div class="control-group"><label>Start date</label><input type="date" id="start"></div>
+    <div class="control-group"><label>End date</label><input type="date" id="end"></div>
+    <div class="control-group"><label>Quick range</label>
+      <div class="btn-group-inline" id="quick">
+        <button data-d="1" data-e="0">Today</button><button data-d="1" data-e="1">Yesterday</button><button data-d="7" data-e="0">7 days</button><button data-d="30" data-e="0">30 days</button><button data-d="60" data-e="0">60 days</button>
+      </div></div>
+    <div class="control-group"><label>Resolution</label>
+      <select id="res"><option value="15min">15 min</option><option value="hourly">Hourly</option><option value="daily">Daily</option></select></div>
+  </div>
+  <div class="status" id="status"></div>
+
+  <div class="chart-grid">
+    <div class="chart-card">
+      <div class="chart-card-header" style="margin-bottom:0;align-items:center;">
+        <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;"><h3>Site</h3><span class="live" title="Budapest local time"><i class="dot"></i><span id="clock"></span></span></div>
+        <div class="btn-group-inline" id="sites"></div>
+      </div>
+    </div>
+
+    <div class="tiles" id="tiles"></div>
+
+    <div class="chart-card">
+      <div class="chart-card-header">
+        <div><h3 id="chartTitle">Power and curtailment</h3><div class="subtitle" id="chartSub"></div></div>
+      </div>
+      <div id="chart"></div>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-card-header">
+        <div><h3>Irradiance</h3><div class="subtitle" id="irrSub"></div></div>
+      </div>
+      <div id="irr"></div>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-card-header">
+        <div><h3>Summary by site</h3><div class="subtitle">Selected period</div></div>
+      </div>
+      <div class="scroll"><table id="sumTable"></table></div>
+      <div class="note">Curtailed = available power − actual power, per site and 15-minute interval, never below zero; only intervals with both values count, and Available / Actual cover the same intervals.
+        Curtailed % = curtailed / available. Metered = meter readings, which may end earlier than the power data (see the last reading in the table).
+        On some days the plant system's power (Available / Actual) is well below the meter readings; curtailment for those days is not reliable.
+        No forecasts and no theoretical production are available for these sites.</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const SITES = ["Inarcs 1", "Inarcs 2"];
+const MAX_DAYS = 62;
+const $ = id => document.getElementById(id);
+const URLQ = new URLSearchParams(location.search);
+const qget = (k, ok) => { const v = URLQ.get(k); return v != null && ok(v) ? v : null; };
+const isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v + "T00:00:00Z")) && new Date(v + "T00:00:00Z").toISOString().slice(0, 10) === v;
+let selected = "ALL", store = {}, chart, irr, loadSeq = 0, loadTimer = null;
+
+function syncUrl() {
+  try { const p = new URLSearchParams({ site: selected, start: $("start").value, end: $("end").value, res: $("res").value });
+    history.replaceState(null, "", location.pathname + "?" + p + location.hash); } catch (e) { /* the address bar is only a convenience */ }
+}
+function budapestToday() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Budapest", year: "numeric", month: "2-digit", day: "2-digit" })
+    .formatToParts(new Date()).map(x => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}`;
+}
+const addDays = (iso, n) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const daysBetween = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000;
+function setRange(days, endBack = 0) { const e = addDays(budapestToday(), -endBack); $("start").value = addDays(e, -(days - 1)); $("end").value = e; }
+function capRange() { if (daysBetween($("start").value, $("end").value) + 1 > MAX_DAYS) $("start").value = addDays($("end").value, -(MAX_DAYS - 1)); }
+function setStatus(text, err = false) { $("status").className = err ? "status err" : "status"; $("status").textContent = text; }
+const nf = (v, d = 0) => v == null || isNaN(v) ? "–" : v.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d });
+const scheduleLoad = (delay = 250) => { syncUrl(); clearTimeout(loadTimer); loadTimer = setTimeout(load, delay); };
+
+async function fetchRange(site, start, end) {
+  const r = await fetch(`/ops/api/victor-range?site=${encodeURIComponent(site)}&start=${start}&end=${end}`, { credentials: "same-origin" });
+  if (r.status === 401) { location.href = "/ops/login?next=" + encodeURIComponent(location.pathname + location.search); throw new Error("Session expired"); }
+  if (r.status === 404) return null;
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`${site}: ${j.error || r.status}`);
+  return j;
+}
+
+async function load(silent = false) {
+  const seq = ++loadSeq;                           // a newer load supersedes this one
+  if (!$("start").value || !$("end").value) return setStatus("Pick a start and an end date.", true);
+  if ($("end").value < $("start").value) return setStatus("End date is before the start date.", true);
+  capRange(); syncUrl();
+  if (!silent) setStatus("Loading…");
+  try {
+    const out = await Promise.all(SITES.map(async s => [s, await fetchRange(s, $("start").value, $("end").value)]));
+    if (seq !== loadSeq) return;
+    store = Object.fromEntries(out.filter(([, j]) => j));
+    const meterError = Object.values(store).map(j => j.meter_error).find(Boolean);
+    setStatus(!Object.keys(store).length ? "No data for this period." : meterError ? "Meter readings could not be loaded: " + meterError : "", !!meterError);
+    paint();
+  } catch (e) {
+    if (seq === loadSeq && !silent) setStatus("Failed to load: " + e.message, true);
+  }
+}
+
+// ───────────── data ─────────────
+// One object per 15-minute interval for the chosen sites. A value counts only if every chosen site has it
+// (energy is summed, irradiance averaged). av / ac / cut use the intervals where both available and actual exist.
+function combine(sites) {
+  if (!sites.every(s => store[s])) return [];
+  const m = new Map();
+  sites.forEach(s => store[s].rows.forEach(([t, av, ac, poa, ghi, mt]) => {
+    let o = m.get(t); if (!o) { o = { t, pw: 0, av: 0, ac: 0, cut: 0, mt: 0, nm: 0, poa: 0, np: 0, ghi: 0, ng: 0, any: {} }; m.set(t, o); }
+    if (av != null && ac != null) { o.pw++; o.av += av; o.ac += ac; o.cut += Math.max(0, av - ac); }
+    if (mt != null) { o.nm++; o.mt += mt; }
+    if (poa != null) { o.np++; o.poa += poa; }
+    if (ghi != null) { o.ng++; o.ghi += ghi; }
+  }));
+  const n = sites.length;
+  return [...m.values()].sort((a, b) => a.t < b.t ? -1 : 1).map(o => ({ t: o.t,
+    av: o.pw === n ? o.av : null, ac: o.pw === n ? o.ac : null, cut: o.pw === n ? o.cut : null,
+    mt: o.nm === n ? o.mt : null, poa: o.np === n ? o.poa / n : null, ghi: o.ng === n ? o.ghi / n : null }));
+}
+// 15 min -> hourly (all four intervals needed) or daily (sum of what there is). Energy in kWh, daily in MWh; irradiance: mean W/m², daily kWh/m².
+function bucket(rows, res) {
+  if (res === "15min") return rows;
+  const len = res === "daily" ? 10 : 13, m = new Map();
+  rows.forEach(r => { const k = r.t.slice(0, len); if (!m.has(k)) m.set(k, []); m.get(k).push(r); });
+  return [...m].map(([k, g]) => {
+    const out = { t: res === "daily" ? k : k + ":00:00" };
+    for (const f of ["av", "ac", "cut", "mt", "poa", "ghi"]) {
+      const v = g.map(r => r[f]).filter(x => x != null), sum = v.reduce((a, b) => a + b, 0), irrF = f === "poa" || f === "ghi";
+      out[f] = !v.length || (res === "hourly" && v.length < 4) ? null
+        : res === "daily" ? (irrF ? sum / 4 / 1000 : sum / 1000) : (irrF ? sum / v.length : sum);
+    }
+    return out;
+  });
+}
+function totals(rows) {
+  const sum = f => { const v = rows.map(r => r[f]).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
+  const av = sum("av"), cut = sum("cut"), mt = sum("mt"), poa = sum("poa"), ghi = sum("ghi"), mwh = v => v == null ? null : v / 1000;
+  const metered = rows.filter(r => r.mt != null);
+  return { av: mwh(av), ac: mwh(sum("ac")), cut: mwh(cut), pct: av ? cut / av * 100 : null, mt: mwh(mt),
+    poa: poa == null ? null : poa / 4 / 1000, ghi: ghi == null ? null : ghi / 4 / 1000,
+    lastMeter: metered.length ? metered[metered.length - 1].t.slice(0, 16) : null,
+    lastPower: rows.filter(r => r.ac != null).map(r => r.t.slice(0, 16)).pop() || null };
+}
+
+// ───────────── drawing ─────────────
+function paint() {
+  syncUrl();
+  document.querySelectorAll("#sites button").forEach(b => b.classList.toggle("active", b.dataset.s === selected));
+  const name = selected === "ALL" ? "All sites" : selected, res = $("res").value;
+  const rows = combine(selected === "ALL" ? SITES : [selected]);
+  const tt = totals(rows);
+  const tile = (k, v, s) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
+  $("tiles").innerHTML = tile("Available", nf(tt.av, 1) + " MWh", "what the plant could have produced")
+    + tile("Actual", nf(tt.ac, 1) + " MWh", tt.lastPower ? "data up to " + tt.lastPower : "no power data")
+    + tile("Curtailed", nf(tt.cut, 1) + " MWh", tt.pct == null ? "–" : nf(tt.pct, 1) + "% of available")
+    + tile("Metered", nf(tt.mt, 1) + " MWh", tt.lastMeter ? "meter up to " + tt.lastMeter : "no meter readings in this period");
+  $("chartTitle").textContent = `${name} · power and curtailment`;
+  const unit = res === "daily" ? "MWh" : "kWh";
+  $("chartSub").textContent = `${unit} per ${res === "daily" ? "day" : "interval"} · Budapest local time, interval start`;
+  $("irrSub").textContent = (res === "daily" ? "kWh/m² per day" : "W/m²") + " · average of the weather stations";
+  summary();
+  // A single site with no data must not leave the previous chart behind.
+  const has = rows.filter(r => res === "daily" || (r.av || 0) > 0 || (r.mt || 0) > 0 || (r.poa || 0) > 1);   // drop the nights
+  if (!has.length) { chart.clear(); irr.clear(); return; }
+  const d = bucket(has, res);
+  const multi = d[0].t.slice(0, 10) !== d[d.length - 1].t.slice(0, 10);
+  const x = d.map(r => res === "daily" ? r.t : multi ? r.t.slice(5, 16) : r.t.slice(11, 16));
+  const val = f => d.map(r => r[f] == null ? null : Math.round(r[f] * 100) / 100);
+  const line = (nm, f, color, extra = {}) => ({ name: nm, type: "line", data: val(f), showSymbol: d.length < 40, symbolSize: 4, lineStyle: { width: 1.7, color }, itemStyle: { color }, ...extra });
+  const base = { animation: false, tooltip: { trigger: "axis", valueFormatter: v => v == null ? "–" : nf(v, 1) }, legend: { top: 4 },
+    grid: { left: 70, right: 24, top: 40, bottom: 64 }, dataZoom: [{ type: "inside" }, { type: "slider", height: 18, bottom: 6 }], xAxis: { type: "category", data: x } };
+  chart.setOption({ ...base, yAxis: { type: "value", name: unit, min: 0 },
+    series: [ line("Available power", "av", "#2c7fb8", { areaStyle: { color: "rgba(44,127,184,.12)" } }),
+      line("Actual power", "ac", "#8e44ad"), line("Metered (meter reading)", "mt", "#27ae60"),
+      { name: "Curtailed", type: "bar", data: val("cut"), itemStyle: { color: "#e67e22" } } ] }, true);
+  irr.setOption({ ...base, yAxis: { type: "value", name: res === "daily" ? "kWh/m²" : "W/m²", min: 0 },
+    series: [ line("POA", "poa", "#e67e22"), line("GHI", "ghi", "#95a5a6") ] }, true);
+}
+
+function summary() {
+  const list = [...SITES.map(s => ({ name: s, sites: [s] })), { name: "Total", sites: SITES, cls: "total" }];
+  $("sumTable").innerHTML = `<tr><th>Site</th><th>Available MWh</th><th>Actual MWh</th><th>Curtailed MWh</th><th>Curtailed %</th>
+      <th>Metered MWh</th><th>Last meter reading</th><th>POA kWh/m²</th><th>GHI kWh/m²</th></tr>` +
+    list.map(l => { const rows = combine(l.sites); if (!rows.length) return `<tr class="${l.cls || ""}"><td>${l.name}</td><td colspan="8" style="text-align:left;color:#aaa">no data</td></tr>`;
+      const t = totals(rows);
+      return `<tr class="${l.cls || ""}"><td>${l.name}</td><td>${nf(t.av, 1)}</td><td>${nf(t.ac, 1)}</td><td>${nf(t.cut, 1)}</td><td>${t.pct == null ? "–" : nf(t.pct, 1) + "%"}</td>
+        <td>${nf(t.mt, 1)}</td><td>${t.lastMeter || "–"}</td><td>${nf(t.poa, 2)}</td><td>${nf(t.ghi, 2)}</td></tr>`; }).join("");
+}
+
+function init() {
+  $("sites").innerHTML = ["ALL", ...SITES].map(s => `<button data-s="${s}">${s === "ALL" ? "All sites" : s}</button>`).join("");
+  $("sites").onclick = e => { const b = e.target.closest("button"); if (!b) return; selected = b.dataset.s; paint(); };
+  document.querySelectorAll("#quick button").forEach(b => b.onclick = () => { setRange(+b.dataset.d, +(b.dataset.e || 0)); scheduleLoad(0); });
+  $("res").onchange = () => paint();
+  $("start").onchange = () => {                     // picking a start date sets the end date to start + 29 days, capped at today
+    const s = $("start").value;
+    if (s) { const t = budapestToday(), e = addDays(s, 29); $("end").value = e > t ? (s > t ? s : t) : e; }
+    scheduleLoad();
+  };
+  $("end").onchange = () => {
+    const s = $("start").value, e = $("end").value;
+    if (e && s && (e < s || daysBetween(s, e) + 1 > MAX_DAYS)) $("start").value = addDays(e, -29);
+    scheduleLoad();
+  };
+  chart = echarts.init($("chart")); irr = echarts.init($("irr")); echarts.connect([chart, irr]);
+  window.addEventListener("resize", () => { chart.resize(); irr.resize(); });
+  const qs = qget("site", v => v === "ALL" || SITES.includes(v)); if (qs) selected = qs;
+  const qr = qget("res", v => [...$("res").options].some(o => o.value === v)); if (qr) $("res").value = qr;
+  const sd = qget("start", isDate), ed = qget("end", isDate);
+  if (sd && ed && sd <= ed) { $("start").value = sd; $("end").value = ed; capRange(); } else setRange(7, 0);
+  load();
+}
+function tick() { $("clock").textContent = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Budapest", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(new Date()) + " Budapest"; }
+tick(); setInterval(tick, 1000);
+// Reload in the background every minute, only while the range reaches today.
+const refreshLive = () => { if (!document.hidden && $("end").value >= budapestToday()) load(true); };
+setInterval(refreshLive, 60000);
+document.addEventListener("visibilitychange", refreshLive);
+init();
+</script>
+</body>
+</html>

@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Victor Overview</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<script src="/ops/nav.js"></script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f0f2f5; padding: 20px; }
+.container { max-width: 1600px; margin: 0 auto; background: white; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,.1); overflow: hidden; }
+
+.sub-nav { background: #f8f9fa; border-bottom: 2px solid #e6e9ed; padding: 0 30px; display: flex; }
+.sub-nav-link { display: inline-block; padding: 14px 22px; font-size: 14px; font-weight: 600; color: #6c757d; text-decoration: none;
+  border-bottom: 3px solid transparent; margin-bottom: -2px; transition: color .2s, border-color .2s; white-space: nowrap; cursor: pointer; }
+.sub-nav-link:hover { color: #2c3e50; }
+.sub-nav-link.active { color: #2c3e50; border-bottom-color: #2c3e50; }
+
+.controls { padding: 20px 30px; display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-end; background: #fff; border-bottom: 1px solid #e6e9ed; }
+.control-group { display: flex; flex-direction: column; gap: 6px; }
+.control-group label { font-size: 13px; font-weight: 600; color: #2c3e50; white-space: nowrap; }
+.control-group select, .control-group input[type=date] { font-family: inherit; height: 36px; padding: 0 12px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; color: #2c3e50; background: #fff; cursor: pointer; }
+.control-group select { min-width: 120px; }
+.btn-group-inline { display: flex; border: 1px solid #ccc; border-radius: 6px; overflow: hidden; height: 36px; }
+.btn-group-inline button { padding: 0 13px; font-size: 13px; font-family: inherit; font-weight: 500; background: #fff; border: none; border-right: 1px solid #ccc; cursor: pointer; color: #555; transition: background .15s, color .15s; white-space: nowrap; }
+.btn-group-inline button:last-child { border-right: none; }
+.btn-group-inline button:hover { background: #f0f2f5; color: #2c3e50; }
+.btn-group-inline button.active { background: #2c3e50; color: #fff; }
+.status { padding: 10px 30px 0; font-size: 13px; color: #888; min-height: 28px; }
+.status.err { color: #e74c3c; }
+
+.chart-grid { display: grid; grid-template-columns: 1fr; gap: 24px; padding: 24px 30px 30px; }
+.chart-card { background: #fff; border-radius: 8px; border: 1px solid #e6e9ed; padding: 16px; }
+.chart-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.chart-card-header h3 { font-size: 18px; font-weight: 500; color: #2c3e50; border-left: 4px solid #2c3e50; padding-left: 12px; margin: 0; line-height: 1.3; }
+.chart-card-header .subtitle { font-size: 12px; color: #888; margin-top: 4px; padding-left: 16px; }
+#chart { height: 360px; } #heat { height: 380px; }
+#bChart { height: 340px; } #bBars { height: 340px; }
+.row2 { display: grid; grid-template-columns: 1.9fr 1fr; gap: 16px; }
+.live { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; color: #2c3e50; font-variant-numeric: tabular-nums; }
+.live .dot { width: 9px; height: 9px; border-radius: 50%; background: #27ae60; animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 0%,100% { opacity: 1; box-shadow: 0 0 0 0 rgba(39,174,96,.5); } 50% { opacity: .55; box-shadow: 0 0 0 6px rgba(39,174,96,0); } }
+.slider-controls { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-end; margin-bottom: 8px; }
+.slider-controls input[type=date] { font-family: inherit; height: 36px; padding: 0 12px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; color: #2c3e50; }
+.slider-group { flex: 1; min-width: 320px; max-width: 760px; }
+.slider-group input[type=range] { width: 100%; accent-color: #e67e22; }
+.cover { font-size: 12px; color: #888; margin-left: 6px; font-weight: 400; }
+.slider-ends { display: flex; justify-content: space-between; font-size: 12px; color: #888; }
+.lead-badge { font-size: 14px; font-weight: 600; color: #e67e22; }
+.slider-stats { font-size: 13px; color: #2c3e50; min-height: 22px; margin: 6px 0 2px; }
+.note { font-size: 12px; color: #888; line-height: 1.6; margin-top: 10px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { padding: 8px 10px; text-align: right; border-bottom: 1px solid #eef0f3; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { background: #f3f5f7; font-size: 12px; color: #4a5560; }
+tr.total td { font-weight: 700; background: #fafbfc; }
+.pos { color: #c0392b; } .neg { color: #27ae60; }
+
+@media (max-width: 900px) { .row2 { grid-template-columns: 1fr; } }
+@media (max-width: 700px) {
+  body { padding: 8px; }
+  .controls { flex-direction: column; align-items: stretch; padding: 16px; }
+  .chart-grid { padding: 16px; }
+  .sub-nav { padding: 0 10px; overflow-x: auto; }
+  .sub-nav-link { padding: 14px 14px; font-size: 13px; }
+}
+</style>
+<style id="fullscreen-override">
+/* full-bleed layout: no outer gaps, no max-width */
+html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
+.container { max-width: none !important; width: 100% !important; margin: 0 !important; border-radius: 0 !important; box-shadow: none !important; min-height: 100vh; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <div class="sub-nav">
+    <a class="sub-nav-link active" href="/ops/victor">Overview</a>
+  </div>
+
+  <div class="controls">
+    <div class="control-group"><label>Start date</label><input type="date" id="start"></div>
+    <div class="control-group"><label>End date</label><input type="date" id="end"></div>
+    <div class="control-group"><label>Quick range</label>
+      <div class="btn-group-inline" id="quick">
+        <button data-d="1" data-e="0">Today</button><button data-d="1" data-e="1">Yesterday</button><button data-d="7" data-e="0">7 days</button><button data-d="30" data-e="0">30 days</button><button data-d="60" data-e="0">60 days</button>
+      </div></div>
+    <div class="control-group"><label>Resolution</label>
+      <select id="res"><option value="15min">15 min</option><option value="hourly">Hourly</option></select></div>
+  </div>
+  <div class="status" id="status"></div>
+
+  <div class="chart-grid">
+    <div class="chart-card">
+      <div class="chart-card-header" style="margin-bottom:0;align-items:center;">
+        <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;"><h3>Site</h3><span class="live" title="Budapest local time"><i class="dot"></i><span id="clock"></span></span></div>
+        <div class="btn-group-inline" id="sites"></div>
+      </div>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-card-header">
+        <div>
+          <h3 id="chartTitle">Available power</h3>
+          <div class="subtitle">kWh per interval · Budapest local time, interval start · selected period</div>
+        </div>
+      </div>
+      <div id="chart"></div>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-card-header">
+        <div><h3>Summary by site</h3><div class="subtitle">Selected period</div></div>
+      </div>
+      <div class="scroll"><table id="sumTable"></table></div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+const SITES = ["Inarcs 1", "Inarcs 2"];
+const MAX_DAYS = 62;
+const DEFAULT_SPAN = 30;                       // picking a start date sets the end date to start + 29 days
+const $ = id => document.getElementById(id);
+// The selection is mirrored into the address bar (history.replaceState: no extra history entries) and restored from it when the page opens.
+// A parameter that is missing or invalid is ignored and the default is used.
+const URLQ = new URLSearchParams(location.search);
+const qget = (k, ok) => { const v = URLQ.get(k); return v != null && ok(v) ? v : null; };
+const isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v + "T00:00:00Z")) && new Date(v + "T00:00:00Z").toISOString().slice(0, 10) === v;
+function syncUrl(o) {
+  try { const p = new URLSearchParams(); for (const [k, v] of Object.entries(o)) if (v != null && v !== "") p.set(k, v);
+    const q = p.toString(); history.replaceState(null, "", location.pathname + (q ? "?" + q : "") + location.hash); } catch (e) { /* the address bar is only a convenience */ }
+}
+const syncOv = () => syncUrl({ site: selected, start: $("start").value, end: $("end").value, res: $("res").value });
+let selected = "Inarcs 1", store = {}, chart, loadSeq = 0, loadTimer = null;
+
+// All timestamps in the data are Budapest local time, so "today" is the Budapest date, not the browser's.
+function budapestToday() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Budapest", year: "numeric", month: "2-digit", day: "2-digit" })
+    .formatToParts(new Date()).map(x => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}`;
+}
+const addDays = (iso, n) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const daysBetween = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000;
+function addMin(t, m) { const d = new Date(t.replace(" ", "T") + "Z"); d.setUTCMinutes(d.getUTCMinutes() + m); return d.toISOString().slice(0, 19).replace("T", " "); }
+function setRange(days, endBack = 0) {            // endBack = 0 -> the range ends today, 1 -> yesterday
+  const e = addDays(budapestToday(), -endBack);
+  $("start").value = addDays(e, -(days - 1)); $("end").value = e;
+}
+function capRange() {
+  const s = $("start").value, e = $("end").value;
+  if (daysBetween(s, e) + 1 > MAX_DAYS) $("start").value = addDays(e, -(MAX_DAYS - 1));
+}
+function setStatus(text, err = false) { $("status").className = err ? "status err" : "status"; $("status").textContent = text; }
+const nf = (v, d = 0) => v == null || isNaN(v) ? "–" : v.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d });
+
+// Every control reloads automatically (short debounce so typing a date does not fire several requests).
+function scheduleLoad(delay = 250) { syncOv(); clearTimeout(loadTimer); loadTimer = setTimeout(load, delay); }
+
+function init() {
+  $("sites").innerHTML = ["ALL", ...SITES].map(s => `<button data-s="${s}">${s === "ALL" ? "All sites" : s}</button>`).join("");
+  $("sites").onclick = e => { const b = e.target.closest("button"); if (!b) return; selected = b.dataset.s; paint(); };
+  document.querySelectorAll("#quick button").forEach(b => b.onclick = () => { setRange(+b.dataset.d, +(b.dataset.e || 0)); scheduleLoad(0); });
+  $("res").onchange = () => scheduleLoad();
+  // Changing the start date sets the end date to start + 29 days, capped at today (the range used to snap back from the end, which made early dates hard to pick).
+  $("start").onchange = () => {
+    const s = $("start").value;
+    if (s) { const t = budapestToday(), e = addDays(s, DEFAULT_SPAN - 1); $("end").value = e > t ? (s > t ? s : t) : e; }
+    scheduleLoad();
+  };
+  $("end").onchange = () => {
+    const s = $("start").value, e = $("end").value;
+    if (e && s && (e < s || daysBetween(s, e) + 1 > MAX_DAYS)) $("start").value = addDays(e, -(DEFAULT_SPAN - 1));
+    scheduleLoad();
+  };
+  chart = echarts.init($("chart"));
+  window.addEventListener("resize", () => chart.resize());
+  const qs = qget("site", v => v === "ALL" || SITES.includes(v)); if (qs) selected = qs;
+  const qr = qget("res", v => [...$("res").options].some(o => o.value === v)); if (qr) $("res").value = qr;
+  const sd = qget("start", isDate), ed = qget("end", isDate);
+  if (sd && ed && sd <= ed) { $("start").value = sd; $("end").value = ed; capRange(); } else setRange(7, 0);
+  load();
+}
+
+async function fetchRange(s, start, end, res) {
+  const r = await fetch(`/ops/api/victor-range?site=${encodeURIComponent(s)}&start=${start}&end=${end}&resolution=${res}`, { credentials: "same-origin" });
+  if (r.status === 401) { location.href = "/ops/login?next=" + encodeURIComponent(location.pathname + location.search); throw new Error("Session expired"); }
+  if (r.status === 404) return null;
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`${s}: ${j.error || r.status}`);
+  return j;
+}
+
+async function load(silent = false) {
+  const seq = ++loadSeq;                           // a newer load supersedes this one; stale responses are dropped
+  if (!$("start").value || !$("end").value) return setStatus("Pick a start and an end date.", true);
+  if ($("end").value < $("start").value) return setStatus("End date is before the start date.", true);
+  capRange();
+  if (!silent) setStatus("Loading…");
+  try {
+    const out = await Promise.all(SITES.map(async s => [s, await fetchRange(s, $("start").value, $("end").value, $("res").value)]));
+    if (seq !== loadSeq) return;
+    store = Object.fromEntries(out.filter(([, j]) => j));
+    const n = Object.keys(store).length;
+    setStatus(n ? "" : "No data for this period.");
+    paint();
+  } catch (e) {
+    if (seq === loadSeq && !silent) setStatus("Failed to load: " + e.message, true);
+  }
+}
+
+// ───────────── data helpers ─────────────
+// st: {site: payload}; returns the sum over `sites` per timestamp (an interval counts only if every site has the value): { t, av, ac }
+function combine(st, sites) {
+  const have = sites.filter(s => st[s]);
+  if (!have.length || have.length < sites.length) return null;
+  const m = new Map();   // 0 SITE.AvailablePW, 1 SITE.GenActivePW
+  have.forEach(s => st[s].rows.forEach(r => {
+    let o = m.get(r[0]); if (!o) { o = { sum: [0, 0], cnt: [0, 0] }; m.set(r[0], o); }
+    for (let k = 0; k < 2; k++) { const v = r[1 + k]; if (v != null) { o.sum[k] += v; o.cnt[k]++; } }
+  }));
+  const need = have.length, t = [...m.keys()].sort();
+  const col = k => t.map(x => { const o = m.get(x); return o.cnt[k] === need ? o.sum[k] : null; });
+  return { t, av: col(0), ac: col(1) };
+}
+// Keep only intervals with something to show (drops nights and days without data).
+function daytime(d) {
+  const keep = d.t.map((_, i) => (d.av[i] || 0) > 0 || (d.ac[i] || 0) > 0);
+  const pick = a => a.filter((_, i) => keep[i]);
+  return { t: pick(d.t), av: pick(d.av), ac: pick(d.ac) };
+}
+const viewSites = () => selected === "ALL" ? SITES : [selected];
+function stats(av) {
+  const v = av.filter(x => x != null);
+  return { a: v.reduce((s, x) => s + x, 0) / 1000, n: v.length };
+}
+
+// ───────────── chart + summary ─────────────
+function paint() {
+  syncOv();
+  document.querySelectorAll("#sites button").forEach(b => b.classList.toggle("active", b.dataset.s === selected));
+  if (!Object.keys(store).length) { chart.clear(); $("sumTable").innerHTML = ""; return; }
+  $("chartTitle").textContent = `${selected === "ALL" ? "All sites" : selected} · available power`;
+  const full = combine(store, viewSites());
+  if (!full) { chart.clear(); summary(); return; }
+  const d = daytime(full);
+  const multi = d.t.length && d.t[0].slice(0, 10) !== d.t[d.t.length - 1].slice(0, 10);
+  const x = d.t.map(v => multi ? v.slice(5, 16) : v.slice(11, 16));
+  const line = (nm, data, color, extra = {}) => ({ name: nm, type: "line", data, showSymbol: false, lineStyle: { width: 1.6, color }, itemStyle: { color }, ...extra });
+  chart.setOption({ animation: false, tooltip: { trigger: "axis" }, legend: { top: 4 },
+    grid: { left: 70, right: 24, top: 40, bottom: 64 },
+    dataZoom: [{ type: "inside" }, { type: "slider", height: 18, bottom: 6 }],
+    xAxis: { type: "category", data: x }, yAxis: { type: "value", name: "kWh", nameLocation: "end", min: 0 },
+    series: [ line("Available power", d.av, "#2c7fb8", { areaStyle: { color: "rgba(44,127,184,.12)" } }),
+      line("Actual power", d.ac, "#8e44ad", { lineStyle: { width: 1.8, color: "#8e44ad" } }) ] }, true);
+  summary();
+}
+
+function summary() {
+  const rows = SITES.map(s => { const d = store[s] && combine(store, [s]); return { name: s, st: d ? stats(d.av) : null }; });
+  const tot = combine(store, SITES);
+  rows.push({ name: "Total", cls: "total", st: tot ? stats(tot.av) : null });
+  $("sumTable").innerHTML = `<tr><th>Site</th><th>Available power MWh</th><th>Intervals</th></tr>` +
+    rows.map(r => r.st ? `<tr class="${r.cls || ""}"><td>${r.name}</td><td>${nf(r.st.a, 1)}</td><td>${r.st.n}</td></tr>`
+      : `<tr class="${r.cls || ""}"><td>${r.name}</td><td colspan="2" style="text-align:left;color:#aaa">no data</td></tr>`).join("");
+}
+
+// Live: a ticking Budapest clock, and data reloaded in the background every minute (no manual refresh needed).
+const REFRESH_MS = 60000;
+function tick() {
+  $("clock").textContent = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Budapest", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(new Date()) + " Budapest";
+}
+tick(); setInterval(tick, 1000);
+function refreshLive() {
+  if (document.hidden) return;
+  load(true);
+}
+setInterval(refreshLive, REFRESH_MS);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshLive(); });
+init();
+</script>
+</body>
+</html>

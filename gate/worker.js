@@ -21,7 +21,7 @@ const PAGES = new Set([
 ]);
 const OPS_COOKIE = "ops_token";
 // 运营页面：对外地址 /ops/<name> → 文件 ops/ops-<name>.html。新增页面（如 capture-price）时把名字加进来即可。
-const OPS_PAGE_NAMES = new Set(["overview", "capture-price", "imbalance", "go", "id-curtailment", "trading"]);
+const OPS_PAGE_NAMES = new Set(["overview", "capture-price", "imbalance", "go", "id-curtailment", "trading", "victor"]);
 const OPS_HOME = "/ops/overview";
 const MAX_AGE = 60 * 60 * 24 * 30;
 
@@ -465,6 +465,44 @@ function ustRangeFill(text, startKey, endKey, into) {
       if (i > 0 && row[2 + k] === null && f[i] !== undefined && f[i] !== "") row[2 + k] = Number(f[i]);
     });
   }
+}
+
+// ── /victor-range：Victor 场站（Inarcs 1/2，没有预测数据）。布达佩斯当地时间、区间起点，kWh per interval。
+// 列：Date, available_kwh, actual_kwh（远景 SITE.AvailablePW / GenActivePW，R2）；没有的值是 null。hourly 由 4 个 15min 相加（缺一不可）。
+const VICTOR_SITES = ["Inarcs 1", "Inarcs 2"];
+const VICTOR_MAX_DAYS = 62;
+
+async function handleVictorRange(url, env) {
+  const q = url.searchParams;
+  const site = q.get("site");
+  const start = q.get("start");
+  const end = q.get("end") || start;
+  const resolution = q.get("resolution") || "15min";
+  if (!VICTOR_SITES.includes(site)) return json({ error: `site must be one of ${VICTOR_SITES.join(" / ")}` }, 400);
+  if (!PROD_RESOLUTIONS.includes(resolution)) return json({ error: "resolution must be 15min or hourly" }, 400);
+  if (!DATE_RE.test(start || "") || !DATE_RE.test(end) || Number.isNaN(Date.parse(start)) || Number.isNaN(Date.parse(end)))
+    return json({ error: "start / end must be YYYY-MM-DD" }, 400);
+  if (end < start) return json({ error: "end must not be before start" }, 400);
+  if (daysBetween(start, end) + 1 > VICTOR_MAX_DAYS) return json({ error: `at most ${VICTOR_MAX_DAYS} days per request` }, 400);
+
+  const startKey = `${start} 00:00:00`;
+  const endKey = `${nextDay(end)} 00:00:00`;
+  const y0 = Math.max(FIRST_YEAR, Number(start.slice(0, 4)));
+  const y1 = Number(end.slice(0, 4));
+
+  const [available, actual] = await Promise.all(
+    [AVAIL_PREFIX, ACTUAL_PREFIX].map((p) => loadAvailable(env, y0, y1, site, startKey, endKey, resolution, p)));
+  const times = [...new Set([...available.keys(), ...actual.keys()])].sort();
+  if (!times.length) return json({ error: "No data for this site / period" }, 404);
+
+  return json({
+    site,
+    resolution,
+    unit: "kWh per interval",
+    timezone: "Europe/Budapest (local time, interval start)",
+    columns: ["Date", "available_kwh", "actual_kwh"],
+    rows: times.map((t) => [t, available.get(t) ?? null, actual.get(t) ?? null]),
+  });
 }
 
 // ── /axpo-deals：服务器上的 axpo-trader 把 Axpo 的成交按交割日写进 R2（UST 桶）axpo/deals/<日期>.json，这里读出来给 ops/trading ──
@@ -1123,6 +1161,17 @@ async function handleOps(request, env, url, path) {
     if (!env.UST) return json({ error: "R2 binding UST is not configured" }, 500);
     try {
       return await handleUstRange(url, env);
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
+    }
+  }
+
+  // Victor 场站页面：可发 / 实际功率
+  if (path === "/ops/api/victor-range") {
+    if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+    if (!env.UST) return json({ error: "R2 binding UST is not configured" }, 500);
+    try {
+      return await handleVictorRange(url, env);
     } catch (e) {
       return json({ error: String(e.message || e) }, 502);
     }

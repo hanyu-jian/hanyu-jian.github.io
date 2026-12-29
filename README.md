@@ -370,6 +370,10 @@ aFRR 容量（Balancing 下，Imbalance Prices 后面的 aFRR Capacity 页）。
 
 入口：`project.html` 里点 TOKAJ 卡片 → `/ops/overview`（文件 `ops/ops-overview.html`）。页面全英文，样式和主看板一致：共用 `html/nav.js` 的头部（运营会话通过 `/ops/nav.js` 取到同一份），`/ops` 页面的一级导航是单独的 TOKAJ 标签（`nav.js` 里的 `OPS_NAV_ITEMS`），二级导航是 Overview / Capture Price / Imbalance / GO / ID Curtailment；点左上角标题 “European Electricity Dashboard” 回到看板。
 
+**Victor 页面**（`ops/ops-victor.html`，`/ops/victor`，Inarcs 1/2；`project.html` 的 VICTOR 卡片或 `/ops` 一级导航进入）：和 Tokaj 的 Overview 一样，只是去掉了没有数据的部分（DA / 超短期预测、热力图、发布时刻卡片）。剩下可发功率 / 实际功率图和按站汇总表。
+- 数据接口 `/ops/api/victor-range?site=Inarcs 1|Inarcs 2&start=&end=&resolution=15min|hourly`（≤ 62 天），读 R2 的 `availablePW/`、`GenActivePW/`。
+- 网址参数：`/ops/victor?site=ALL|Inarcs 1|Inarcs 2&start=&end=&res=15min|hourly`。
+
 **新增运营页面**：① 建 `ops/ops-<name>.html`（页首加 `<script src="/ops/nav.js"></script>`，并写好二级导航 `.sub-nav`）；② 把 `<name>` 加进 `gate/worker.js` 的 `OPS_PAGE_NAMES`；
 ③ 在每个运营页的 `.sub-nav` 里加一项（目前有 Overview、Capture Price 和 Imbalance）。对外地址是 `/ops/<name>`。
 

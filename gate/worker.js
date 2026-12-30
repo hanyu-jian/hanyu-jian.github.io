@@ -21,7 +21,7 @@ const PAGES = new Set([
 ]);
 const OPS_COOKIE = "ops_token";
 // 运营页面：对外地址 /ops/<name> → 文件 ops/ops-<name>.html。新增页面（如 capture-price）时把名字加进来即可。
-const OPS_PAGE_NAMES = new Set(["overview", "capture-price", "imbalance", "go", "id-curtailment", "trading", "trade"]);
+const OPS_PAGE_NAMES = new Set(["overview", "capture-price", "imbalance", "go", "id-curtailment", "strategy", "trade"]);
 const OPS_HOME = "/ops/overview";
 const MAX_AGE = 60 * 60 * 24 * 30;
 
@@ -1222,10 +1222,11 @@ async function handleOps(request, env, url, path) {
 
   const clean = path.replace(/\/+$/, "");
   if (clean === "/ops" || clean === "/ops/hungary") return redirect(OPS_HOME + url.search); // 旧地址
+  if (clean === "/ops/trading") return redirect("/ops/trade" + url.search); // 旧地址：运营页面导航栏的 Trading 入口直接进入交易平台
   const m = clean.match(/^\/ops\/([a-z-]+)$/);
   let file = null;
   if (clean === "/ops/nav.js") file = "/html/nav.js"; // 和主看板共用同一个导航脚本
-  else if (clean === "/ops/trading-core.js") file = "/ops/trading-core.js"; // Trade 页和 Trading 分析页共用的脚本
+  else if (clean === "/ops/trading-core.js" || clean === "/ops/trading-dark.css" || clean === "/ops/echarts.min.js") file = clean; // 交易平台（Trade / Strategy）共用的脚本、暗色样式和本地图表库（不依赖外部 CDN）
   else if (m && OPS_PAGE_NAMES.has(m[1])) file = "/ops/ops-" + m[1];
   if (!file) return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
   let res = await env.ASSETS.fetch(new Request(new URL(file, url), request));
@@ -1233,7 +1234,7 @@ async function handleOps(request, env, url, path) {
     res = await env.ASSETS.fetch(new Request(new URL(res.headers.get("Location"), url), request));
   }
   const out = new Response(res.body, res);
-  out.headers.set("Cache-Control", "private, no-store");
+  out.headers.set("Cache-Control", clean === "/ops/echarts.min.js" ? "private, max-age=86400" : "private, no-store");
   out.headers.set("X-Robots-Tag", "noindex");
   return out;
 }

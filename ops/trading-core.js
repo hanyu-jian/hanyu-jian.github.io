@@ -5,6 +5,8 @@ const IDC_FROM = 90, IDC_TO = 60; // the intraday price = volume-weighted averag
 const REFRESH_MS = 60000;
 // Shared by the Trade page (/ops/trade) and the Trading analysis page (/ops/trading): each page only contains the elements of its own sections;
 // $() hands out a detached dummy for an id the page does not have, so shared code can fill it harmlessly, and has() tells the sections apart.
+const DARK = document.documentElement.dataset.theme === "dark";          // the trading platform pages are dark; chart colours follow
+const INK = DARK ? "#d7dde6" : "#2c3e50", GRID = DARK ? "#232a36" : "#eef0f3", ON_INK = DARK ? "#0b0e13" : "#fff", EDGE = DARK ? "#0b0e13" : "#fff";
 const GHOST = {};
 const has = id => !!document.getElementById(id);
 const $ = id => document.getElementById(id) || (GHOST[id] || (GHOST[id] = document.createElement("div")));
@@ -261,14 +263,14 @@ function paintCharts(rows) {
   const pickArea = pickIdx >= 0 ? { silent: true, itemStyle: { color: "rgba(44,62,80,.10)" }, data: [[{ xAxis: pickIdx }, { xAxis: pickIdx }]] } : undefined;
   const grid = { left: 56, right: 24, top: 44, bottom: 34 };
   const xAxis = { type: "category", data: cat, axisLabel: { interval: 7 }, axisTick: { alignWithLabel: true } };
-  const title = t => ({ text: t, left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: "#2c3e50" } });
-  const yAxis = (extra = {}) => ({ type: "value", splitLine: { lineStyle: { color: "#eef0f3" } }, ...extra });
+  const title = t => ({ text: t, left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: INK } });
+  const yAxis = (extra = {}) => ({ type: "value", splitLine: { lineStyle: { color: GRID } }, ...extra });
   const bar = (name, vals, fmt) => ({ name, type: "bar", barCategoryGap: "20%", data: vals.map(d => d == null ? null : { value: Math.round(d * 100) / 100, itemStyle: { color: d > 0 ? "#e84545" : d < 0 ? "#2fb36d" : "#c3c9d0" } }),
-    markArea: pickArea, markLine: { silent: true, symbol: "none", data: [{ yAxis: 0, lineStyle: { color: "#2c3e50", width: 1 }, label: { show: false } }, ...nowLine] } });
-  const dots = (name, vals) => ({ name, type: "line", symbol: "diamond", symbolSize: 10, showSymbol: true, showAllSymbol: true, clip: false, lineStyle: { width: 0 }, itemStyle: { color: "#d35400", borderColor: "#fff", borderWidth: 1 }, z: 5, data: vals });   // sparse: only products with an Axpo deal get a marker
+    markArea: pickArea, markLine: { silent: true, symbol: "none", data: [{ yAxis: 0, lineStyle: { color: INK, width: 1 }, label: { show: false } }, ...nowLine] } });
+  const dots = (name, vals) => ({ name, type: "line", symbol: "diamond", symbolSize: 10, showSymbol: true, showAllSymbol: true, clip: false, lineStyle: { width: 0 }, itemStyle: { color: "#d35400", borderColor: EDGE, borderWidth: 1 }, z: 5, data: vals });   // sparse: only products with an Axpo deal get a marker
   const line = (name, vals, color, extra = {}) => ({ name, type: "line", showSymbol: false, data: vals, lineStyle: { color, width: 2 }, itemStyle: { color }, ...extra });
   const tip = x => `<b>${code(x.t)}</b><br>DA bid ${nf(x.da)} MW · intraday forecast ${nf(x.id)} MW (${L} min ahead) · position ${nf(x.pos)} MW<br>DA price ${nf(x.pda)} · VWAP ${nf(x.vwap)} EUR/MWh` + (x.axpo != null ? ` · <b>Axpo deal ${nf(x.axpo)}</b>` : "") + `<br>Last ${nf(x.last)} · high ${nf(x.high)} · low ${nf(x.low)}`;
-  const base = { animation: false, grid, xAxis, dataZoom: [{ type: "inside" }] };
+  const base = { backgroundColor: "transparent", animation: false, grid, xAxis, dataZoom: [{ type: "inside" }] };
   const [cPrice, cDiff] = charts;
   const dA = rows.map(x => x.axpo != null && x.pda != null ? x.axpo - x.pda : null);          // Axpo deal price - DA price (only where there is a deal)
   cPrice.setOption({ ...base, title: title("DA price vs intraday VWAP (EUR/MWh)"), legend: { top: 6, right: 10, data: ["DA", "Intraday VWAP", "Axpo deal"] },
@@ -286,10 +288,10 @@ function paintCharts(rows) {
 function paintPos(rows) {
   const L = $("ahead").value, sgn = (v, d = 2) => (v > 0 ? "+" : "") + nf(v, d);
   const cat = rows.map(x => x.t.slice(11, 16));
-  const title = t => ({ text: t, left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: "#2c3e50" } });
-  const base = { animation: false, grid: { left: 56, right: 24, top: 44, bottom: 34 }, dataZoom: [{ type: "inside" }],
+  const title = t => ({ text: t, left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: INK } });
+  const base = { backgroundColor: "transparent", animation: false, grid: { left: 56, right: 24, top: 44, bottom: 34 }, dataZoom: [{ type: "inside" }],
     xAxis: { type: "category", data: cat, axisLabel: { interval: 7 }, axisTick: { alignWithLabel: true } },
-    yAxis: { type: "value", splitLine: { lineStyle: { color: "#eef0f3" } } } };
+    yAxis: { type: "value", splitLine: { lineStyle: { color: GRID } } } };
   const nowHM = budapestNow().slice(11, 16); let ni = -1; rows.forEach((x, i) => { if (x.t.slice(11, 16) <= nowHM) ni = i; });
   const nowLine = $("date").value === budapestToday() && ni >= 0 ? [{ xAxis: ni, lineStyle: { color: "#e67e22", type: "dotted", width: 2 }, label: { show: true, formatter: "now", color: "#e67e22" } }] : [];
   const line = (name, vals, color, extra = {}) => ({ name, type: "line", showSymbol: false, data: vals, lineStyle: { color, width: 2.5 }, itemStyle: { color }, ...extra });
@@ -297,12 +299,12 @@ function paintPos(rows) {
     tooltip: { confine: true, extraCssText: "white-space:normal;max-width:440px;", trigger: "axis", valueFormatter: v => v == null ? "–" : nf(v) + " MW" },
     series: [line("DA bid", rows.map(x => x.da), "#5470c6", { lineStyle: { color: "#5470c6", width: 2, type: "dashed" } }),
              line(`Position (intraday, ${L} min ahead)`, rows.map(x => x.pos), "#e67e22", { areaStyle: { color: "rgba(230,126,34,.10)" }, markLine: { silent: true, symbol: "none", data: nowLine } }),
-             line("Actual", rows.map(x => x.act), "#2c3e50")] }, true);
+             line("Actual", rows.map(x => x.act), INK)] }, true);
   charts[3].setOption({ ...base, title: title("Imbalance (actual − position, MW)"),
     tooltip: { confine: true, extraCssText: "white-space:normal;max-width:440px;", trigger: "axis", axisPointer: { type: "line" }, formatter: ps => { const x = rows[ps[0].dataIndex];
       return `<b>${code(x.t)}</b><br>Imbalance: <b>${x.dev == null ? "–" : sgn(x.dev) + " MW (" + sgn(x.dev / 4, 3) + " MWh)"}</b><br>Position ${nf(x.pos)} · actual ${nf(x.act)} MW<br>Imbalance price ${nf(x.pimb)} EUR/MWh · <b>${x.revImb == null ? "–" : (x.revImb < 0 ? "−" : "+") + "€" + nf(Math.abs(x.revImb), 0)}</b>`; } },
     series: [{ name: "Imbalance", type: "bar", barCategoryGap: "20%", data: rows.map(x => x.dev == null ? null : { value: Math.round(x.dev * 100) / 100, itemStyle: { color: x.dev > 0 ? "#e84545" : x.dev < 0 ? "#2fb36d" : "#c3c9d0" } }),
-      markLine: { silent: true, symbol: "none", data: [{ yAxis: 0, lineStyle: { color: "#2c3e50", width: 1 }, label: { show: false } }, ...nowLine] } }] }, true);
+      markLine: { silent: true, symbol: "none", data: [{ yAxis: 0, lineStyle: { color: INK, width: 1 }, label: { show: false } }, ...nowLine] } }] }, true);
 }
 
 
@@ -382,18 +384,18 @@ function paintDetailChart(x, qs, best, chosen) {
   const refs = [x.pda != null ? { yAxis: x.pda, name: "DA", lineStyle: { color: "#8e7cc3", type: "dashed" }, label: { formatter: "DA {c}", position: "insideStartTop", color: "#8e7cc3" } } : null,
                 x.vwap != null ? { yAxis: x.vwap, name: "VWAP", lineStyle: { color: "#27ae60", type: "dashed" }, label: { formatter: "VWAP {c}", position: "insideStartTop", color: "#27ae60" } } : null,
                 best ? { yAxis: best.price, name: "best", lineStyle: { color: "#1e8449", type: "dotted" }, label: { formatter: "★ best {c}", position: "insideStartBottom", color: "#1e8449" } } : null].filter(Boolean);
-  const lastTag = { yAxis: last.price, lineStyle: { color: "#2c3e50", type: "solid", width: 1 }, label: { formatter: nf(last.price), position: "end", color: "#fff", backgroundColor: "#2c3e50", padding: [2, 6], borderRadius: 3 } };
+  const lastTag = { yAxis: last.price, lineStyle: { color: INK, type: "solid", width: 1 }, label: { formatter: nf(last.price), position: "end", color: ON_INK, backgroundColor: INK, padding: [2, 6], borderRadius: 3 } };
   const pt = q => [bpMs(Date.parse(q.t)), q.price], nowX = bpMs(now);
   const series = [{ name: "Quote", type: "line", step: "end", showSymbol: false, data: qs.map(pt), lineStyle: { color: "#e84545", width: 2 }, itemStyle: { color: "#e84545" },
       areaStyle: { color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "rgba(232,69,69,.22)" }, { offset: 1, color: "rgba(232,69,69,0)" }] } },
       markArea: { silent: true, itemStyle: { color: "rgba(39,174,96,.07)" }, label: { show: true, position: "insideTopRight", color: "#27ae60", formatter: "valid now" }, data: [[{ xAxis: nowX - 120000 }, { xAxis: nowX }]] },
       markLine: { silent: true, symbol: "none", data: [...refs, lastTag] } },
-    { name: "Accepted", type: "scatter", symbol: "diamond", symbolSize: 15, itemStyle: { color: "#d35400", borderColor: "#fff", borderWidth: 1 }, z: 6, data: qs.filter(q => chosen && q.offer === chosen).map(pt) }];
-  detChart.setOption({ animation: false, useUTC: true, grid: { left: 56, right: 70, top: 40, bottom: 34 },
-    title: { text: "Rolling quote prices (EUR/MWh)", left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: "#2c3e50" } },
+    { name: "Accepted", type: "scatter", symbol: "diamond", symbolSize: 15, itemStyle: { color: "#d35400", borderColor: EDGE, borderWidth: 1 }, z: 6, data: qs.filter(q => chosen && q.offer === chosen).map(pt) }];
+  detChart.setOption({ backgroundColor: "transparent", animation: false, useUTC: true, grid: { left: 56, right: 70, top: 40, bottom: 34 },
+    title: { text: "Rolling quote prices (EUR/MWh)", left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: INK } },
     tooltip: { confine: true, extraCssText: "white-space:normal;max-width:440px;", trigger: "axis", axisPointer: { type: "cross" }, formatter: ps => { const q = ps.find(v => v.seriesName === "Quote"); return q ? `${clockUtc(q.value[0])}<br><b>${nf(q.value[1])}</b> EUR/MWh` : ""; } },
     xAxis: { type: "time", max: nowX, axisLabel: { formatter: clockUtc } },
-    yAxis: { type: "value", scale: true, position: "right", splitLine: { lineStyle: { color: "#eef0f3" } }, axisLabel: { formatter: v => nf(v) } }, series }, true);
+    yAxis: { type: "value", scale: true, position: "right", splitLine: { lineStyle: { color: GRID } }, axisLabel: { formatter: v => nf(v) } }, series }, true);
 }
 
 // ───────────── load ─────────────
@@ -444,14 +446,14 @@ function init() {
   $("ahead").onchange = repaint; $("dapct").oninput = repaint; $("idpct").oninput = repaint;
   $("tbl").onclick = e => { const tr = e.target.closest("tr[data-t]"); if (tr) choose(tr.dataset.t); };
   $("tblRev").onclick = e => { const tr = e.target.closest("tr[data-t]"); if (tr) choose(tr.dataset.t); };
-  charts = has("chPos") ? ["chPrice", "chDiff", "chPos", "chPosDiff"].map(id => echarts.init($(id))) : [];
+  charts = has("chPos") ? ["chPrice", "chDiff", "chPos", "chPosDiff"].map(id => echarts.init($(id), DARK ? "dark" : null)) : [];
   charts.forEach(c => c.getZr().on("click", e => {                 // clicking anywhere in a chart selects the contract under the pointer
     const p = [e.offsetX, e.offsetY];
     if (!c.containPixel("grid", p)) return;
     const i = c.convertFromPixel({ gridIndex: 0 }, p)[0];
     const x = view[Math.round(i)]; if (x) choose(x.t);
   }));
-  detChart = has("detChart") ? echarts.init($("detChart")) : null;
+  detChart = has("detChart") ? echarts.init($("detChart"), DARK ? "dark" : null) : null;
   $("detQuotes").onclick = e => { const b = e.target.closest("button.tbtn"); if (!b) return; const x = view.find(v => v.t === pick); if (!x) return;
     const v = +b.dataset.v, side = v < 0 ? "Sell" : "Buy";                        // Axpo sign: negative = sell; the page sign is the opposite
     if (confirm(`${side} ${nf(Math.abs(v), 3)} MW of ${code(x.t)} at ${nf(+b.dataset.p)} EUR/MWh now?\n\nThe trader accepts exactly this quote within a few seconds (Axpo UAT). The automatic order for this product is then not placed.`)) sendOverride(x.t, "take", undefined, b.dataset.o); };

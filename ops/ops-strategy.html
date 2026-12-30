@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex">
-<title>Operations Trading</title>
-<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
-<script src="/ops/nav.js"></script>
+<meta name="color-scheme" content="dark">
+<title>Trading · Strategy</title>
+<script src="/ops/echarts.min.js"></script>
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
 body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f0f2f5; padding: 20px; }
@@ -136,19 +136,19 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
 </style>
 </head>
 <body>
+<link rel="stylesheet" href="/ops/trading-dark.css">
+</head>
+<body>
 <div class="container">
 
-  <div class="sub-nav">
-    <a class="sub-nav-link" href="/ops/overview">Overview</a>
-    <a class="sub-nav-link" href="/ops/capture-price">Capture Price</a>
-    <a class="sub-nav-link" href="/ops/imbalance">Imbalance</a>
-    <a class="sub-nav-link" href="/ops/go">GO</a>
-    <a class="sub-nav-link" href="/ops/id-curtailment">ID Curtailment</a>
-    <a class="sub-nav-link" href="/ops/trade">Trade</a>
-    <a class="sub-nav-link active" href="/ops/trading">Trading</a>
+  <div class="pbar">
+    <span class="brand"><i></i>Trading</span>
+    <nav class="tabs"><a class="tab" data-xlink="/ops/trade" href="/ops/trade">Trade</a><a class="tab active" data-xlink="/ops/strategy" href="/ops/strategy">Strategy</a></nav>
+    <span class="sp"></span>
+    <span class="clk"><i></i><span id="clock"></span><small>Budapest</small></span>
+    <a class="back" href="/ops/overview">&larr; Operations</a>
   </div>
-
-  <div class="clockfloat" id="clockFloat" title="Budapest local time"><i class="dot"></i><span id="clock2"></span><small>Budapest</small></div>
+  <div class="clockfloat" id="clockFloat" style="display:none"><span id="clock2"></span></div>
   <div class="controls">
     <div class="control-group"><label>Delivery day</label>
       <div style="display:flex;gap:6px;align-items:center;">
@@ -159,8 +159,6 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
     <div class="control-group"><label>Intraday: ahead</label><select id="ahead" title="The intraday volume is the forecast issued this many minutes before each quarter starts"></select></div>
     <div class="control-group"><label>DA bid, % of DA forecast</label><input type="text" inputmode="decimal" id="dapct" value="100" autocomplete="off" style="width:90px" title="The DA volume that is actually bid: the DA forecast times this share (0&ndash;150%). Same setting as on the Imbalance page."></div>
     <div class="control-group"><label>Intraday settlement, % of correction</label><input type="text" inputmode="decimal" id="idpct" value="100" autocomplete="off" style="width:90px" title="Share of the correction volume (intraday forecast &minus; DA bid) that is traded intraday: position = DA bid + share &times; correction. It is NOT a share of the final position. 100% = the whole correction is traded; the rest stays in imbalance. Same meaning as the IDC bid % on the Imbalance page."></div>
-    <div class="control-group"><label>&nbsp;</label><a class="xlink" data-xlink="/ops/trade" href="/ops/trade">Trade window &rarr;</a></div>
-    <div class="control-group"><label>&nbsp;</label><span class="live" title="Budapest local time"><i class="dot"></i><span id="clock"></span></span></div>
   </div>
   <div class="status" id="status"></div>
 

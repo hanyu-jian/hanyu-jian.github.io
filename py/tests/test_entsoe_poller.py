@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "poller"))
 import entsoe_poller as P  # noqa: E402
 
-IV = {"imbalance": 15, "gen_load": 30, "price_window": 10, "price_idle": 60, "afrr": 60, "weather": 360, "enappsys": 360, "mavir": 360, "forecast": 30}
+IV = {"imbalance": 15, "gen_load": 30, "price_window": 10, "price_idle": 60, "afrr": 60, "weather": 360, "enappsys": 360, "energy": 60, "mavir": 360, "forecast": 30}
 UTC = timezone.utc
 
 
@@ -14,7 +14,7 @@ def at(s):                       # 'YYYY-MM-DD HH:MM' 当 UTC
 
 
 def all_recent(now, **over):     # 所有周期性任务刚跑过，每月 / 每天的任务今天也已经跑过
-    last = {k: now - timedelta(minutes=1) for k in ("imbalance", "gen_load", "price", "afrr", "weather", "enappsys", "mavir", "forecast")}
+    last = {k: now - timedelta(minutes=1) for k in ("imbalance", "gen_load", "price", "afrr", "weather", "enappsys", "energy", "mavir", "forecast")}
     last["full_sync"] = now - timedelta(minutes=1)
     last["capacity"] = now - timedelta(minutes=1)
     last.update(over)
@@ -23,7 +23,7 @@ def all_recent(now, **over):     # 所有周期性任务刚跑过，每月 / 每
 
 def test_first_start_runs_everything_periodic():
     jobs = P.due_jobs(at("2026-12-09 10:00"), {}, IV)
-    assert {"imbalance", "gen_load", "price", "afrr", "weather", "enappsys", "mavir", "forecast", "full_sync"} <= set(jobs) and "capacity" not in jobs     # 9 号不跑装机容量
+    assert {"imbalance", "gen_load", "price", "afrr", "weather", "enappsys", "energy", "mavir", "forecast", "full_sync"} <= set(jobs) and "capacity" not in jobs     # 9 号不跑装机容量
 
 
 def test_intervals_per_job():
@@ -140,6 +140,7 @@ def test_combined_follows_imbalance_enappsys_mavir_only_after_success(monkeypatc
 
 def test_new_jobs_scripts_and_dirs():
     assert [c[1] for c in P.JOBS["enappsys"]] == ["py/fetch/enappsys/fetch_enappsys_ida.py", "py/fetch/enappsys/fetch_enappsys_id3.py"]
+    assert [c[1:] for c in P.JOBS["energy"]] == [["py/fetch/enappsys/fetch_enappsys_energy.py"], ["py/fetch/enappsys/fetch_enappsys_energy.py", "--country", "RO"]]
     assert P.JOBS["mavir"] == [[P.PY, "py/fetch/mavir/fetch_mavir_imbalance.py"]]
     assert [c[1] for c in P.JOBS["combined"]] == ["py/build/build_hu_combined.py", "py/build/upload_prices_to_r2.py"]
     assert {"enappsys", "mavir", "combined", "market"} <= set(P.SYNC_SUBDIRS) and {"enappsys", "mavir"} <= set(P.PULL_SUBDIRS) and "combined" not in P.PULL_SUBDIRS
@@ -153,6 +154,7 @@ def test_enappsys_needs_credentials(monkeypatch):
     assert P.run_job("enappsys") is False and cmds == []              # 没配账号：跳过，不去抓
     monkeypatch.setenv("ENAPPSYS_USER", "u"); monkeypatch.setenv("ENAPPSYS_PASS", "p")
     assert P.run_job("enappsys") is True and len(cmds) == 2
+    assert P.run_job("energy") is True and cmds[-1] == "py/fetch/enappsys/fetch_enappsys_energy.py"
 
 
 def test_page_price_table_is_written_locally_and_synced_like_entsoe():

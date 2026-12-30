@@ -16,12 +16,12 @@
 // OPS_TOKENS 没配置时 /ops/ 一律拒绝，不影响其它页面。
 
 const PAGES = new Set([
-  "capacity", "capture-price", "generation-overview", "generation-type", "imbalance", "balancing-afrr-capacity",
+  "capacity", "capture-price", "generation-overview", "generation-type", "imbalance", "balancing-afrr-capacity", "energy-activation",
   "load", "price-intraday", "price-overview", "price-spread", "project",
 ]);
 const OPS_COOKIE = "ops_token";
 // 运营页面：对外地址 /ops/<name> → 文件 ops/ops-<name>.html。新增页面（如 capture-price）时把名字加进来即可。
-const OPS_PAGE_NAMES = new Set(["overview", "capture-price", "imbalance", "go", "id-curtailment", "strategy", "trade"]);
+const OPS_PAGE_NAMES = new Set(["overview", "capture-price", "imbalance", "go", "id-curtailment", "strategy", "trade", "victor"]);   // "trading" is only a redirect to /ops/trade
 const OPS_HOME = "/ops/overview";
 const MAX_AGE = 60 * 60 * 24 * 30;
 
@@ -465,6 +465,55 @@ function ustRangeFill(text, startKey, endKey, into) {
       if (i > 0 && row[2 + k] === null && f[i] !== undefined && f[i] !== "") row[2 + k] = Number(f[i]);
     });
   }
+}
+
+// ── /victor-range：Victor 场站（Inarcs 1/2，没有预测数据）。布达佩斯当地时间、区间起点，kWh per interval。
+// 列：Date, available_kwh, actual_kwh（远景 SITE.AvailablePW / GenActivePW，R2）；没有的值是 null。hourly 由 4 个 15min 相加（缺一不可）。
+const VICTOR_SITES = ["Inarcs 1", "Inarcs 2"];
+const VICTOR_MAX_DAYS = 62;
+
+async function handleVictorRange(url, env) {
+  const q = url.searchParams;
+  const site = q.get("site");
+  const start = q.get("start");
+  const end = q.get("end") || start;
+  const resolution = q.get("resolution") || "15min";
+  if (!VICTOR_SITES.includes(site)) return json({ error: `site must be one of ${VICTOR_SITES.join(" / ")}` }, 400);
+  if (!PROD_RESOLUTIONS.includes(resolution)) return json({ error: "resolution must be 15min or hourly" }, 400);
+  if (!DATE_RE.test(start || "") || !DATE_RE.test(end) || Number.isNaN(Date.parse(start)) || Number.isNaN(Date.parse(end)))
+    return json({ error: "start / end must be YYYY-MM-DD" }, 400);
+  if (end < start) return json({ error: "end must not be before start" }, 400);
+  if (daysBetween(start, end) + 1 > VICTOR_MAX_DAYS) return json({ error: `at most ${VICTOR_MAX_DAYS} days per request` }, 400);
+
+  const startKey = `${start} 00:00:00`;
+  const endKey = `${nextDay(end)} 00:00:00`;
+  const y0 = Math.max(FIRST_YEAR, Number(start.slice(0, 4)));
+  const y1 = Number(end.slice(0, 4));
+
+  const [available, actual] = await Promise.all(
+    [AVAIL_PREFIX, ACTUAL_PREFIX].map((p) => loadAvailable(env, y0, y1, site, startKey, endKey, resolution, p)));
+  const times = [...new Set([...available.keys(), ...actual.keys()])].sort();
+  if (!times.length) return json({ error: "No data for this site / period" }, 404);
+
+  return json({
+    site,
+    resolution,
+    unit: "kWh per interval",
+    timezone: "Europe/Budapest (local time, interval start)",
+    columns: ["Date", "available_kwh", "actual_kwh"],
+    rows: times.map((t) => [t, available.get(t) ?? null, actual.get(t) ?? null]),
+  });
+}
+
+// ── /company：项目公司信息（vcom 仓库 data/company/companies.json，含税号、账号，所以只放在私有仓库）。只返回所选项目的公司。
+const COMPANY_PROJECTS = ["tokaj", "victor"];
+async function handleCompany(url, env) {
+  const project = url.searchParams.get("project");
+  if (!COMPANY_PROJECTS.includes(project)) return json({ error: `project must be one of ${COMPANY_PROJECTS.join(" / ")}` }, 400);
+  const text = await loadFile(env, "data/company/companies.json");
+  if (text === null) return json({ error: "Company file not found" }, 404);
+  const all = JSON.parse(text.replace(/^\ufeff/, ""));
+  return json({ project, fields: all.fields, companies: all.projects[project] || [] });
 }
 
 // ── /axpo-deals：服务器上的 axpo-trader 把 Axpo 的成交按交割日写进 R2（UST 桶）axpo/deals/<日期>.json，这里读出来给 ops/trading ──
@@ -1170,6 +1219,27 @@ async function handleOps(request, env, url, path) {
     }
   }
 
+  if (path === "/ops/api/company") {
+    if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+    if (!env.GITHUB_TOKEN) return json({ error: "GITHUB_TOKEN is not configured" }, 500);
+    try {
+      return await handleCompany(url, env);
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
+    }
+  }
+
+  // Victor 场站页面：可发 / 实际功率
+  if (path === "/ops/api/victor-range") {
+    if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+    if (!env.UST) return json({ error: "R2 binding UST is not configured" }, 500);
+    try {
+      return await handleVictorRange(url, env);
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
+    }
+  }
+
   // 超短期预测：理论发电量来自 vcom 仓库（GITHUB_TOKEN），UST 视图来自 R2（绑定 UST）
   if (path === "/ops/api/ust") {
     if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
@@ -1269,6 +1339,7 @@ async function handleOps(request, env, url, path) {
   let file = null;
   if (clean === "/ops/nav.js") file = "/html/nav.js"; // 和主看板共用同一个导航脚本
   else if (clean === "/ops/trading-core.js" || clean === "/ops/trading-dark.css" || clean === "/ops/echarts.min.js") file = clean; // 交易平台（Trade / Strategy）共用的脚本、暗色样式和本地图表库（不依赖外部 CDN）
+  else if (clean === "/ops/company.js") file = "/html/company.js"; // Overview 页的公司信息弹窗
   else if (m && OPS_PAGE_NAMES.has(m[1])) file = "/ops/ops-" + m[1];
   if (!file) return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
   let res = await env.ASSETS.fetch(new Request(new URL(file, url), request));

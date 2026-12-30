@@ -102,7 +102,7 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
   <div class="chart-grid">
     <div class="chart-card">
       <div class="chart-card-header" style="margin-bottom:0;align-items:center;">
-        <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;"><h3>Site</h3><span class="live" title="Budapest local time"><i class="dot"></i><span id="clock"></span></span></div>
+        <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;"><h3>Site</h3><span class="live" title="Budapest local time"><i class="dot"></i><span id="clock"></span></span><button type="button" class="co-btn" id="coBtn" data-project="tokaj">&#9432; Company info</button></div>
         <div class="btn-group-inline" id="sites"></div>
       </div>
     </div>
@@ -472,5 +472,6 @@ setInterval(refreshLive, REFRESH_MS);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshLive(); });
 init();
 </script>
+<script src="/ops/company.js"></script>
 </body>
 </html>

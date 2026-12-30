@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+      
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Energy Activation – European Electricity Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+    <script src="nav.js"></script>
+    
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f0f2f5; padding: 20px; }
+        .container { max-width: 1600px; margin: 0 auto; background: white; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); overflow: hidden; }
+        .header { background: #2c3e50; color: white; padding: 20px 30px 0 30px; }
+        .header-top { padding-bottom: 16px; }
+        .header-top h1 { font-size: 24px; font-weight: 500; letter-spacing: 0.2px; }
+        .main-nav { display: flex; gap: 2px; margin-top: 4px; }
+        .main-nav-link {
+            display: inline-flex; align-items: center; gap: 7px;
+            padding: 10px 24px; font-size: 14px; font-weight: 600;
+            color: rgba(255,255,255,0.65); text-decoration: none;
+            border-radius: 6px 6px 0 0; background: rgba(255,255,255,0.06);
+            border: 1px solid transparent; border-bottom: none;
+            letter-spacing: 0.2px; transition: background 0.2s, color 0.2s, border-color 0.2s;
+            white-space: nowrap; position: relative; top: 1px;
+        }
+        .main-nav-link:hover { color: rgba(255,255,255,0.95); background: rgba(255,255,255,0.14); }
+        .main-nav-link.active { color: #2c3e50; background: #f8f9fa; border-color: #e6e9ed; border-bottom-color: #f8f9fa; }
+        .sub-nav { background: #f8f9fa; border-bottom: 2px solid #e6e9ed; padding: 0 30px; display: flex; }
+        .sub-nav-link {
+            display: inline-block; padding: 14px 22px; font-size: 14px; font-weight: 600;
+            color: #6c757d; text-decoration: none; border-bottom: 3px solid transparent;
+            margin-bottom: -2px; transition: color 0.2s, border-color 0.2s; white-space: nowrap;
+        }
+        .sub-nav-link:hover { color: #2c3e50; }
+        .sub-nav-link.active { color: #2c3e50; border-bottom-color: #2c3e50; }
+        .controls { padding: 20px 30px; display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; background: #fff; border-bottom: 1px solid #e6e9ed; }
+        .control-group { display: flex; flex-direction: column; gap: 6px; }
+        .control-group > label { font-size: 13px; font-weight: 600; color: #2c3e50; }
+        .country-static { height: 36px; padding: 0 12px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; font-family: inherit; background: #f8f9fa; color: #2c3e50; font-weight: 600; display: flex; align-items: center; }
+        .content-area { padding: 24px 30px 10px; }
+        .section-card { background: #fff; border-radius: 8px; border: 1px solid #e6e9ed; margin-bottom: 24px; overflow: hidden; }
+        .section-head { padding: 16px 20px 12px; border-bottom: 1px solid #e6e9ed; }
+        .section-head h2 { font-size: 18px; font-weight: 500; color: #2c3e50; border-left: 4px solid #2c3e50; padding-left: 12px; }
+        .section-head p { font-size: 12px; color: #868e96; margin-top: 6px; padding-left: 16px; }
+        .section-body { padding: 16px 20px; }
+        .heatmap-outer { overflow-x: auto; }
+        .three-year-hm { display: flex; gap: 20px; min-width: 600px; }
+        .year-hm-block { flex: 1; min-width: 0; }
+        .year-hm-title { text-align: center; font-size: 13px; font-weight: 700; margin-bottom: 6px; letter-spacing: 0.5px; color: #2c3e50; }
+        .hm-row { display: flex; align-items: center; }
+        .hm-ylabel { width: 30px; flex-shrink: 0; font-size: 9px; color: #868e96; text-align: right; padding-right: 5px; white-space: nowrap; line-height: 1; }
+        .hm-cells-row { display: grid; grid-template-columns: repeat(12, 1fr); gap: 0; flex: 1; }
+        .hm-cell { height: 16px; cursor: default; transition: outline 0.1s; display: flex; align-items: center; justify-content: center; font-size: 7px; font-weight: 700; color: rgba(0,0,0,0.65); overflow: hidden; }
+        .hm-cell:hover { outline: 2px solid rgba(44,62,80,0.7); z-index: 5; position: relative; }
+        .hm-month-header { display: flex; margin-bottom: 3px; }
+        .hm-month-spacer { width: 30px; flex-shrink: 0; }
+        .hm-month-labels { display: grid; grid-template-columns: repeat(12, 1fr); flex: 1; }
+        .hm-month-label { font-size: 9px; color: #495057; font-weight: 600; text-align: center; }
+        .hm-year-legend { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 10px; color: #6c757d; padding-left: 30px; }
+        .hm-legend-bar { flex: 1; height: 7px; border-radius: 4px; }
+        .hm-legend-val { white-space: nowrap; font-size: 10px; color: #495057; }
+        .hm-tooltip { position: fixed; background: rgba(44,62,80,0.93); color: white; padding: 6px 11px; border-radius: 6px; font-size: 12px; pointer-events: none; z-index: 9999; display: none; white-space: nowrap; box-shadow: 0 3px 10px rgba(0,0,0,0.25); }
+        .spinner-wrap { display: none; justify-content: center; align-items: center; padding: 36px; gap: 12px; color: #6c757d; font-size: 13px; }
+        .spinner-wrap.show { display: flex; }
+        .spinner { width: 24px; height: 24px; border: 3px solid #dee2e6; border-top-color: #5a8fc2; border-radius: 50%; animation: spin 0.8s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .no-data { text-align: center; padding: 40px 20px; }
+        .no-data .nd-icon { font-size: 36px; margin-bottom: 8px; }
+        .no-data p { font-size: 13px; color: #6c757d; }
+        .kpi-grid { display: grid; grid-template-columns: repeat(3, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
+        .kpi { border: 1px solid #e6e9ed; border-radius: 8px; padding: 10px 12px; background: #fafbfc; }
+        .kpi-label { font-size: 12px; color: #6c757d; }
+        .kpi-value { font-size: 20px; color: #2c3e50; font-weight: 700; margin-top: 2px; }
+        .uplift-controls { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; margin-bottom: 16px; padding: 12px 16px; background: #f8f9fa; border-radius: 8px; border: 1px solid #e6e9ed; }
+        .uplift-ctrl-group { display: flex; flex-direction: column; gap: 5px; }
+        .uplift-ctrl-group label { font-size: 12px; font-weight: 600; color: #2c3e50; }
+        .uplift-ctrl-group select { height: 32px; padding: 0 10px; border: 1px solid #ccc; border-radius: 6px; font-size: 13px; font-family: inherit; background: #fff; color: #2c3e50; cursor: pointer; }
+        .ctrl-divider { width: 1px; background: #dee2e6; align-self: stretch; margin: 0 4px; }
+        .chart-wrap { border: 1px solid #e6e9ed; border-radius: 8px; padding: 10px; margin-bottom: 12px; }
+        .chart-title { font-size: 13px; color: #2c3e50; font-weight: 700; margin-bottom: 8px; }
+        .chart-note { font-size: 11px; color: #868e96; margin-top: 6px; }
+        .chart-legend { display: flex; gap: 16px; margin-bottom: 8px; align-items: center; }
+        .legend-item { display: flex; align-items: center; gap: 5px; font-size: 12px; color: #495057; }
+        .legend-swatch { width: 14px; height: 14px; border-radius: 3px; flex-shrink: 0; }
+        .info { padding: 12px 30px 20px; font-size: 13px; color: #6c757d; text-align: center; border-top: 1px solid #e6e9ed; margin-top: 10px; }
+        .info a { color: #5a8fc2; text-decoration: none; }
+        .info a:hover { text-decoration: underline; }
+        .strategy-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+        .stag { display: inline-block; padding: 4px 10px; border-radius: 20px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+        .stag-charge { background: #e8f4fd; color: #1a6fa0; border: 1px solid #b3d9f5; }
+        .stag-da     { background: #e8f0f8; color: #2c5f8a; border: 1px solid #9fbfd8; }
+        .stag-id3    { background: #fdf0eb; color: #b94a24; border: 1px solid #f5c4b0; }
+        /* ▼ ADDED: Export button styles (matches price-spread.html) */
+        .export-btn {
+            display: inline-flex; align-items: center; gap: 6px;
+            padding: 7px 14px; font-size: 12px; font-weight: 600;
+            color: #2c3e50; background: #fff;
+            border: 1px solid #ced4da; border-radius: 6px;
+            cursor: pointer; white-space: nowrap;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            transition: background 0.15s, border-color 0.15s;
+        }
+        .export-btn:hover { background: #f0f4f8; border-color: #5a8fc2; }
+        .export-btn:active { background: #e6ecf2; }
+        .ida-controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+        .ida-controls label { font-size: 13px; font-weight: 600; color: #2c3e50; white-space: nowrap; }
+        .ida-select { font-family: inherit; height: 36px; padding: 0 12px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; cursor: pointer; background: white; }
+        .ida-select:focus { outline: none; border-color: #2c3e50; }
+        .btn-group-inline { display: flex; border: 1px solid #ccc; border-radius: 6px; overflow: hidden; }
+        .btn-group-inline button { font-family: inherit; height: 36px; padding: 0 14px; background: white; border: none; border-right: 1px solid #ccc; font-size: 13px; font-weight: 500; color: #6c757d; cursor: pointer; transition: all 0.15s; }
+        .btn-group-inline button:last-child { border-right: none; }
+        .btn-group-inline button:hover { background: #f0f2f5; color: #2c3e50; }
+        .btn-group-inline button.active { background: #2c3e50; color: white; }
+        @media (max-width: 900px) { .kpi-grid { grid-template-columns: 1fr; } }
+        @media (max-width: 800px) { .content-area { padding: 14px; } .header { padding: 16px 16px 0 16px; } .sub-nav { padding: 0 10px; overflow-x: auto; } .controls { padding: 14px; } .three-year-hm { flex-direction: column; } }
+    </style>
+<style id="fullscreen-override">
+/* full-bleed layout: no outer gaps, no max-width */
+html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
+.container { max-width: none !important; width: 100% !important; margin: 0 !important; border-radius: 0 !important; box-shadow: none !important; min-height: 100vh; }
+</style>
+</head>
+<body>
+<div class="container">
+    <div class="sub-nav">
+        <a class="sub-nav-link" href="imbalance">Imbalance Prices</a>
+        <a class="sub-nav-link" href="balancing-afrr-capacity">aFRR Capacity</a>
+        <a class="sub-nav-link active" href="energy-activation">Energy Activation</a>
+    </div>
+
+    <div class="controls">
+        <div class="control-group">
+            <label>🌍 Country</label>
+            <select class="ida-select" id="enCountry">
+                <option value="HU" selected>HU</option>
+                <option value="RO">RO</option>
+            </select>
+        </div>
+    </div>
+
+    <div class="content-area">
+        <div class="section-card">
+            <div class="section-head" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+                <div>
+                    <h2>Balancing Energy Activation – Volume &amp; Price</h2>
+                    <p>Bars = activated energy (MWh, left axis) &nbsp;|&nbsp; Lines = volume-weighted activation price (€/MWh, right axis)</p>
+                </div>
+                <button class="export-btn" onclick="exportEnergyCSV()"> Export CSV</button>
+            </div>
+            <div class="section-body">
+                <div class="ida-controls" style="margin-bottom:14px">
+                    <label>Year</label>
+                    <select class="ida-select" id="enYear"></select>
+                    <label>Direction</label>
+                    <div class="btn-group-inline" id="enDir">
+                        <button class="active" data-dir="up">Up</button>
+                        <button data-dir="down">Down</button>
+                    </div>
+                    <label>Frequency</label>
+                    <div class="btn-group-inline" id="enFreq">
+                        <button class="active" data-freq="15min">15min</button>
+                        <button data-freq="hourly">Hourly</button>
+                        <button data-freq="daily">Daily</button>
+                        <button data-freq="weekly">Weekly</button>
+                        <button data-freq="monthly">Monthly</button>
+                    </div>
+                    <label>Product</label>
+                    <div class="btn-group-inline" id="enProd">
+                        <button class="active" data-prod="both">aFRR + mFRR</button>
+                        <button data-prod="0">aFRR</button>
+                        <button data-prod="1">mFRR</button>
+                    </div>
+                </div>
+                <div class="spinner-wrap show" id="enSpinner"><div class="spinner"></div> Loading data…</div>
+                <div class="no-data" id="enNoData" style="display:none"><p>No energy activation data for this selection.</p></div>
+                <div id="enChart" style="width:100%; height:460px;"></div>
+                <div class="chart-note">Direction Down: volumes are published as negative MW and shown as magnitude. HU: aFRR from 2026-10 is PICASSO (CBMP price and PICASSO volume are stored in the same aFRR columns as before); RO is not in PICASSO. Price 0 with no volume = nothing activated (left blank). Period price = volume-weighted over the activated 15-min points; where volume is missing (aFRR / mFRR volume after Sep–Oct 2026 is not delivered yet) the price is the simple mean of the non-zero prices. Time = CET/CEST (start of the 15 min); on the clock-change day the repeated 02:00 hour is aggregated together.</div>
+            </div>
+        </div>
+
+        <div class="section-card">
+            <div class="section-head" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+                <div>
+                    <h2>Energy Activation Heatmap (H01–H24)</h2>
+                    <p>Top = volume-weighted activation price (€/MWh) &nbsp;|&nbsp; Bottom = average activated volume (MW) &nbsp;|&nbsp; Hour of day × month</p>
+                </div>
+                <button class="export-btn" onclick="exportHeatmapCSV()"> Export CSV</button>
+            </div>
+            <div class="section-body">
+                <div class="ida-controls" style="margin-bottom:14px">
+                    <label>Direction</label>
+                    <div class="btn-group-inline" id="hmDir">
+                        <button class="active" data-dir="up">Up</button>
+                        <button data-dir="down">Down</button>
+                    </div>
+                    <label>Product</label>
+                    <div class="btn-group-inline" id="hmProd">
+                        <button class="active" data-prod="0">aFRR</button>
+                        <button data-prod="1">mFRR</button>
+                    </div>
+                    <div class="btn-group-inline" id="hmFreq">
+                        <button data-freq="week">Week</button>
+                        <button class="active" data-freq="month">Month</button>
+                    </div>
+                    <label id="hmYearLbl" style="display:none">Year</label>
+                    <select class="ida-select" id="hmYear" style="display:none"></select>
+                </div>
+                <div class="spinner-wrap show" id="hmSpinner"><div class="spinner"></div> Loading data…</div>
+                <div id="hmContent"></div>
+                <div class="no-data" id="hmNoData" style="display:none"><p>No energy activation data.</p></div>
+                <div class="chart-note">Price = activation price weighted by activated volume over the 15-min points in the cell. Volume = mean activated MW over the 15-min points that have a volume (zero = nothing activated). Empty where there is no data.</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="info">
+        Data source: <a href="https://www.montelnews.com/" target="_blank">Montel EnAppSys</a> (balancing energy activation, aFRR / mFRR; HU aFRR via PICASSO from 2026-10, RO prices in EUR) &nbsp;|&nbsp; Volume: MW / MWh &nbsp;|&nbsp; Price: €/MWh &nbsp;|&nbsp; Author: Hanyu Jian
+    </div>
+</div>
+
+<div class="hm-tooltip" id="hmTooltip"></div>
+
+<script>
+const PRODS = ['aFRR', 'mFRR'];
+const PRICE_COLORS = ['#457b9d', '#e76f51'];
+const VOL_COLORS   = ['#b8c4d0', '#e9b9a8'];
+const QH_H = 0.25;                                  // hours per 15-min point
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const DIRS = ['up', 'down'];
+const ROWS = {};   // country -> rows;                                    // [{date, ts, p:{up:[a,m],down:[a,m]}, v:{...}}]  v = magnitude (MW)
+let enChart = null, lastSeries = null, hmCache = null;
+
+/* Heatmap frequency: Month = 12 columns, three years side by side; Week = 54 columns (week 1 holds Jan 1, weeks start on Monday), one selectable year */
+const hmFreq = () => document.querySelector('#hmFreq button.active').dataset.freq;
+function weekOf(date) {
+    const y = +date.slice(0, 4), d = Date.UTC(y, +date.slice(5, 7) - 1, +date.slice(8, 10)), jan1 = Date.UTC(y, 0, 1);
+    return Math.floor(((d - jan1) / 864e5 + (new Date(jan1).getUTCDay() + 6) % 7) / 7);
+}
+function hmCols(freq) {
+    return freq === 'week'
+        ? { n: 54, labels: Array.from({ length: 54 }, (_, i) => String(i + 1)), colFn: r => weekOf(r.date), tag: 'W' }
+        : { n: 12, labels: MONTHS, colFn: r => +r.date.slice(5, 7) - 1, tag: '' };
+}
+function fillHmYears(years, preferCurrent) {
+    const sel = document.getElementById('hmYear');
+    if (sel.options.length) return;
+    sel.innerHTML = years.map(y => `<option value="${y}">${y}</option>`).join('');
+    const cur = String(new Date().getFullYear());
+    sel.value = years.map(String).includes(cur) ? cur : String(years[years.length - 1]);
+}
+function syncHmYearUI() {
+    const week = hmFreq() === 'week';
+    document.getElementById('hmYear').style.display = week ? '' : 'none';
+    document.getElementById('hmYearLbl').style.display = week ? '' : 'none';
+}
+
+
+function downloadCSV(filename, csvString) {
+    const blob = new Blob(['\ufeff' + csvString], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+}
+function csvEscape(v) { if (v === null || v === undefined) return ''; const s = String(v); return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
+function toCSV(rows) { return rows.map(r => r.map(csvEscape).join(',')).join('\r\n'); }
+
+/* ---------------- data ---------------- */
+const enCountry = () => document.getElementById('enCountry').value;
+async function loadRows(country = enCountry()) {
+    if (ROWS[country]) return ROWS[country];
+    const years = Array.from({ length: new Date().getFullYear() - 2023 }, (_, i) => 2024 + i);
+    const texts = await Promise.all(years.map(y =>
+        fetch(`/r2/enappsys/ENERGY/${country}_${y}.csv`).then(r => r.ok ? r.text() : null).catch(() => null)));
+    const f = x => { if (x === undefined || x === '') return null; const n = parseFloat(x); return isNaN(n) ? null : n; };
+    const rows = [];
+    texts.filter(Boolean).forEach(t => {
+        const lines = t.trim().split(/\r?\n/);
+        const head = lines[0].split(',').map(h => h.trim().toUpperCase());
+        const col = name => head.findIndex(h => h.startsWith(name + ' ('));
+        const idx = { p: {}, v: {} };
+        DIRS.forEach(d => {
+            const D = d.toUpperCase();
+            idx.p[d] = ['AFRR', 'MFRR'].map(P => col(`${P} ACTIVATED PRICE (${D})`));
+            idx.v[d] = ['AFRR', 'MFRR'].map(P => col(`${P} (${D})`));
+        });
+        for (let i = 1; i < lines.length; i++) {
+            const c = lines[i].split(',');
+            if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(c[0])) continue;
+            const date = c[0].slice(0, 10);
+            const r = { date, ts: date + ' ' + c[0].slice(11, 16), p: {}, v: {} };
+            DIRS.forEach(d => {
+                r.p[d] = idx.p[d].map(k => k < 0 ? null : f(c[k]));
+                r.v[d] = idx.v[d].map(k => { const x = k < 0 ? null : f(c[k]); return x === null ? null : Math.abs(x); });
+            });
+            rows.push(r);
+        }
+    });
+    rows.sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0);   // stable: keeps the two 02:xx passes in order
+    return (ROWS[country] = rows);
+}
+
+/* one accumulator per product: energy, volume-weighted price, fallback simple price */
+const newAcc = () => ({ e: 0, ne: 0, pw: 0, w: 0, ps: 0, pn: 0, act: 0 });
+function addPoint(a, p, v) {
+    if (v !== null) { a.e += v * QH_H; a.ne++; if (v > 0) a.act++; }
+    if (p !== null && v !== null && v > 0) { a.pw += p * v; a.w += v; }
+    else if (p !== null && v === null && p > 0) { a.ps += p; a.pn++; }
+}
+const accPrice = a => a.w > 0 ? a.pw / a.w : (a.pn > 0 ? a.ps / a.pn : null);
+const accEnergy = a => a.ne > 0 ? a.e : null;
+
+function periodKey(r, freq) {
+    if (freq === '15min') return r.ts;
+    if (freq === 'hourly') return r.ts.slice(0, 13) + ':00';
+    if (freq === 'monthly') return r.date.slice(0, 7);
+    if (freq === 'weekly') {
+        const d = new Date(r.date + 'T00:00:00Z');
+        d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7);   // Monday = week start
+        return d.toISOString().slice(0, 10);
+    }
+    return r.date;
+}
+const enDir  = () => document.querySelector('#enDir button.active').dataset.dir;
+const enFreq = () => document.querySelector('#enFreq button.active').dataset.freq;
+const enProdSel = () => { const v = document.querySelector('#enProd button.active').dataset.prod; return v === 'both' ? [0, 1] : [+v]; };
+const r2 = (x, d) => x === null ? null : +x.toFixed(d);
+
+/* ---------------- main chart ---------------- */
+async function renderEnergy() {
+    const sp = document.getElementById('enSpinner');
+    const country = enCountry();
+    const rows = await loadRows(country);
+    if (country !== enCountry()) return;   // country changed while loading
+    sp.classList.remove('show');
+    const yearSel = document.getElementById('enYear');
+    const year = yearSel.value, dir = enDir(), freq = enFreq(), sel = enProdSel();
+
+    const acc = new Map();
+    rows.forEach(r => {
+        if (r.date.slice(0, 4) !== year) return;
+        const k = periodKey(r, freq);
+        let a = acc.get(k);
+        if (!a) { a = [newAcc(), newAcc()]; acc.set(k, a); }
+        for (let j = 0; j < 2; j++) addPoint(a[j], r.p[dir][j], r.v[dir][j]);
+    });
+    const keys = [...acc.keys()].sort();
+    const price = [0, 1].map(j => keys.map(k => r2(accPrice(acc.get(k)[j]), 2)));
+    const energy = [0, 1].map(j => keys.map(k => r2(accEnergy(acc.get(k)[j]), 1)));
+    lastSeries = { keys, price, energy, freq, year, dir, sel };
+    document.getElementById('enNoData').style.display = keys.length ? 'none' : 'block';
+
+    let zoomStart = 0;
+    if ((freq === '15min' || freq === 'hourly') && keys.length) {
+        const last = new Date(keys[keys.length - 1].slice(0, 10) + 'T00:00:00Z');
+        last.setUTCMonth(last.getUTCMonth() - 1);
+        const cut = last.toISOString().slice(0, 10);
+        zoomStart = Math.max(0, keys.findIndex(k => k >= cut));
+    }
+    if (!enChart) { enChart = echarts.init(document.getElementById('enChart')); window.addEventListener('resize', () => enChart.resize()); }
+    const series = [];
+    sel.forEach(j => series.push({ name: PRODS[j] + ' Energy', type: 'bar', yAxisIndex: 0, data: energy[j],
+        stack: 'vol', itemStyle: { color: VOL_COLORS[j] }, barMaxWidth: 14, z: 1 }));
+    sel.forEach(j => series.push({ name: PRODS[j] + ' Price', type: 'line', yAxisIndex: 1, data: price[j],
+        symbol: 'circle', symbolSize: 4, showSymbol: keys.length < 60, connectNulls: false,
+        lineStyle: { width: 1.5, color: PRICE_COLORS[j] }, itemStyle: { color: PRICE_COLORS[j] }, z: 3 }));
+    enChart.setOption({
+        animation: false,
+        grid: { left: 64, right: 64, top: 46, bottom: 72 },
+        legend: { top: 4, data: series.map(s => s.name) },
+        tooltip: { trigger: 'axis', axisPointer: { type: 'cross' }, valueFormatter: v => v === null || v === undefined ? '-' : v },
+        xAxis: { type: 'category', data: keys, boundaryGap: true, axisLabel: { color: '#6c757d' } },
+        yAxis: [
+            { type: 'value', name: 'Energy (MWh)', nameTextStyle: { color: '#6c757d' }, axisLabel: { color: '#6c757d' }, splitLine: { lineStyle: { color: '#eef0f2' } } },
+            { type: 'value', name: 'Price (EUR/MWh)', nameTextStyle: { color: '#6c757d' }, axisLabel: { color: '#6c757d' }, splitLine: { show: false } }
+        ],
+        dataZoom: [{ type: 'inside', startValue: zoomStart }, { type: 'slider', height: 20, bottom: 12, startValue: zoomStart }],
+        series
+    }, true);
+}
+
+function exportEnergyCSV() {
+    const d = lastSeries;
+    if (!d || !d.keys.length) { alert('No data loaded yet.'); return; }
+    const head = [{ '15min': 'Time', hourly: 'Hour', daily: 'Date', weekly: 'Week start', monthly: 'Month' }[d.freq]];
+    d.sel.forEach(j => head.push(`${PRODS[j]} Price (EUR/MWh)`, `${PRODS[j]} Energy (MWh)`));
+    const rows = [head];
+    d.keys.forEach((k, i) => { const r = [k]; d.sel.forEach(j => r.push(d.price[j][i] ?? '', d.energy[j][i] ?? '')); rows.push(r); });
+    downloadCSV(`energy_activation_${d.dir}_${enCountry()}_${d.year}_${d.freq}_${d.sel.length === 2 ? 'afrr_mfrr' : PRODS[d.sel[0]].toLowerCase()}.csv`, toCSV(rows));
+}
+
+/* ---------------- heatmap: hour of day x month ---------------- */
+function buildHeatmap(rows, dir, prod, cols, years) {
+    const price = {}, vol = {};
+    years.forEach(y => {
+        const cells = Array.from({ length: 24 }, () => Array.from({ length: cols.n }, () => newAcc()));
+        rows.forEach(r => { if (+r.date.slice(0, 4) === y) addPoint(cells[+r.ts.slice(11, 13)][cols.colFn(r)], r.p[dir][prod], r.v[dir][prod]); });
+        price[y] = cells.map(row => row.map(a => accPrice(a)));
+        vol[y] = cells.map(row => row.map(a => a.ne ? a.e / QH_H / a.ne : null));      // mean MW
+    });
+    return { years, price, vol };
+}
+
+function priceColor(v, mn, mx, mid) {
+    if (!isFinite(mn) || !isFinite(mx) || mx === mn) return 'rgb(255,255,255)';
+    const stops = [[0,[44,123,182]],[0.25,[171,217,233]],[0.5,[255,255,191]],[0.75,[253,174,97]],[1,[215,25,28]]];
+    const t = v <= mid ? 0.5 * Math.max(0, Math.min(1, (v - mn) / (mid - mn || 1))) : 0.5 + 0.5 * Math.max(0, Math.min(1, (v - mid) / (mx - mid || 1)));
+    let i = 0; while (i < stops.length - 2 && t > stops[i + 1][0]) i++;
+    const [t0, c0] = stops[i], [t1, c1] = stops[i + 1];
+    const f = t1 === t0 ? 0 : (t - t0) / (t1 - t0);
+    return `rgb(${Math.round(c0[0] + f * (c1[0] - c0[0]))},${Math.round(c0[1] + f * (c1[1] - c0[1]))},${Math.round(c0[2] + f * (c1[2] - c0[2]))})`;
+}
+
+function renderHmRow(host, title, years, cols, data, unit, digits) {
+    const tooltip = document.getElementById('hmTooltip');
+    const head = document.createElement('div');
+    head.className = 'chart-title'; head.style.margin = '6px 0 8px'; head.textContent = `${title} (${unit})`;
+    host.appendChild(head);
+    const threeYear = document.createElement('div'); threeYear.className = 'three-year-hm';
+    years.forEach(yr => {
+        const avg = data[yr];
+        let ymn = Infinity, ymx = -Infinity; const yVals = [];
+        avg.forEach(row => row.forEach(v => { if (v !== null && isFinite(v)) { ymn = Math.min(ymn, v); ymx = Math.max(ymx, v); yVals.push(v); } }));
+        const hasData = yVals.length > 0;
+        yVals.sort((a, b) => a - b);
+        const ymid = yVals[Math.floor(yVals.length / 2)];
+        const block = document.createElement('div'); block.className = 'year-hm-block';
+        if (cols.n > 12) block.style.minWidth = '1250px';
+        block.appendChild(Object.assign(document.createElement('div'), { className: 'year-hm-title', textContent: String(yr) }));
+        const mh = document.createElement('div'); mh.className = 'hm-month-header';
+        mh.appendChild(Object.assign(document.createElement('div'), { className: 'hm-month-spacer' }));
+        const ml = document.createElement('div'); ml.className = 'hm-month-labels';
+        if (cols.n > 12) ml.style.gridTemplateColumns = `repeat(${cols.n}, 1fr)`;
+        cols.labels.forEach(mo => ml.appendChild(Object.assign(document.createElement('div'), { className: 'hm-month-label', textContent: mo })));
+        mh.appendChild(ml); block.appendChild(mh);
+        for (let h = 0; h < 24; h++) {
+            const row = document.createElement('div'); row.className = 'hm-row';
+            row.appendChild(Object.assign(document.createElement('div'), { className: 'hm-ylabel', textContent: `H${String(h + 1).padStart(2, '0')}` }));
+            const cells = document.createElement('div'); cells.className = 'hm-cells-row';
+            if (cols.n > 12) cells.style.gridTemplateColumns = `repeat(${cols.n}, 1fr)`;
+            for (let mo = 0; mo < cols.n; mo++) {
+                const cell = document.createElement('div'); cell.className = 'hm-cell';
+                if (cols.n > 12) cell.style.fontSize = '6px';
+                const v = avg[h][mo];
+                const dash = v === null || Number.isNaN(v);   // no data -> '-', drawn like a 0 value
+                cell.style.background = priceColor(dash ? 0 : v, ymn, ymx, ymid);
+                cell.textContent = dash ? '-' : v.toFixed(digits);
+                cell.dataset.tip = `${yr} · ${cols.tag}${cols.labels[mo]} · H${String(h + 1).padStart(2, '0')} · ${dash ? '-' : v.toFixed(2) + ' ' + unit}`;
+                cells.appendChild(cell);
+            }
+            cells.addEventListener('mousemove', e => {
+                const cell = e.target.closest('.hm-cell');
+                if (!cell) { tooltip.style.display = 'none'; return; }
+                tooltip.style.display = 'block';
+                tooltip.style.left = (e.clientX + 14) + 'px'; tooltip.style.top = (e.clientY + 14) + 'px';
+                const p = cell.dataset.tip.split(' · ');
+                tooltip.innerHTML = `<b>${p[0]}</b> · ${p[1]} · ${p[2]}&nbsp;&nbsp;<span style="color:#f1c40f">${p[3]}</span>`;
+            });
+            cells.addEventListener('mouseleave', () => { tooltip.style.display = 'none'; });
+            row.appendChild(cells); block.appendChild(row);
+        }
+        const legend = document.createElement('div'); legend.className = 'hm-year-legend';
+        if (hasData) {
+            legend.appendChild(Object.assign(document.createElement('span'), { className: 'hm-legend-val', textContent: ymn.toFixed(digits) }));
+            const bar = document.createElement('div'); bar.className = 'hm-legend-bar';
+            bar.style.background = 'linear-gradient(to right,rgb(44,123,182),rgb(171,217,233),rgb(255,255,191),rgb(253,174,97),rgb(215,25,28))';
+            legend.appendChild(bar);
+            legend.appendChild(Object.assign(document.createElement('span'), { className: 'hm-legend-val', textContent: ymx.toFixed(digits) + ' ' + unit }));
+        } else { legend.textContent = 'No data'; legend.style.color = '#ced4da'; }
+        block.appendChild(legend); threeYear.appendChild(block);
+    });
+    const outer = document.createElement('div'); outer.className = 'heatmap-outer'; outer.appendChild(threeYear);
+    host.appendChild(outer);
+}
+
+async function renderHeatmaps() {
+    const dir = document.querySelector('#hmDir button.active').dataset.dir;
+    const prod = +document.querySelector('#hmProd button.active').dataset.prod;
+    const spinner = document.getElementById('hmSpinner'), host = document.getElementById('hmContent');
+    spinner.classList.add('show'); host.innerHTML = '';
+    document.getElementById('hmNoData').style.display = 'none';
+    const country = enCountry();
+    const rows = await loadRows(country);
+    if (country !== enCountry()) return;
+    spinner.classList.remove('show');
+    if (!rows.length) { hmCache = null; document.getElementById('hmNoData').style.display = 'block'; return; }
+    syncHmYearUI();
+    const freq = hmFreq(), cols = hmCols(freq);
+    const allYears = [...new Set(rows.map(r => +r.date.slice(0, 4)))].sort();
+    const years = freq === 'week' ? [+document.getElementById('hmYear').value] : allYears;
+    const hm = buildHeatmap(rows, dir, prod, cols, years);
+    hmCache = { dir, prod, freq, cols, ...hm };
+    renderHmRow(host, `Activation price – ${PRODS[prod]} ${dir}`, years, cols, hm.price, '€/MWh', 0);
+    const gap = document.createElement('div'); gap.style.height = '22px'; host.appendChild(gap);
+    renderHmRow(host, `Average activated volume – ${PRODS[prod]} ${dir}`, years, cols, hm.vol, 'MW', 1);
+}
+
+function exportHeatmapCSV() {
+    if (!hmCache) { alert('No data loaded yet.'); return; }
+    const out = [['Direction', 'Metric', 'Year', 'Hour', ...hmCache.cols.labels.map(l => hmCache.cols.tag + l)]];
+    const P = PRODS[hmCache.prod];
+    [[`${P} Price (EUR/MWh)`, hmCache.price], [`${P} Volume (MW)`, hmCache.vol]].forEach(([name, data]) => {
+        hmCache.years.forEach(y => {
+            for (let h = 0; h < 24; h++)
+                out.push([hmCache.dir, name, y, `H${String(h + 1).padStart(2, '0')}`, ...hmCache.cols.labels.map((_, mo) => data[y][h][mo] === null ? '' : data[y][h][mo].toFixed(2))]);
+        });
+    });
+    downloadCSV(`energy_activation_heatmap_${hmCache.freq}_${hmCache.dir}_${P.toLowerCase()}_${enCountry()}${hmCache.freq === 'week' ? '_' + hmCache.years[0] : ''}.csv`, toCSV(out));
+}
+
+/* ---------------- wiring ---------------- */
+window.addEventListener('DOMContentLoaded', () => {
+    const fail = e => { console.error('Energy activation load failed:', e.message);
+        ['enSpinner', 'hmSpinner'].forEach(id => document.getElementById(id).classList.remove('show'));
+        document.getElementById('enNoData').style.display = 'block'; document.getElementById('hmNoData').style.display = 'block'; };
+    const rerender = () => renderEnergy().catch(fail);
+    document.getElementById('enYear').addEventListener('change', rerender);
+    [['enDir', rerender], ['enFreq', rerender], ['enProd', rerender], ['hmDir', () => renderHeatmaps().catch(fail)], ['hmProd', () => renderHeatmaps().catch(fail)], ['hmFreq', () => renderHeatmaps().catch(fail)]]
+        .forEach(([g, fn]) => document.querySelectorAll('#' + g + ' button').forEach(b => b.addEventListener('click', () => {
+            document.querySelectorAll('#' + g + ' button').forEach(x => x.classList.remove('active'));
+            b.classList.add('active');
+            fn();
+        })));
+    document.getElementById('hmYear').addEventListener('change', () => renderHeatmaps().catch(fail));
+    const init = () => {
+        document.getElementById('enSpinner').classList.add('show');
+        document.getElementById('hmSpinner').classList.add('show');
+        document.getElementById('hmYear').innerHTML = '';
+        loadRows().then(rows => {
+            const years = [...new Set(rows.map(r => r.date.slice(0, 4)))].sort();
+            const sel = document.getElementById('enYear');
+            sel.innerHTML = years.map(y => `<option value="${y}">${y}</option>`).join('');
+            if (years.length) sel.value = years[years.length - 1];
+            fillHmYears(years.map(Number));
+            rerender();
+            renderHeatmaps().catch(fail);
+        }).catch(fail);
+    };
+    document.getElementById('enCountry').addEventListener('change', init);
+    init();
+});
+</script>
+</body>
+</html>

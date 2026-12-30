@@ -28,7 +28,7 @@
     { label: 'Load',               href: 'load' },
     { label: 'Generation',         href: 'generation-overview', match: ['generation-overview', 'generation-type'] },
     { label: 'Installed Capacity', href: 'capacity' },
-    { label: 'Balancing',          href: 'imbalance', match: ['imbalance', 'balancing-afrr-capacity'] }
+    { label: 'Balancing',          href: 'imbalance', match: ['imbalance', 'balancing-afrr-capacity', 'energy-activation'] }
   ];
 
   /* ── 2. Disclaimer text ─────────────────────────────────────────────── */
@@ -117,15 +117,16 @@
   const pageName = p => (String(p).split(/[?#]/)[0].replace(/\/+$/, '').split('/').pop() || '').replace(/\.html$/, '');
   const currentPage = pageName(window.location.pathname);
 
-  // /ops/… 运营页面：一级导航换成 TOKAJ（和主看板的标签分开）；以后有别的运营项目在这里加
+  // /ops/… 运营页面：一级导航换成运营项目 TOKAJ / VICTOR（和主看板的标签分开）；以后有别的运营项目在这里加
   const inOps = /^\/ops(\/|$)/i.test(window.location.pathname);
   const OPS_NAV_ITEMS = [
     { label: 'TOKAJ', href: '/ops/overview' },
+    { label: 'VICTOR', href: '/ops/victor' },
   ];
   const navItems = inOps ? OPS_NAV_ITEMS : NAV_ITEMS;
 
   function isActive(item) {
-    if (inOps) return true;   // 目前运营区只有 TOKAJ 一项，永远高亮
+    if (inOps) return (currentPage === 'victor') === (item.label === 'VICTOR');   // TOKAJ 有多个子页面，除 victor 外都算它
     return (item.match || [item.href]).some(h => pageName(h) === currentPage);
   }
 
@@ -267,7 +268,8 @@
     'capacity':         { year: 'mapYearSel', from: 'startSel', to: 'endSel' },
     'imbalance':        { countries: 'countryCheckboxes', freq: 'freqGroup1', weekday: 'cbWeekday', weekend: 'cbWeekend', hfrom: 'hourStart', hto: 'hourEnd',
                           compare: 'compareCountrySelect', a85min: 'a85PriceMin', a85max: 'a85PriceMax', boxmin: 'boxplotPriceMin', boxmax: 'boxplotPriceMax' },
-    'balancing-afrr-capacity': { country: 'afrrCountry', year: 'afrrYear', dir: 'afrrDir', freq: 'afrrFreq', thr: 'afrrSel', hmdir: 'hmDir', hmprod: 'hmProd' }
+    'balancing-afrr-capacity': { country: 'afrrCountry', year: 'afrrYear', dir: 'afrrDir', freq: 'afrrFreq', thr: 'afrrSel', hmdir: 'hmDir', hmprod: 'hmProd', hmfreq: 'hmFreq', hmyear: 'hmYear' },
+    'energy-activation': { country: 'enCountry', year: 'enYear', dir: 'enDir', freq: 'enFreq', prod: 'enProd', hmdir: 'hmDir', hmprod: 'hmProd', hmfreq: 'hmFreq', hmyear: 'hmYear' }
   };
   const page = location.pathname.split('/').pop().replace(/\.html$/, '');
   const MAP = PAGE_PARAMS[page];

@@ -94,12 +94,17 @@ function loadTrend(t) {                                               // at most
   fetchTrend(t).then(v => { trend[t] = v; }, () => { trend[t] = trend[t] || { at: Date.now(), vol: [], pv: [] }; trend[t].at = Date.now(); })
     .finally(() => { trendBusy[t] = false; if (pick === t) paintDetail(); });
 }
-// HUPX VWAP of the 60 minutes before the wall-clock time tauMs (only the buckets that are complete by then); null when nothing traded
+// HUPX VWAP of the 60 minutes before the wall-clock time tauMs, from the 5-minute buckets: a bucket that is only partly inside the window counts pro rata, and the newest
+// (not yet finished) bucket is not in the data, so the window ends at the last finished bucket (at most 5 minutes before tauMs). null when nothing traded
 function hupxRef(tr, startMs, tauMs, spanMin = 60) {
   if (!tr || !tr.vol.length) return null;
-  const j0 = Math.ceil((startMs - tauMs) / 300000 - 1e-9), j1 = j0 + spanMin / 5;
+  const endMs = startMs - Math.ceil((startMs - tauMs) / 300000 - 1e-9) * 300000, fromMs = tauMs - spanMin * 60000;
   let v = 0, pv = 0;
-  for (let j = Math.max(0, j0); j < Math.min(tr.vol.length, j1); j++) { v += tr.vol[j]; pv += tr.pv[j]; }
+  for (let j = 0; j < tr.vol.length; j++) {
+    const b1 = startMs - j * 300000, b0 = b1 - 300000;                    // bucket j = (5j, 5j+5] minutes before the start
+    const w = Math.min(b1, endMs) - Math.max(b0, fromMs);
+    if (w > 0) { v += tr.vol[j] * w / 300000; pv += tr.pv[j] * w / 300000; }
+  }
   return v > 0 ? pv / v : null;
 }
 async function fetchQuotes(date) {
@@ -377,7 +382,8 @@ function paintDetail() {
     $("detQuotes").innerHTML = "";
   } else {
     const prices = qs.map(q => q.price), minP = Math.min(...prices), maxP = Math.max(...prices);
-    $("detSum").innerHTML = `${qs.length} quotes · <b>${validN} valid now</b> · range ${nf(minP)}–${nf(maxP)} EUR/MWh` + (best ? ` · best valid quote now (${side === "sell" ? "highest" : "lowest"}): <b>${nf(best.price)}</b>, requested ${bpTime(best.t)}` : " · no valid quote right now") + (e.status === "collecting" ? "" : ` · ${esc(e.status)}`) + (e.take_note ? ` · <span class="det-msg">${esc(e.take_note)}</span>` : "");
+    const refs = qs.map(q => hupxRef(trend[x.t], minutes(x.t) * 60000, bpMs(Date.parse(q.t)))), known = refs.filter(r => r != null).length, ins = qs.filter((q, i) => refs[i] != null && Math.abs(q.price / refs[i] - 1) <= 0.03).length;
+    $("detSum").innerHTML = `${qs.length} quotes · <b>${validN} valid now</b> · range ${nf(minP)}–${nf(maxP)} EUR/MWh` + (best ? ` · best valid quote now (${side === "sell" ? "highest" : "lowest"}): <b>${nf(best.price)}</b>, requested ${bpTime(best.t)}` : " · no valid quote right now") + (known ? ` · <b>${ins} of ${known}</b> quotes inside the ±3% HUPX band` : "") + (e.status === "collecting" ? "" : ` · ${esc(e.status)}`) + (e.take_note ? ` · <span class="det-msg">${esc(e.take_note)}</span>` : "");
     // a quote can be traded by hand while it is still valid (20 s margin), the product is more than 61 min from its start and nothing is accepted yet; the volume is the quote's own
     const tradable = minutes(x.t) - 61 > nowMin && !chosen && !(x.ov && x.ov.mode === "skip") && !dealRows.some(d => d.t === x.t);
     const fits = q => tradable;
@@ -385,7 +391,7 @@ function paintDetail() {
     const rows = qs.slice().reverse().map(q => { const left = (Date.parse(q.until) - now) / 1000, valid = left > 0, isBest = best && q.offer === best.offer, isCh = chosen && q.offer === chosen;
       return `<tr class="${isCh ? "chosen" : isBest ? "best" : valid ? "" : "exp"}"><td>${bpTime(q.t)}</td><td>${nf(q.price)}</td>${devCell(x, q)}<td>${nf(Math.abs(q.vol), 3)}</td><td>${bpTime(q.until)}</td><td>${isCh ? "✓ accepted" : isBest ? "★ best now" : valid ? `valid ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}` : "expired"}</td>
       <td>${valid && left > 20 && fits(q) ? (taking === q.offer ? '<span class="m">sent…</span>' : `<button class="tbtn" data-o="${esc(q.offer)}" data-p="${q.price}" data-v="${q.vol}">Trade</button>`) : ""}</td></tr>`; }).join("");
-    $("detQuotes").innerHTML = `<table><thead><tr><th>Requested</th><th>Price EUR/MWh</th><th title="Quote price against the HUPX volume-weighted price of the 60 minutes before the quote was requested (market reference). Amber = more than 3% away. Display only: nothing is decided by it">vs HUPX 60 min</th><th>MW covered</th><th>Valid until</th><th>State</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+    $("detQuotes").innerHTML = `<table><thead><tr><th>Requested</th><th>Price EUR/MWh</th><th title="Quote price against the HUPX volume-weighted price of the 60 minutes before the quote was requested (market reference). ✓ = inside the ±3% band, ✗ = outside (amber). Display only: nothing is decided by it">in ±3% band?</th><th>MW covered</th><th>Valid until</th><th>State</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
   }
   paintDetailChart(x, qs, best, chosen);
 
@@ -400,27 +406,21 @@ const devCell = (x, q) => {
   const ref = hupxRef(trend[x.t], minutes(x.t) * 60000, bpMs(Date.parse(q.t)));
   if (ref == null) return '<td class="m">–</td>';
   const d = (q.price / ref - 1) * 100;
-  return `<td class="dv${Math.abs(d) > 3 ? " out" : ""}" title="HUPX ${nf(ref)} EUR/MWh">${d > 0 ? "+" : ""}${nf(d, 1)}%</td>`;
+  const out = Math.abs(d) > 3;
+  return `<td class="dv${out ? " out" : " in"}" title="HUPX 60-min VWAP ${nf(ref)} EUR/MWh, band ${nf(ref * 0.97)} – ${nf(ref * 1.03)}">${d > 0 ? "+" : ""}${nf(d, 1)}% ${out ? "✗ out" : "✓ in"}</td>`;
 };
 const bpFmt = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Budapest", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const bpMs = ms => { const p = Object.fromEntries(bpFmt.formatToParts(new Date(ms)).map(v => [v.type, v.value])); return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) + ((ms % 1000) + 1000) % 1000; };   // real time -> Budapest wall clock as a UTC value (the chart runs in UTC)
 const p2 = n => String(n).padStart(2, "0"), clockUtc = v => { const d = new Date(v); return `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}:${p2(d.getUTCSeconds())}`; };
-// HUPX market price next to the quotes: the 5-minute VWAP of each completed bucket and the rolling 60-minute VWAP, from the first quote to now
-function hupxSeries(x, qs, nowX) {
+// HUPX market reference next to the quotes: for every quote the VWAP of the 60 minutes before it was requested, and ±3 % around it (display only: nothing is decided by it)
+function hupxSeries(x, qs) {
   const tr = trend[x.t];
   if (!tr || !tr.vol.length || !qs.length) return [];
-  const startMs = minutes(x.t) * 60000, from = bpMs(Date.parse(qs[0].t)) - 600000;
-  const five = [], sixty = [];
-  for (let j = tr.vol.length - 1; j >= 0; j--) {
-    const end = startMs - j * 300000;
-    if (end > nowX || end < from) continue;
-    if (tr.vol[j] > 0) five.push([end - 150000, tr.pv[j] / tr.vol[j]]);
-    const r = hupxRef(tr, startMs, end); if (r != null) sixty.push([end, r]);
-  }
-  const lo = sixty.map(([t, r]) => [t, r * 0.97]), band = sixty.map(([t, r]) => [t, r * 0.06, r * 0.97, r * 1.03]);      // ±3 % around the 60-minute VWAP (display only: nothing is decided by it)
+  const startMs = minutes(x.t) * 60000, sixty = [];
+  for (const q of qs) { const t = bpMs(Date.parse(q.t)), r = hupxRef(tr, startMs, t); if (r != null) sixty.push([t, r]); }
+  const lo = sixty.map(([t, r]) => [t, r * 0.97]), band = sixty.map(([t, r]) => [t, r * 0.06, r * 0.97, r * 1.03]);
   return [{ name: "±3% base", type: "line", step: "end", stack: "band", showSymbol: false, silent: true, data: lo, lineStyle: { opacity: 0 }, areaStyle: { opacity: 0 }, tooltip: { show: false } },
           { name: "±3% band", type: "line", step: "end", stack: "band", showSymbol: false, silent: true, data: band, lineStyle: { opacity: 0 }, itemStyle: { color: "#4aa3ff" }, areaStyle: { color: "rgba(74,163,255,.16)" } },
-          { name: "HUPX 5-min", type: "line", showSymbol: true, symbolSize: 5, data: five, lineStyle: { color: "#27ae60", width: 1.5 }, itemStyle: { color: "#27ae60" } },
           { name: "HUPX 60-min VWAP", type: "line", step: "end", showSymbol: false, data: sixty, lineStyle: { color: "#4aa3ff", width: 1.5, type: "dashed" }, itemStyle: { color: "#4aa3ff" } }];
 }
 function paintDetailChart(x, qs, best, chosen) {
@@ -437,10 +437,10 @@ function paintDetailChart(x, qs, best, chosen) {
       areaStyle: { color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "rgba(232,69,69,.22)" }, { offset: 1, color: "rgba(232,69,69,0)" }] } },
       markArea: { silent: true, itemStyle: { color: "rgba(39,174,96,.07)" }, label: { show: true, position: "insideTopRight", color: "#27ae60", formatter: "valid now" }, data: [[{ xAxis: nowX - 120000 }, { xAxis: nowX }]] },
       markLine: { silent: true, symbol: "none", data: [...refs, lastTag] } },
-    ...hupxSeries(x, qs, nowX),
+    ...hupxSeries(x, qs),
     { name: "Accepted", type: "scatter", symbol: "diamond", symbolSize: 15, itemStyle: { color: "#d35400", borderColor: EDGE, borderWidth: 1 }, z: 6, data: qs.filter(q => chosen && q.offer === chosen).map(pt) }];
   detChart.setOption({ backgroundColor: "transparent", animation: false, useUTC: true, grid: { left: 56, right: 70, top: 40, bottom: 34 },
-    legend: { top: 6, right: 70, itemWidth: 18, itemHeight: 8, textStyle: { color: INK, fontSize: 11 }, data: ["Axpo quote", "HUPX 5-min", "HUPX 60-min VWAP", "±3% band"] },
+    legend: { top: 6, right: 70, itemWidth: 18, itemHeight: 8, textStyle: { color: INK, fontSize: 11 }, data: ["Axpo quote", "HUPX 60-min VWAP", "±3% band"] },
     title: { text: "Rolling quote prices (EUR/MWh)", left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: INK } },
     tooltip: { confine: true, extraCssText: "white-space:normal;max-width:440px;", trigger: "axis", axisPointer: { type: "cross" }, formatter: ps => { if (!ps.length) return "";
       return clockUtc(ps[0].value[0]) + ps.filter(v => v.seriesName !== "Accepted" && v.seriesName !== "±3% base").map(v => v.seriesName === "±3% band" ? `<br>${v.marker}±3% band: <b>${nf(v.value[2])} – ${nf(v.value[3])}</b> EUR/MWh` : `<br>${v.marker}${v.seriesName}: <b>${nf(v.value[1])}</b> EUR/MWh`).join(""); } },

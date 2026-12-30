@@ -74,3 +74,20 @@ rs = await (await handleResidual(new URL("https://x/ops/api/residual?date=2026-1
 assert.deepEqual(rs.t, []);
 assert.equal((await handleResidual(new URL("https://x/ops/api/residual?date=x"), resEnv)).status, 400);
 console.log("worker_residual: ok");
+
+// ── /idc-trades（Trade 页）：一个产品的逐笔成交（gzip 文件） ──
+import zlib from "node:zlib";
+const { handleIdcTrades } = await import(new URL("data:text/javascript;base64," + Buffer.from(src + "\nexport { handleIdcTrades };").toString("base64")));
+const tradesCsv = "Delivery start,Trade time (UTC),Price [EUR/MWh],Volume [MW]\n"
+  + "2026-12-04T16:00:00+01:00,2026-12-04T13:10:05Z,101.5,2\n2026-12-04T16:00:00+01:00,2026-12-04T14:20:00Z,99,1\n2026-12-04T16:15:00+01:00,2026-12-04T14:00:00Z,120,3\n";
+const gz = zlib.gzipSync(Buffer.from(tradesCsv));
+const trEnv = { MARKET: { get: async (k) => (k === "enappsys/hupx_id/trades/2026/2026-12-04.csv.gz" ? { arrayBuffer: async () => gz.buffer.slice(gz.byteOffset, gz.byteOffset + gz.byteLength) } : null) } };
+let tr = await (await handleIdcTrades(new URL("https://x/ops/api/idc-trades?t=2026-12-04 16:00"), trEnv)).json();
+assert.deepEqual(tr.trades, [[Date.parse("2026-12-04T13:10:05Z"), 101.5, 2], [Date.parse("2026-12-04T14:20:00Z"), 99, 1]]);
+tr = await (await handleIdcTrades(new URL("https://x/ops/api/idc-trades?t=2026-12-04 17:00"), trEnv)).json();       // 没有这个产品：空数组
+assert.deepEqual(tr.trades, []);
+tr = await (await handleIdcTrades(new URL("https://x/ops/api/idc-trades?t=2026-12-05 16:00"), trEnv)).json();       // 没有这个交割日的文件：空数组
+assert.deepEqual(tr.trades, []);
+assert.equal((await handleIdcTrades(new URL("https://x/ops/api/idc-trades?t=nope"), trEnv)).status, 400);
+assert.equal((await handleIdcTrades(new URL("https://x/ops/api/idc-trades?t=2026-12-04 16:00"), {})).status, 500);
+console.log("worker_idc_trades: ok");

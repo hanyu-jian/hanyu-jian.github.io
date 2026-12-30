@@ -21,7 +21,7 @@ const PAGES = new Set([
 ]);
 const OPS_COOKIE = "ops_token";
 // 运营页面：对外地址 /ops/<name> → 文件 ops/ops-<name>.html。新增页面（如 capture-price）时把名字加进来即可。
-const OPS_PAGE_NAMES = new Set(["overview", "capture-price", "imbalance", "go", "id-curtailment", "trading", "victor"]);
+const OPS_PAGE_NAMES = new Set(["overview", "capture-price", "imbalance", "go", "id-curtailment", "strategy", "trade", "victor"]);   // "trading" is only a redirect to /ops/trade
 const OPS_HOME = "/ops/overview";
 const MAX_AGE = 60 * 60 * 24 * 30;
 
@@ -755,6 +755,38 @@ async function handleIdcPrice(url, env) {
   return json({ start, end, from: w.from, to: w.to, unit: "EUR/MWh, volume-weighted average of the HUPX continuous intraday trades from `from` to `to` minutes before delivery start; t = Budapest local time, product start", t, p });
 }
 
+// ── /idc-trades：一个产品的 HUPX 连续日内逐笔成交（R2 enappsys/hupx_id/trades/<年>/<交割日>.csv.gz），Trade 页按每条 Axpo 报价的精确时刻取前 60 分钟算参考价 ──
+// GET ?t=YYYY-MM-DD HH:MM（产品开始，布达佩斯当地）。返回 { t, trades: [[成交时刻 UTC 毫秒, 价格 EUR/MWh, 量 MW], ...] }（按成交先后）；没有文件或产品就返回空数组。
+// 抓取程序从产品开始前 150 分钟起每分钟更新这个文件（含更早的全部成交），所以参考价最多比报价时刻晚约 1 分钟。
+const tradesCache = new Map();               // 交割日 -> { at, lines }：同一个 isolate 里 30 秒内重复请求不再解压
+async function handleIdcTrades(url, env) {
+  const t = url.searchParams.get("t") || "";
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})$/.exec(t);
+  if (!m || Number.isNaN(Date.parse(m[1]))) return json({ error: "t must be YYYY-MM-DD HH:MM" }, 400);
+  if (!env.MARKET) return json({ error: "R2 binding MARKET is not configured" }, 500);
+  let c = tradesCache.get(m[1]);
+  if (!c || Date.now() - c.at > 30000) {
+    const obj = await env.MARKET.get(`enappsys/hupx_id/trades/${m[1].slice(0, 4)}/${m[1]}.csv.gz`);
+    let lines = [];
+    if (obj) {
+      const text = await new Response(new Blob([await obj.arrayBuffer()]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+      lines = text.split("\n");
+    }
+    c = { at: Date.now(), lines };
+    tradesCache.set(m[1], c);
+    if (tradesCache.size > 4) tradesCache.delete(tradesCache.keys().next().value);
+  }
+  const trades = [];
+  for (const line of c.lines.slice(1)) {
+    if (!line) continue;
+    const f = line.replace(/\r/g, "").split(",");                      // Delivery start, Trade time (UTC), Price, Volume
+    if (f.length < 4 || f[0].slice(0, 10) + " " + f[0].slice(11, 16) !== t) continue;
+    const ms = Date.parse(f[1]), price = Number(f[2]), vol = Number(f[3]);
+    if (Number.isFinite(ms) && Number.isFinite(price) && Number.isFinite(vol)) trades.push([ms, price, vol]);
+  }
+  return json({ t, trades });
+}
+
 // ── /idc-market：Trading 页用，一个交割日每个 15 分钟产品的价格：日前价、IDC 加权平均价（窗口 from~to，默认 90~60）、最新 / 最高 / 最低成交价 ──────
 // 日前价读价格表（market/prices_HU_<年>.csv，和 /imbalance 同一份）；加权平均价读分桶文件（同 /idc-price）；最新 / 最高 / 最低价读 hupx-poller 每分钟更新的
 // R2 enappsys/hupx_id/vwap/<年>/<日期>.csv（列 Last / High / Low price [EUR/MWh]，这个产品到现在为止所有成交）。任何一份没有就是 null，不报错。
@@ -1104,6 +1136,16 @@ async function handleOps(request, env, url, path) {
     }
   }
 
+  // Trade 页：一个产品的 HUPX 逐笔成交
+  if (path === "/ops/api/idc-trades") {
+    if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+    try {
+      return await handleIdcTrades(url, env);
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
+    }
+  }
+
   // Trading 页：每个产品的日前价、IDC 加权平均价、最新 / 最高 / 最低成交价
   if (path === "/ops/api/idc-market") {
     if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
@@ -1292,9 +1334,11 @@ async function handleOps(request, env, url, path) {
 
   const clean = path.replace(/\/+$/, "");
   if (clean === "/ops" || clean === "/ops/hungary") return redirect(OPS_HOME + url.search); // 旧地址
+  if (clean === "/ops/trading") return redirect("/ops/trade" + url.search); // 旧地址：运营页面导航栏的 Trading 入口直接进入交易平台
   const m = clean.match(/^\/ops\/([a-z-]+)$/);
   let file = null;
   if (clean === "/ops/nav.js") file = "/html/nav.js"; // 和主看板共用同一个导航脚本
+  else if (clean === "/ops/trading-core.js" || clean === "/ops/trading-dark.css" || clean === "/ops/echarts.min.js") file = clean; // 交易平台（Trade / Strategy）共用的脚本、暗色样式和本地图表库（不依赖外部 CDN）
   else if (clean === "/ops/company.js") file = "/html/company.js"; // Overview 页的公司信息弹窗
   else if (m && OPS_PAGE_NAMES.has(m[1])) file = "/ops/ops-" + m[1];
   if (!file) return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
@@ -1303,7 +1347,7 @@ async function handleOps(request, env, url, path) {
     res = await env.ASSETS.fetch(new Request(new URL(res.headers.get("Location"), url), request));
   }
   const out = new Response(res.body, res);
-  out.headers.set("Cache-Control", "private, no-store");
+  out.headers.set("Cache-Control", clean === "/ops/echarts.min.js" ? "private, max-age=86400" : "private, no-store");
   out.headers.set("X-Robots-Tag", "noindex");
   return out;
 }

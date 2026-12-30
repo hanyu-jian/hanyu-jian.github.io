@@ -505,6 +505,17 @@ async function handleVictorRange(url, env) {
   });
 }
 
+// ── /company：项目公司信息（vcom 仓库 data/company/companies.json，含税号、账号，所以只放在私有仓库）。只返回所选项目的公司。
+const COMPANY_PROJECTS = ["tokaj", "victor"];
+async function handleCompany(url, env) {
+  const project = url.searchParams.get("project");
+  if (!COMPANY_PROJECTS.includes(project)) return json({ error: `project must be one of ${COMPANY_PROJECTS.join(" / ")}` }, 400);
+  const text = await loadFile(env, "data/company/companies.json");
+  if (text === null) return json({ error: "Company file not found" }, 404);
+  const all = JSON.parse(text.replace(/^\ufeff/, ""));
+  return json({ project, fields: all.fields, companies: all.projects[project] || [] });
+}
+
 // ── /axpo-deals：服务器上的 axpo-trader 把 Axpo 的成交按交割日写进 R2（UST 桶）axpo/deals/<日期>.json，这里读出来给 ops/trading ──
 //   { portfolio, deals: [{ id, t "YYYY-MM-DD HH:MM"（15 分钟产品开始，布达佩斯时间）, tenor, volume（Axpo 的符号：负 = 卖出）, price EUR/MWh, side, product, confirmed, ... }] }
 //   没有这一天的文件就返回 { deals: [] }（还没成交、或服务没跑）。
@@ -1166,6 +1177,16 @@ async function handleOps(request, env, url, path) {
     }
   }
 
+  if (path === "/ops/api/company") {
+    if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+    if (!env.GITHUB_TOKEN) return json({ error: "GITHUB_TOKEN is not configured" }, 500);
+    try {
+      return await handleCompany(url, env);
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
+    }
+  }
+
   // Victor 场站页面：可发 / 实际功率
   if (path === "/ops/api/victor-range") {
     if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
@@ -1274,6 +1295,7 @@ async function handleOps(request, env, url, path) {
   const m = clean.match(/^\/ops\/([a-z-]+)$/);
   let file = null;
   if (clean === "/ops/nav.js") file = "/html/nav.js"; // 和主看板共用同一个导航脚本
+  else if (clean === "/ops/company.js") file = "/html/company.js"; // Overview 页的公司信息弹窗
   else if (m && OPS_PAGE_NAMES.has(m[1])) file = "/ops/ops-" + m[1];
   if (!file) return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
   let res = await env.ASSETS.fetch(new Request(new URL(file, url), request));

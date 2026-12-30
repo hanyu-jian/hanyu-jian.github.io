@@ -417,7 +417,10 @@ function hupxSeries(x, qs, nowX) {
     if (tr.vol[j] > 0) five.push([end - 150000, tr.pv[j] / tr.vol[j]]);
     const r = hupxRef(tr, startMs, end); if (r != null) sixty.push([end, r]);
   }
-  return [{ name: "HUPX 5-min", type: "line", showSymbol: true, symbolSize: 5, data: five, lineStyle: { color: "#27ae60", width: 1.5 }, itemStyle: { color: "#27ae60" } },
+  const lo = sixty.map(([t, r]) => [t, r * 0.97]), band = sixty.map(([t, r]) => [t, r * 0.06, r * 0.97, r * 1.03]);      // ±3 % around the 60-minute VWAP (display only: nothing is decided by it)
+  return [{ name: "±3% base", type: "line", step: "end", stack: "band", showSymbol: false, silent: true, data: lo, lineStyle: { opacity: 0 }, areaStyle: { opacity: 0 }, tooltip: { show: false } },
+          { name: "±3% band", type: "line", step: "end", stack: "band", showSymbol: false, silent: true, data: band, lineStyle: { opacity: 0 }, itemStyle: { color: "#4aa3ff" }, areaStyle: { color: "rgba(74,163,255,.16)" } },
+          { name: "HUPX 5-min", type: "line", showSymbol: true, symbolSize: 5, data: five, lineStyle: { color: "#27ae60", width: 1.5 }, itemStyle: { color: "#27ae60" } },
           { name: "HUPX 60-min VWAP", type: "line", step: "end", showSymbol: false, data: sixty, lineStyle: { color: "#4aa3ff", width: 1.5, type: "dashed" }, itemStyle: { color: "#4aa3ff" } }];
 }
 function paintDetailChart(x, qs, best, chosen) {
@@ -437,10 +440,10 @@ function paintDetailChart(x, qs, best, chosen) {
     ...hupxSeries(x, qs, nowX),
     { name: "Accepted", type: "scatter", symbol: "diamond", symbolSize: 15, itemStyle: { color: "#d35400", borderColor: EDGE, borderWidth: 1 }, z: 6, data: qs.filter(q => chosen && q.offer === chosen).map(pt) }];
   detChart.setOption({ backgroundColor: "transparent", animation: false, useUTC: true, grid: { left: 56, right: 70, top: 40, bottom: 34 },
-    legend: { top: 6, right: 70, itemWidth: 18, itemHeight: 8, textStyle: { color: INK, fontSize: 11 }, data: ["Axpo quote", "HUPX 5-min", "HUPX 60-min VWAP"] },
+    legend: { top: 6, right: 70, itemWidth: 18, itemHeight: 8, textStyle: { color: INK, fontSize: 11 }, data: ["Axpo quote", "HUPX 5-min", "HUPX 60-min VWAP", "±3% band"] },
     title: { text: "Rolling quote prices (EUR/MWh)", left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: INK } },
     tooltip: { confine: true, extraCssText: "white-space:normal;max-width:440px;", trigger: "axis", axisPointer: { type: "cross" }, formatter: ps => { if (!ps.length) return "";
-      return clockUtc(ps[0].value[0]) + ps.filter(v => v.seriesName !== "Accepted").map(v => `<br>${v.marker}${v.seriesName}: <b>${nf(v.value[1])}</b> EUR/MWh`).join(""); } },
+      return clockUtc(ps[0].value[0]) + ps.filter(v => v.seriesName !== "Accepted" && v.seriesName !== "±3% base").map(v => v.seriesName === "±3% band" ? `<br>${v.marker}±3% band: <b>${nf(v.value[2])} – ${nf(v.value[3])}</b> EUR/MWh` : `<br>${v.marker}${v.seriesName}: <b>${nf(v.value[1])}</b> EUR/MWh`).join(""); } },
     xAxis: { type: "time", max: nowX, axisLabel: { formatter: clockUtc } },
     yAxis: { type: "value", scale: true, position: "right", splitLine: { lineStyle: { color: GRID } }, axisLabel: { formatter: v => nf(v) } }, series }, true);
 }

@@ -126,7 +126,7 @@
   const navItems = inOps ? OPS_NAV_ITEMS : NAV_ITEMS;
 
   function isActive(item) {
-    if (inOps) return currentPage.startsWith('victor') === (item.label === 'VICTOR');   // TOKAJ 有多个子页面，除 victor 外都算它
+    if (inOps) return (currentPage === 'victor') === (item.label === 'VICTOR');   // TOKAJ 有多个子页面，除 victor 外都算它
     return (item.match || [item.href]).some(h => pageName(h) === currentPage);
   }
 

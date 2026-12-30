@@ -21,7 +21,7 @@ const PAGES = new Set([
 ]);
 const OPS_COOKIE = "ops_token";
 // 运营页面：对外地址 /ops/<name> → 文件 ops/ops-<name>.html。新增页面（如 capture-price）时把名字加进来即可。
-const OPS_PAGE_NAMES = new Set(["overview", "capture-price", "imbalance", "go", "id-curtailment", "trading", "victor"]);
+const OPS_PAGE_NAMES = new Set(["overview", "capture-price", "imbalance", "go", "id-curtailment", "trading", "victor", "company", "victor-company"]);
 const OPS_HOME = "/ops/overview";
 const MAX_AGE = 60 * 60 * 24 * 30;
 
@@ -503,6 +503,17 @@ async function handleVictorRange(url, env) {
     columns: ["Date", "available_kwh", "actual_kwh"],
     rows: times.map((t) => [t, available.get(t) ?? null, actual.get(t) ?? null]),
   });
+}
+
+// ── /company：项目公司信息（vcom 仓库 data/company/companies.json，含税号、账号，所以只放在私有仓库）。只返回所选项目的公司。
+const COMPANY_PROJECTS = ["tokaj", "victor"];
+async function handleCompany(url, env) {
+  const project = url.searchParams.get("project");
+  if (!COMPANY_PROJECTS.includes(project)) return json({ error: `project must be one of ${COMPANY_PROJECTS.join(" / ")}` }, 400);
+  const text = await loadFile(env, "data/company/companies.json");
+  if (text === null) return json({ error: "Company file not found" }, 404);
+  const all = JSON.parse(text.replace(/^\ufeff/, ""));
+  return json({ project, fields: all.fields, companies: all.projects[project] || [] });
 }
 
 // ── /axpo-deals：服务器上的 axpo-trader 把 Axpo 的成交按交割日写进 R2（UST 桶）axpo/deals/<日期>.json，这里读出来给 ops/trading ──
@@ -1161,6 +1172,16 @@ async function handleOps(request, env, url, path) {
     if (!env.UST) return json({ error: "R2 binding UST is not configured" }, 500);
     try {
       return await handleUstRange(url, env);
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
+    }
+  }
+
+  if (path === "/ops/api/company") {
+    if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+    if (!env.GITHUB_TOKEN) return json({ error: "GITHUB_TOKEN is not configured" }, 500);
+    try {
+      return await handleCompany(url, env);
     } catch (e) {
       return json({ error: String(e.message || e) }, 502);
     }

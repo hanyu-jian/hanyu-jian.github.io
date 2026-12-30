@@ -374,6 +374,8 @@ aFRR 容量（Balancing 下，Imbalance Prices 后面的 aFRR Capacity 页）。
 - 数据接口 `/ops/api/victor-range?site=Inarcs 1|Inarcs 2&start=&end=&resolution=15min|hourly`（≤ 62 天），读 R2 的 `availablePW/`、`GenActivePW/`。
 - 网址参数：`/ops/victor?site=ALL|Inarcs 1|Inarcs 2&start=&end=&res=15min|hourly`。
 
+**Company 页面**（`/ops/company` = TOKAJ，`/ops/victor-company` = VICTOR）：项目公司信息表，一家公司一列。数据在私有 vcom 仓库 `data/company/companies.json`（含税号、账号，**不要写进本仓库**），接口 `/ops/api/company?project=tokaj|victor` 只返回所选项目的公司。
+
 **新增运营页面**：① 建 `ops/ops-<name>.html`（页首加 `<script src="/ops/nav.js"></script>`，并写好二级导航 `.sub-nav`）；② 把 `<name>` 加进 `gate/worker.js` 的 `OPS_PAGE_NAMES`；
 ③ 在每个运营页的 `.sub-nav` 里加一项（目前有 Overview、Capture Price 和 Imbalance）。对外地址是 `/ops/<name>`。
 

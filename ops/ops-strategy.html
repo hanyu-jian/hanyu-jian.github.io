@@ -148,55 +148,14 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
     <span class="clk"><i></i><span id="clock"></span><small>Budapest</small></span>
     <a class="back" href="/ops/overview">&larr; Operations</a>
   </div>
-  <div class="clockfloat" id="clockFloat" style="display:none"><span id="clock2"></span></div>
-  <div class="controls">
-    <div class="control-group"><label>Delivery day</label>
-      <div style="display:flex;gap:6px;align-items:center;">
-        <div class="btn-group-inline"><button id="prev" title="Previous day">&lsaquo;</button><button id="today" title="Today">Today</button><button id="next" title="Next day">&rsaquo;</button></div>
-        <input type="date" id="date">
-      </div></div>
-    <div class="control-group" id="siteBox"><label>Site</label><div class="btn-group-inline" id="sites"></div></div>
-    <div class="control-group"><label>Intraday: ahead</label><select id="ahead" title="The intraday volume is the forecast issued this many minutes before each quarter starts"></select></div>
-    <div class="control-group"><label>DA bid, % of DA forecast</label><input type="text" inputmode="decimal" id="dapct" value="100" autocomplete="off" style="width:90px" title="The DA volume that is actually bid: the DA forecast times this share (0&ndash;150%). Same setting as on the Imbalance page."></div>
-    <div class="control-group"><label>Intraday settlement, % of correction</label><input type="text" inputmode="decimal" id="idpct" value="100" autocomplete="off" style="width:90px" title="Share of the correction volume (intraday forecast &minus; DA bid) that is traded intraday: position = DA bid + share &times; correction. It is NOT a share of the final position. 100% = the whole correction is traded; the rest stays in imbalance. Same meaning as the IDC bid % on the Imbalance page."></div>
-  </div>
-  <div class="status" id="status"></div>
-
-  <div class="body">
-    <div class="term">
-      <div class="term-head">
-        <span class="ttl" id="ttl">Putnok · intraday 15-min products <small>HUPX local quarterly product · trades · MW per quarter · <span style="background:#dfe7fb;padding:0 6px;border-radius:3px">blue = day-ahead</span> <span style="background:#fde5cf;padding:0 6px;border-radius:3px">orange = intraday</span></small></span>
-        <span class="stat">DA bid<b id="sDa">–</b></span>
-        <span class="stat">Intraday<b id="sId">–</b></span>
-        <span class="stat">Sold<b class="g" id="sSell">–</b></span>
-        <span class="stat">Bought back<b class="r" id="sBuy">–</b></span>
-      </div>
-      <div class="tscroll"><table id="tbl"></table></div>
-    </div>
-
-    <div class="term" id="revCard">
-      <div class="term-head">
-        <span class="ttl">Putnok &middot; revenue <small>EUR &middot; per product (15 min) &middot; settled products only in the totals</small></span>
-        <span class="stat" title="Settled contracts only (actual generation and imbalance price known): DA volume x DA price">DA revenue<b id="sRevDa">–</b></span>
-        <span class="stat" title="(Intraday - DA volume) x intraday VWAP: sold = income, bought back = cost">Intraday result<b id="sRevId">–</b></span>
-        <span class="stat" title="(Actual - position) x imbalance price, position = the intraday volume">Imbalance<b id="sRevImb">–</b></span>
-        <span class="stat" title="DA + intraday result + imbalance">Total revenue<b id="sRev">–</b></span>
-      </div>
-      <div class="tscroll"><table id="tblRev"></table></div>
-    </div>
-
-    <div class="chart-card pos-card">
-      <div class="chart-card-header">
-        <div><h3>Position vs actual generation</h3>
-          <div class="subtitle" id="posSub">Putnok · MW per 15-min product · DA bid = what was sold day-ahead · position = DA bid + the intraday trades (the intraday forecast when the settlement is 100%) · actual = generation (GenActivePW)</div></div>
-      </div>
-      <div class="pgrid"><div id="chPos"></div><div id="chPosDiff"></div></div>
-      <div class="pgrid" style="margin-top:16px"><div id="chPrice"></div><div id="chDiff"></div></div>
-      <div style="font-size:12px;color:#888;margin-top:6px">Prices in EUR/MWh · DA = day-ahead price · Intraday VWAP = HUPX volume-weighted price 90&ndash;60 min before the product · orange diamonds = Axpo deal price of the product (confirmed deals) · click a chart to select a product</div>
-    </div>
-  </div>
+  <div class="body"></div>
 </div>
 
-<script src="/ops/trading-core.js"></script>
+<script>
+// Strategy page is intentionally empty for now (the analysis view that used to be here is in the git history, commit 592118f and earlier); only the platform bar clock runs.
+const clk = document.getElementById("clock");
+const tick = () => { clk.textContent = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Budapest", hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date()); };
+tick(); setInterval(tick, 1000);
+</script>
 </body>
 </html>

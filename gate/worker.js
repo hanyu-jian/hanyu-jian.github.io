@@ -706,28 +706,36 @@ async function handleIdcPrice(url, env) {
   return json({ start, end, from: w.from, to: w.to, unit: "EUR/MWh, volume-weighted average of the HUPX continuous intraday trades from `from` to `to` minutes before delivery start; t = Budapest local time, product start", t, p });
 }
 
-// ── /idc-trend：一个产品的 HUPX 连续日内成交，按 5 分钟分桶的走势（桶 j = 交割前 (5j, 5j+5] 分钟的量和 价×量），Trade 页拿来和 Axpo 报价对比 ──
-// GET ?t=YYYY-MM-DD HH:MM（产品开始，布达佩斯当地）。返回 { t, bucket_min, vol: [72], pv: [72] }；没有这个产品或文件就返回空数组，不报错。
-async function handleIdcTrend(url, env) {
+// ── /idc-trades：一个产品的 HUPX 连续日内逐笔成交（R2 enappsys/hupx_id/trades/<年>/<交割日>.csv.gz），Trade 页按每条 Axpo 报价的精确时刻取前 60 分钟算参考价 ──
+// GET ?t=YYYY-MM-DD HH:MM（产品开始，布达佩斯当地）。返回 { t, trades: [[成交时刻 UTC 毫秒, 价格 EUR/MWh, 量 MW], ...] }（按成交先后）；没有文件或产品就返回空数组。
+// 抓取程序从产品开始前 150 分钟起每分钟更新这个文件（含更早的全部成交），所以参考价最多比报价时刻晚约 1 分钟。
+const tradesCache = new Map();               // 交割日 -> { at, lines }：同一个 isolate 里 30 秒内重复请求不再解压
+async function handleIdcTrades(url, env) {
   const t = url.searchParams.get("t") || "";
   const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})$/.exec(t);
   if (!m || Number.isNaN(Date.parse(m[1]))) return json({ error: "t must be YYYY-MM-DD HH:MM" }, 400);
   if (!env.MARKET) return json({ error: "R2 binding MARKET is not configured" }, 500);
-  const obj = await env.MARKET.get(`enappsys/hupx_id/buckets/${m[1].slice(0, 4)}/${m[1]}.csv`);
-  const out = { t, bucket_min: IDC_BUCKET_MIN, vol: [], pv: [] };
-  if (obj) {
-    let text = await obj.text();
-    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-    for (const line of text.split("\n").slice(1)) {
-      if (!line) continue;
-      const f = line.replace(/\r/g, "").split(",");
-      if (f.length < 3 || f[0].slice(0, 10) + " " + f[0].slice(11, 16) !== t) continue;
-      out.vol = f[1].split(";").map((x) => Number(x) || 0);
-      out.pv = f[2].split(";").map((x) => Number(x) || 0);
-      break;
+  let c = tradesCache.get(m[1]);
+  if (!c || Date.now() - c.at > 30000) {
+    const obj = await env.MARKET.get(`enappsys/hupx_id/trades/${m[1].slice(0, 4)}/${m[1]}.csv.gz`);
+    let lines = [];
+    if (obj) {
+      const text = await new Response(new Blob([await obj.arrayBuffer()]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+      lines = text.split("\n");
     }
+    c = { at: Date.now(), lines };
+    tradesCache.set(m[1], c);
+    if (tradesCache.size > 4) tradesCache.delete(tradesCache.keys().next().value);
   }
-  return json(out);
+  const trades = [];
+  for (const line of c.lines.slice(1)) {
+    if (!line) continue;
+    const f = line.replace(/\r/g, "").split(",");                      // Delivery start, Trade time (UTC), Price, Volume
+    if (f.length < 4 || f[0].slice(0, 10) + " " + f[0].slice(11, 16) !== t) continue;
+    const ms = Date.parse(f[1]), price = Number(f[2]), vol = Number(f[3]);
+    if (Number.isFinite(ms) && Number.isFinite(price) && Number.isFinite(vol)) trades.push([ms, price, vol]);
+  }
+  return json({ t, trades });
 }
 
 // ── /idc-market：Trading 页用，一个交割日每个 15 分钟产品的价格：日前价、IDC 加权平均价（窗口 from~to，默认 90~60）、最新 / 最高 / 最低成交价 ──────
@@ -1079,11 +1087,11 @@ async function handleOps(request, env, url, path) {
     }
   }
 
-  // Trade 页：一个产品的 HUPX 成交走势（5 分钟桶）
-  if (path === "/ops/api/idc-trend") {
+  // Trade 页：一个产品的 HUPX 逐笔成交
+  if (path === "/ops/api/idc-trades") {
     if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
     try {
-      return await handleIdcTrend(url, env);
+      return await handleIdcTrades(url, env);
     } catch (e) {
       return json({ error: String(e.message || e) }, 502);
     }

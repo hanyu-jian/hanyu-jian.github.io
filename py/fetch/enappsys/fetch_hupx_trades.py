@@ -59,6 +59,7 @@ BUCKET_MIN, N_BUCKETS = 5, 72                                         # 每桶 5
 BUCKET_COLUMNS = ["Delivery start", "Volume [MW]", "Price x Volume"]
 TRADE_COLUMNS = ["Delivery start", "Trade time (UTC)", "Price [EUR/MWh]", "Volume [MW]"]
 WIN_FROM, WIN_TO = timedelta(minutes=90), timedelta(minutes=60)      # 窗口 = [D−90, D−60)
+POLL_FROM = timedelta(minutes=int(os.environ.get("HUPX_POLL_AHEAD_MIN", "150") or 150))     # 从交割开始前多少分钟起每轮更新这个产品（逐笔成交：页面拿它和 Axpo 报价对比）；VWAP 窗口 WIN_FROM / WIN_TO 不变
 GRACE = timedelta(minutes=2)                                         # 交割开始后再抓一轮（成交上报有延迟），然后定稿
 COLUMNS = ["Delivery start", "Settlement period", "Window start", "Window end", "VWAP [EUR/MWh]", "Window volume [MW]",
            "Window trades", "Product volume [MW]", "Product trades", "Last price [EUR/MWh]", "High price [EUR/MWh]", "Low price [EUR/MWh]",
@@ -98,13 +99,13 @@ def products_of_day(day: date) -> list[datetime]:
 
 
 def open_products(now: datetime) -> list[datetime]:
-    """还没定稿的产品：窗口已开始、交割开始后不到 GRACE：D−90 <= 现在 < D+GRACE。"""
+    """还没定稿的产品：已开始更新、交割开始后不到 GRACE：D−POLL_FROM（默认 150 分钟）<= 现在 < D+GRACE。"""
     now = now.astimezone(UTC)
     first = now - GRACE
     t = datetime.fromtimestamp((int(first.timestamp()) // 900) * 900, UTC)
     out = []
-    while t <= now + WIN_FROM:
-        if t - WIN_FROM <= now < t + GRACE:
+    while t <= now + POLL_FROM:
+        if t - POLL_FROM <= now < t + GRACE:
             out.append(t)
         t += timedelta(minutes=15)
     return out

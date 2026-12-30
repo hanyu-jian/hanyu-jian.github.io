@@ -80,31 +80,26 @@ async function fetchAxpo(date) {
   return { prices: Object.fromEntries(Object.entries(w).map(([t, o]) => [t, o.pv / o.v])), live: !!(j && j.live === true), deals: (j && j.deals) || [] };
 }
 // Rolling quotes of the day { product start -> { product, volume, side, status, quotes: [{ t, price, vol, until, offer }], chosen } } and the manual decisions { product start -> { mode: skip | set, tr } }
-// HUPX continuous intraday trades of one product in 5-minute buckets (bucket j = (5j, 5j+5] minutes before the product starts): the market price to compare the Axpo quotes with
+// HUPX continuous intraday trades of one product, trade by trade [[time ms, price, MW], ...]: the market price to compare the Axpo quotes with
 async function fetchTrend(t) {
-  const r = await getJson(`/ops/api/idc-trend?t=${encodeURIComponent(t)}`);
-  if (!r.ok) throw new Error("idc-trend " + r.status);
+  const r = await getJson(`/ops/api/idc-trades?t=${encodeURIComponent(t)}`);
+  if (!r.ok) throw new Error("idc-trades " + r.status);
   const j = await r.json();
-  return { at: Date.now(), vol: j.vol || [], pv: j.pv || [] };
+  return { at: Date.now(), trades: j.trades || [] };
 }
-function loadTrend(t) {                                               // at most one request per product per minute; repaints the detail when it arrives
+function loadTrend(t) {                                               // at most one request per product per minute (the server updates the trades every minute); repaints the detail when it arrives
   const c = trend[t];
   if (trendBusy[t] || (c && Date.now() - c.at < 60000)) return;
   trendBusy[t] = true;
-  fetchTrend(t).then(v => { trend[t] = v; }, () => { trend[t] = trend[t] || { at: Date.now(), vol: [], pv: [] }; trend[t].at = Date.now(); })
+  fetchTrend(t).then(v => { trend[t] = v; }, () => { trend[t] = trend[t] || { at: 0, trades: [] }; trend[t].at = Date.now(); })
     .finally(() => { trendBusy[t] = false; if (pick === t) paintDetail(); });
 }
-// HUPX VWAP of the 60 minutes before the wall-clock time tauMs, from the 5-minute buckets: a bucket that is only partly inside the window counts pro rata, and the newest
-// (not yet finished) bucket is not in the data, so the window ends at the last finished bucket (at most 5 minutes before tauMs). null when nothing traded
-function hupxRef(tr, startMs, tauMs, spanMin = 60) {
-  if (!tr || !tr.vol.length) return null;
-  const endMs = startMs - Math.ceil((startMs - tauMs) / 300000 - 1e-9) * 300000, fromMs = tauMs - spanMin * 60000;
+// HUPX VWAP of exactly the 60 minutes before tauMs (real time, e.g. the moment a quote was requested); null when nothing traded in that window
+function hupxRef(tr, tauMs, spanMin = 60) {
+  if (!tr || !tr.trades.length) return null;
+  const from = tauMs - spanMin * 60000;
   let v = 0, pv = 0;
-  for (let j = 0; j < tr.vol.length; j++) {
-    const b1 = startMs - j * 300000, b0 = b1 - 300000;                    // bucket j = (5j, 5j+5] minutes before the start
-    const w = Math.min(b1, endMs) - Math.max(b0, fromMs);
-    if (w > 0) { v += tr.vol[j] * w / 300000; pv += tr.pv[j] * w / 300000; }
-  }
+  for (const [ms, price, vol] of tr.trades) if (ms >= from && ms <= tauMs && vol > 0) { v += vol; pv += price * vol; }
   return v > 0 ? pv / v : null;
 }
 async function fetchQuotes(date) {
@@ -382,7 +377,7 @@ function paintDetail() {
     $("detQuotes").innerHTML = "";
   } else {
     const prices = qs.map(q => q.price), minP = Math.min(...prices), maxP = Math.max(...prices);
-    const refs = qs.map(q => hupxRef(trend[x.t], minutes(x.t) * 60000, bpMs(Date.parse(q.t)))), known = refs.filter(r => r != null).length, ins = qs.filter((q, i) => refs[i] != null && Math.abs(q.price / refs[i] - 1) <= 0.03).length;
+    const refs = qs.map(q => hupxRef(trend[x.t], Date.parse(q.t))), known = refs.filter(r => r != null).length, ins = qs.filter((q, i) => refs[i] != null && Math.abs(q.price / refs[i] - 1) <= 0.03).length;
     $("detSum").innerHTML = `${qs.length} quotes · <b>${validN} valid now</b> · range ${nf(minP)}–${nf(maxP)} EUR/MWh` + (best ? ` · best valid quote now (${side === "sell" ? "highest" : "lowest"}): <b>${nf(best.price)}</b>, requested ${bpTime(best.t)}` : " · no valid quote right now") + (known ? ` · <b>${ins} of ${known}</b> quotes inside the ±3% HUPX band` : "") + (e.status === "collecting" ? "" : ` · ${esc(e.status)}`) + (e.take_note ? ` · <span class="det-msg">${esc(e.take_note)}</span>` : "");
     // a quote can be traded by hand while it is still valid (20 s margin), the product is more than 61 min from its start and nothing is accepted yet; the volume is the quote's own
     const tradable = minutes(x.t) - 61 > nowMin && !chosen && !(x.ov && x.ov.mode === "skip") && !dealRows.some(d => d.t === x.t);
@@ -403,7 +398,7 @@ function paintDetail() {
     : `<div class="det-note" style="margin:0">${axpoLive && minutes(x.t) - TRADE_DEADLINE_MIN <= nowMin ? "Not traded." : "No deal yet."}</div>`;
 }
 const devCell = (x, q) => {
-  const ref = hupxRef(trend[x.t], minutes(x.t) * 60000, bpMs(Date.parse(q.t)));
+  const ref = hupxRef(trend[x.t], Date.parse(q.t));
   if (ref == null) return '<td class="m">–</td>';
   const d = (q.price / ref - 1) * 100;
   const out = Math.abs(d) > 3;
@@ -415,9 +410,9 @@ const p2 = n => String(n).padStart(2, "0"), clockUtc = v => { const d = new Date
 // HUPX market reference next to the quotes: for every quote the VWAP of the 60 minutes before it was requested, and ±3 % around it (display only: nothing is decided by it)
 function hupxSeries(x, qs) {
   const tr = trend[x.t];
-  if (!tr || !tr.vol.length || !qs.length) return [];
-  const startMs = minutes(x.t) * 60000, sixty = [];
-  for (const q of qs) { const t = bpMs(Date.parse(q.t)), r = hupxRef(tr, startMs, t); if (r != null) sixty.push([t, r]); }
+  if (!tr || !tr.trades.length || !qs.length) return [];
+  const sixty = [];
+  for (const q of qs) { const r = hupxRef(tr, Date.parse(q.t)); if (r != null) sixty.push([bpMs(Date.parse(q.t)), r]); }
   const lo = sixty.map(([t, r]) => [t, r * 0.97]), band = sixty.map(([t, r]) => [t, r * 0.06, r * 0.97, r * 1.03]);
   return [{ name: "±3% base", type: "line", step: "end", stack: "band", showSymbol: false, silent: true, data: lo, lineStyle: { opacity: 0 }, areaStyle: { opacity: 0 }, tooltip: { show: false } },
           { name: "±3% band", type: "line", step: "end", stack: "band", showSymbol: false, silent: true, data: band, lineStyle: { opacity: 0 }, itemStyle: { color: "#4aa3ff" }, areaStyle: { color: "rgba(74,163,255,.16)" } },

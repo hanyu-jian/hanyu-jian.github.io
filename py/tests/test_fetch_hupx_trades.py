@@ -58,12 +58,13 @@ def test_no_trade_in_the_window_gives_an_empty_vwap():
     assert r["VWAP [EUR/MWh]"] == "" and r["Window trades"] == 0 and r["Window volume [MW]"] == "0.0"
 
 
-def test_open_products_run_from_window_start_until_two_minutes_after_delivery_start():
+def test_open_products_run_from_150_minutes_ahead_until_two_minutes_after_delivery_start():
     now = local(2026, 12, 4, 14, 45)
     got = [p.astimezone(F.TZ).strftime("%H:%M") for p in F.open_products(now)]
-    assert got[0] == "14:45" and got[-1] == "16:15" and len(got) == 7   # 14:45 交割中（宽限内），…，16:15 窗口刚开始；16:30 的窗口 15:00 才开始
+    assert got[0] == "14:45" and got[-1] == "17:15" and len(got) == 11  # 14:45 交割中（宽限内），…，17:15 刚好提前 150 分钟；17:30 还要等 15 分钟
     got = [p.astimezone(F.TZ).strftime("%H:%M") for p in F.open_products(now + timedelta(minutes=3))]
     assert got[0] == "15:00"                                          # 14:45 的产品已过宽限：定稿，不再请求
+    assert F.WIN_FROM.total_seconds() == 90 * 60                      # VWAP 窗口（D−90 ~ D−60）不受影响
 
 
 def test_dst_days_have_92_and_100_products_and_periods_follow_real_time():

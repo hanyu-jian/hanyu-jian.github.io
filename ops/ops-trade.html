@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Operations Trade</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<script src="/ops/nav.js"></script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f0f2f5; padding: 20px; }
+.container { max-width: 1600px; margin: 0 auto; background: white; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,.1); overflow: hidden; }
+
+.sub-nav { background: #f8f9fa; border-bottom: 2px solid #e6e9ed; padding: 0 30px; display: flex; }
+.sub-nav-link { display: inline-block; padding: 14px 22px; font-size: 14px; font-weight: 600; color: #6c757d; text-decoration: none;
+  border-bottom: 3px solid transparent; margin-bottom: -2px; transition: color .2s, border-color .2s; white-space: nowrap; cursor: pointer; }
+.sub-nav-link:hover { color: #2c3e50; }
+.sub-nav-link.active { color: #2c3e50; border-bottom-color: #2c3e50; }
+
+.controls { padding: 20px 30px; display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-end; background: #fff; border-bottom: 1px solid #e6e9ed; }
+.control-group { display: flex; flex-direction: column; gap: 6px; }
+.control-group label { font-size: 13px; font-weight: 600; color: #2c3e50; white-space: nowrap; }
+.control-group input[type=date], .control-group input[type=text] { font-family: inherit; height: 36px; padding: 0 12px; border: 1px solid #ccc; font-size: 14px; color: #2c3e50; background: #fff; border-radius: 6px; }
+.btn-group-inline { display: flex; border: 1px solid #ccc; border-radius: 6px; overflow: hidden; height: 36px; }
+.btn-group-inline button { padding: 0 13px; font-size: 13px; font-family: inherit; font-weight: 500; background: #fff; border: none; border-right: 1px solid #ccc; cursor: pointer; color: #555; transition: background .15s, color .15s; white-space: nowrap; }
+.btn-group-inline button:last-child { border-right: none; }
+.btn-group-inline button:hover { background: #f0f2f5; color: #2c3e50; }
+.btn-group-inline button.active { background: #2c3e50; color: #fff; }
+.status { padding: 10px 30px 0; font-size: 13px; color: #888; min-height: 28px; }
+.status.err { color: #e74c3c; }
+
+.body { padding: 14px 30px 30px; display: flex; flex-direction: column; gap: 24px; }
+.chart-card { background: #fff; border-radius: 8px; border: 1px solid #e6e9ed; padding: 16px; }
+.chart-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.chart-card-header h3 { font-size: 18px; font-weight: 500; color: #2c3e50; border-left: 4px solid #2c3e50; padding-left: 12px; margin: 0; line-height: 1.3; }
+.chart-card-header .subtitle { font-size: 12px; color: #888; margin-top: 4px; padding-left: 16px; }
+.pgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+#chPrice, #chDiff { height: 320px; }
+#chPos, #chPosDiff { height: 300px; }
+.pos-card { border-color: #2c3e50; border-width: 1px 1px 1px 5px; }
+@media (max-width: 1000px) { .pgrid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ── live clock (same as Overview) ── */
+.live { display: inline-flex; align-items: center; gap: 8px; height: 36px; font-size: 15px; font-weight: 600; color: #2c3e50; font-variant-numeric: tabular-nums; }
+.clockfloat { position: fixed; top: 12px; right: 18px; z-index: 60; display: inline-flex; align-items: center; gap: 8px; padding: 7px 18px; background: #fff; border: 1px solid #d5d9e0; border-radius: 999px; box-shadow: 0 2px 12px rgba(0,0,0,.18);
+  font-size: 22px; font-weight: 700; color: #2c3e50; font-variant-numeric: tabular-nums; opacity: 0; transform: translateY(-8px); pointer-events: none; transition: opacity .15s, transform .15s; }
+.clockfloat.show { opacity: 1; transform: none; pointer-events: auto; }
+.clockfloat .dot { width: 10px; height: 10px; border-radius: 50%; background: #27ae60; animation: pulse 1.6s ease-in-out infinite; }
+.clockfloat small { font-size: 11px; font-weight: 500; color: #7b8794; }
+@media (max-width: 1000px) { .clockfloat { font-size: 17px; padding: 4px 12px; top: 8px; right: 10px; } }
+.live .dot { width: 9px; height: 9px; border-radius: 50%; background: #27ae60; animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 0%,100% { opacity: 1; box-shadow: 0 0 0 0 rgba(39,174,96,.5); } 50% { opacity: .55; box-shadow: 0 0 0 6px rgba(39,174,96,0); } }
+.control-group select { font-family: inherit; height: 36px; padding: 0 10px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; color: #2c3e50; background: #fff; }
+
+/* ── contract table (same look as the other ops tables) ── */
+.term { background: #fff; color: #2c3e50; font-size: 13px; border: 1px solid #e6e9ed; border-radius: 8px; overflow: hidden; }
+.term-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; padding: 14px 16px; background: #fff; border-bottom: 1px solid #e6e9ed; }
+.term-head .ttl { font-size: 18px; font-weight: 500; color: #2c3e50; border-left: 4px solid #2c3e50; padding-left: 12px; line-height: 1.3; }
+.term-head .ttl small { display: block; font-size: 12px; font-weight: 400; color: #888; margin-top: 2px; }
+.stat { color: #888; font-size: 12px; } .stat b { color: #2c3e50; font-size: 14px; font-weight: 600; margin-left: 4px; font-variant-numeric: tabular-nums; }
+.stat b.term th.hl { background: #fde3b0; color: #7a4a00; } .term td.hl { background: #fff4de; font-weight: 600; }
+.g { color: #1e8449; } .stat b.r { color: #c0392b; }
+.tscroll { overflow: auto; max-height: 620px; }
+.term table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.term th, .term td { padding: 8px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid #eef0f3; }
+.term th { position: sticky; top: 0; z-index: 1; background: #f3f5f7; color: #4a5560; font-weight: 600; font-size: 12px; }
+.term th:first-child, .term td:first-child { text-align: left; }
+.term th.grp { top: 0; text-align: center; border-left: 1px solid #e6e9ed; }
+.term th.sub { top: 33px; }
+.term td.sep, .term th.sep { border-left: 1px solid #e6e9ed; }
+.term tbody tr { cursor: pointer; }
+.term tbody tr:hover td { background: #f7f9fb; }
+.term tbody tr.sel td { background: #f1f4ff; }
+.term tbody tr.now td { background: #fff4e0; }
+.term tbody tr.now td:first-child { box-shadow: inset 3px 0 0 #e67e22; }
+.term .rng { margin-left: 8px; font-size: 12px; font-weight: 400; color: #7b8794; font-variant-numeric: tabular-nums; }
+.term .gcd { margin-left: 12px; font-size: 12px; font-weight: 500; color: #7b8794; font-variant-numeric: tabular-nums; }
+.term .gcd.soon { color: #e67e22; font-weight: 600; } .term .gcd.closed { color: #b8bec6; font-weight: 400; }
+.term .code { color: #2c3e50; font-weight: 600; }
+/* day-ahead columns = light blue, intraday columns = light orange (the numbers keep their colours); row hover / selection / "now" are more specific and still win */
+.term thead tr:nth-child(2) th:first-child { text-align: right; }   /* first sub-heading of the second header row is a number column, not the product */
+.term th.sub.da { background: #dfe7fb; } .term th.sub.idc { background: #fde5cf; }
+.term td.da { background: #f0f4fe; } .term td.idc { background: #fff6ec; }
+.term tbody tr.tot td { position: sticky; bottom: 0; background: #f3f5f7; font-weight: 600; border-top: 2px solid #d5d9e0; cursor: default; }
+.term tbody tr.tot:hover td { background: #f3f5f7; }
+.g { color: #1e8449; } .r { color: #c0392b; } .m { color: #aaa; }
+.empty { padding: 18px; text-align: center; color: #888; }
+/* ── product detail panel ── */
+.det-pad { padding: 14px 16px; border-bottom: 1px solid #eef0f3; }
+.det-pad:last-child { border-bottom: none; }
+.det-h { font-size: 12px; font-weight: 600; color: #4a5560; text-transform: uppercase; letter-spacing: .03em; margin-bottom: 8px; }
+.det-note { font-size: 12px; color: #888; margin-top: 6px; line-height: 1.5; }
+.det-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.det-row button { height: 32px; padding: 0 14px; border: 1px solid #ccc; border-radius: 6px; background: #fff; color: #2c3e50; font: 600 13px inherit; font-family: inherit; cursor: pointer; }
+.det-row button:hover { background: #f0f2f5; }
+.det-row button.on { background: #2c3e50; color: #fff; border-color: #2c3e50; }
+.det-row button:disabled, .det-row input:disabled, .det-row select:disabled { opacity: .45; cursor: not-allowed; }
+.det-row input, .det-row select { height: 32px; border: 1px solid #ccc; border-radius: 6px; padding: 0 8px; font-family: inherit; font-size: 13px; color: #2c3e50; background: #fff; }
+.det-row input { width: 90px; }
+.det-msg { font-size: 12px; color: #c0392b; }
+.det-row button.xbtn { width: 34px; padding: 0; font-size: 16px; line-height: 1; }
+.det-row button.xbtn.on { background: #c0392b; border-color: #c0392b; color: #fff; }
+.bdg { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 3px; font-size: 10px; font-weight: 700; vertical-align: 1px; }
+.bdg.skip { background: #f2d7d5; color: #922b21; } .bdg.man { background: #fcf3cf; color: #7d6608; }
+.qtab { max-height: 300px; overflow: auto; border: 1px solid #eef0f3; border-radius: 6px; }
+.qtab table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 12px; }
+.qtab th, .qtab td { padding: 5px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid #f0f2f4; }
+.qtab th { position: sticky; top: 0; background: #f3f5f7; color: #4a5560; }
+.qtab th:first-child, .qtab td:first-child { text-align: left; }
+.tbtn { height: 24px; padding: 0 12px; border: 1px solid #c0392b; border-radius: 5px; background: #fff; color: #c0392b; font: 600 12px inherit; font-family: inherit; cursor: pointer; }
+.tbtn:hover { background: #c0392b; color: #fff; }
+.qtab tr.best td { background: #e8f8ef; font-weight: 700; }
+.qtab tr.chosen td { background: #fdebd0; font-weight: 700; }
+.qtab tr.exp td { color: #aaa; }
+.pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+.pill.buy { background: #e3f7ee; color: #1e8449; } .pill.sell { background: #fdecea; color: #c0392b; } .pill.ok { background: #e4e1f5; color: #4a3f9a; }
+.dealtab table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+.dealtab th, .dealtab td { padding: 8px 10px; text-align: left; border-bottom: 1px solid #eef0f3; white-space: nowrap; }
+.dealtab th { color: #4a5560; font-size: 12px; background: #f3f5f7; }
+#detChart { height: 300px; }
+@media (max-width: 700px) {
+  body { padding: 8px; }
+  .controls { flex-direction: column; align-items: stretch; padding: 16px; }
+  .body { padding: 16px; }
+  .sub-nav { padding: 0 10px; overflow-x: auto; }
+  .sub-nav-link { padding: 14px 14px; font-size: 13px; }
+}
+.xlink { display:inline-flex; align-items:center; height:36px; padding:0 14px; border:1px solid #ccc; border-radius:6px; font-size:13px; font-weight:600; color:#2c3e50; text-decoration:none; background:#fff; }
+.xlink:hover { background:#f0f2f5; }
+</style>
+<style id="fullscreen-override">
+/* full-bleed layout: no outer gaps, no max-width */
+html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
+.container { max-width: none !important; width: 100% !important; margin: 0 !important; border-radius: 0 !important; box-shadow: none !important; min-height: 100vh; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <div class="sub-nav">
+    <a class="sub-nav-link" href="/ops/overview">Overview</a>
+    <a class="sub-nav-link" href="/ops/capture-price">Capture Price</a>
+    <a class="sub-nav-link" href="/ops/imbalance">Imbalance</a>
+    <a class="sub-nav-link" href="/ops/go">GO</a>
+    <a class="sub-nav-link" href="/ops/id-curtailment">ID Curtailment</a>
+    <a class="sub-nav-link active" href="/ops/trade">Trade</a>
+    <a class="sub-nav-link" href="/ops/trading">Trading</a>
+  </div>
+
+  <div class="clockfloat" id="clockFloat" title="Budapest local time"><i class="dot"></i><span id="clock2"></span><small>Budapest</small></div>
+  <div class="controls">
+    <div class="control-group"><label>Delivery day</label>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <div class="btn-group-inline"><button id="prev" title="Previous day">&lsaquo;</button><button id="today" title="Today">Today</button><button id="next" title="Next day">&rsaquo;</button></div>
+        <input type="date" id="date">
+      </div></div>
+    <div class="control-group" id="siteBox"><label>Site</label><div class="btn-group-inline" id="sites"></div></div>
+    <div class="control-group"><label>Intraday: ahead</label><select id="ahead" title="The intraday volume is the forecast issued this many minutes before each quarter starts"></select></div>
+    <div class="control-group"><label>DA bid, % of DA forecast</label><input type="text" inputmode="decimal" id="dapct" value="100" autocomplete="off" style="width:90px" title="The DA volume that is actually bid: the DA forecast times this share (0&ndash;150%). Same setting as on the Imbalance page."></div>
+    <div class="control-group"><label>Intraday settlement, % of correction</label><input type="text" inputmode="decimal" id="idpct" value="100" autocomplete="off" style="width:90px" title="Share of the correction volume (intraday forecast &minus; DA bid) that is traded intraday: position = DA bid + share &times; correction. It is NOT a share of the final position. 100% = the whole correction is traded; the rest stays in imbalance. Same meaning as the IDC bid % on the Imbalance page."></div>
+    <div class="control-group"><label>&nbsp;</label><a class="xlink" data-xlink="/ops/trading" href="/ops/trading">Analysis &rarr;</a></div>
+    <div class="control-group"><label>&nbsp;</label><span class="live" title="Budapest local time"><i class="dot"></i><span id="clock"></span></span></div>
+  </div>
+  <div class="status" id="status"></div>
+
+  <div class="body">
+    <div class="term" id="detCard" style="display:none">
+      <div class="term-head">
+        <span class="ttl" id="detTtl">Product</span>
+        <span class="stat" id="detStat"></span>
+      </div>
+      <div class="det-pad"><div class="det-h">Your decision for this product</div><div id="detCtl"></div></div>
+      <div class="det-pad"><div class="det-h">Rolling quotes</div><div id="detSum" class="det-note" style="margin:0 0 8px"></div>
+        <div class="pgrid"><div id="detChart"></div><div class="qtab" id="detQuotes"></div></div></div>
+      <div class="det-pad dealtab"><div class="det-h">Axpo deals of this product</div><div id="detDeals"></div></div>
+    </div>
+
+    <div class="term">
+      <div class="term-head">
+        <span class="ttl" id="ttl">Putnok · intraday 15-min products <small>HUPX local quarterly product · trades · MW per quarter · <span style="background:#dfe7fb;padding:0 6px;border-radius:3px">blue = day-ahead</span> <span style="background:#fde5cf;padding:0 6px;border-radius:3px">orange = intraday</span></small></span>
+        <span class="stat">DA bid<b id="sDa">–</b></span>
+        <span class="stat">Intraday<b id="sId">–</b></span>
+        <span class="stat">Sold<b class="g" id="sSell">–</b></span>
+        <span class="stat">Bought back<b class="r" id="sBuy">–</b></span>
+      </div>
+      <div class="tscroll"><table id="tbl"></table></div>
+    </div>
+
+  </div>
+</div>
+
+<script src="/ops/trading-core.js"></script>
+</body>
+</html>

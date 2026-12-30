@@ -21,7 +21,7 @@ const PAGES = new Set([
 ]);
 const OPS_COOKIE = "ops_token";
 // 运营页面：对外地址 /ops/<name> → 文件 ops/ops-<name>.html。新增页面（如 capture-price）时把名字加进来即可。
-const OPS_PAGE_NAMES = new Set(["overview", "capture-price", "imbalance", "go", "id-curtailment", "trading"]);
+const OPS_PAGE_NAMES = new Set(["overview", "capture-price", "imbalance", "go", "id-curtailment", "trading", "trade"]);
 const OPS_HOME = "/ops/overview";
 const MAX_AGE = 60 * 60 * 24 * 30;
 
@@ -1225,6 +1225,7 @@ async function handleOps(request, env, url, path) {
   const m = clean.match(/^\/ops\/([a-z-]+)$/);
   let file = null;
   if (clean === "/ops/nav.js") file = "/html/nav.js"; // 和主看板共用同一个导航脚本
+  else if (clean === "/ops/trading-core.js") file = "/ops/trading-core.js"; // Trade 页和 Trading 分析页共用的脚本
   else if (m && OPS_PAGE_NAMES.has(m[1])) file = "/ops/ops-" + m[1];
   if (!file) return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
   let res = await env.ASSETS.fetch(new Request(new URL(file, url), request));

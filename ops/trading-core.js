@@ -21,7 +21,7 @@ function syncUrl() {
   } catch (e) { /* only a convenience */ }
 }
 
-let axpo = {}, axpoLive = false, dealRows = [], quotes = {}, ovr = {}, detChart = null,  detCtlKey = null, ovrMsg = "", scrolledFor = null, scrolledRevFor = null, selected = SITES[0], store = {}, prices = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
+let trend = {}, trendBusy = {}, axpo = {}, axpoLive = false, dealRows = [], quotes = {}, ovr = {}, detChart = null,  detCtlKey = null, ovrMsg = "", scrolledFor = null, scrolledRevFor = null, selected = SITES[0], store = {}, prices = {}, charts = [], loadSeq = 0, timer = null, pick = null, userPicked = false, view = [], lastMinute = null;
 
 // Budapest wall clock as "YYYY-MM-DD HH:MM:SS" (data timestamps are Budapest local time, so "now" must be too)
 function budapestNow() {
@@ -80,6 +80,28 @@ async function fetchAxpo(date) {
   return { prices: Object.fromEntries(Object.entries(w).map(([t, o]) => [t, o.pv / o.v])), live: !!(j && j.live === true), deals: (j && j.deals) || [] };
 }
 // Rolling quotes of the day { product start -> { product, volume, side, status, quotes: [{ t, price, vol, until, offer }], chosen } } and the manual decisions { product start -> { mode: skip | set, tr } }
+// HUPX continuous intraday trades of one product in 5-minute buckets (bucket j = (5j, 5j+5] minutes before the product starts): the market price to compare the Axpo quotes with
+async function fetchTrend(t) {
+  const r = await getJson(`/ops/api/idc-trend?t=${encodeURIComponent(t)}`);
+  if (!r.ok) throw new Error("idc-trend " + r.status);
+  const j = await r.json();
+  return { at: Date.now(), vol: j.vol || [], pv: j.pv || [] };
+}
+function loadTrend(t) {                                               // at most one request per product per minute; repaints the detail when it arrives
+  const c = trend[t];
+  if (trendBusy[t] || (c && Date.now() - c.at < 60000)) return;
+  trendBusy[t] = true;
+  fetchTrend(t).then(v => { trend[t] = v; }, () => { trend[t] = trend[t] || { at: Date.now(), vol: [], pv: [] }; trend[t].at = Date.now(); })
+    .finally(() => { trendBusy[t] = false; if (pick === t) paintDetail(); });
+}
+// HUPX VWAP of the 60 minutes before the wall-clock time tauMs (only the buckets that are complete by then); null when nothing traded
+function hupxRef(tr, startMs, tauMs, spanMin = 60) {
+  if (!tr || !tr.vol.length) return null;
+  const j0 = Math.ceil((startMs - tauMs) / 300000 - 1e-9), j1 = j0 + spanMin / 5;
+  let v = 0, pv = 0;
+  for (let j = Math.max(0, j0); j < Math.min(tr.vol.length, j1); j++) { v += tr.vol[j]; pv += tr.pv[j]; }
+  return v > 0 ? pv / v : null;
+}
 async function fetchQuotes(date) {
   const r = await getJson(`/ops/api/axpo-quotes?date=${date}`);
   const j = r.ok ? await r.json().catch(() => null) : null;
@@ -320,6 +342,7 @@ function paintDetail() {
   if (!has("detCard")) return;
   const x = view.find(v => v.t === pick), card = $("detCard");
   if (!x) { card.style.display = "none"; return; }
+  loadTrend(x.t);
   if (card.style.display === "none") { card.style.display = ""; if (detChart) detChart.resize(); }
   $("detTtl").innerHTML = `${code(x.t)} <small>${x.t.slice(11, 16)}–${hm(minutes(x.t) + 15)} · ${x.t.slice(0, 10)}</small>`;
   const dir = v => v == null ? "–" : v === 0 ? "no trade" : `${v > 0 ? "sell" : "buy back"} ${nf(Math.abs(v))} MW`;
@@ -360,9 +383,9 @@ function paintDetail() {
     const fits = q => tradable;
     const taking = x.ov && x.ov.take ? x.ov.take.offer : null;
     const rows = qs.slice().reverse().map(q => { const left = (Date.parse(q.until) - now) / 1000, valid = left > 0, isBest = best && q.offer === best.offer, isCh = chosen && q.offer === chosen;
-      return `<tr class="${isCh ? "chosen" : isBest ? "best" : valid ? "" : "exp"}"><td>${bpTime(q.t)}</td><td>${nf(q.price)}</td><td>${nf(Math.abs(q.vol), 3)}</td><td>${bpTime(q.until)}</td><td>${isCh ? "✓ accepted" : isBest ? "★ best now" : valid ? `valid ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}` : "expired"}</td>
+      return `<tr class="${isCh ? "chosen" : isBest ? "best" : valid ? "" : "exp"}"><td>${bpTime(q.t)}</td><td>${nf(q.price)}</td>${devCell(x, q)}<td>${nf(Math.abs(q.vol), 3)}</td><td>${bpTime(q.until)}</td><td>${isCh ? "✓ accepted" : isBest ? "★ best now" : valid ? `valid ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}` : "expired"}</td>
       <td>${valid && left > 20 && fits(q) ? (taking === q.offer ? '<span class="m">sent…</span>' : `<button class="tbtn" data-o="${esc(q.offer)}" data-p="${q.price}" data-v="${q.vol}">Trade</button>`) : ""}</td></tr>`; }).join("");
-    $("detQuotes").innerHTML = `<table><thead><tr><th>Requested</th><th>Price EUR/MWh</th><th>MW covered</th><th>Valid until</th><th>State</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+    $("detQuotes").innerHTML = `<table><thead><tr><th>Requested</th><th>Price EUR/MWh</th><th title="Quote price against the HUPX volume-weighted price of the 60 minutes before the quote was requested (market reference). Amber = more than 3% away. Display only: nothing is decided by it">vs HUPX 60 min</th><th>MW covered</th><th>Valid until</th><th>State</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
   }
   paintDetailChart(x, qs, best, chosen);
 
@@ -373,9 +396,30 @@ function paintDetail() {
       <td><span class="pill ${d.volume < 0 ? "sell" : "buy"}">${d.volume < 0 ? "↓ Sell" : "↑ Buy"}</span></td><td>${nf(Math.abs(d.volume), 3).replace(/\.?0+$/, "")} MW</td><td>${nf(d.price)} EUR/MWh</td><td><span class="pill ok">${d.confirmed ? "True" : "False"}</span></td></tr>`).join("") + "</tbody></table>"
     : `<div class="det-note" style="margin:0">${axpoLive && minutes(x.t) - TRADE_DEADLINE_MIN <= nowMin ? "Not traded." : "No deal yet."}</div>`;
 }
+const devCell = (x, q) => {
+  const ref = hupxRef(trend[x.t], minutes(x.t) * 60000, bpMs(Date.parse(q.t)));
+  if (ref == null) return '<td class="m">–</td>';
+  const d = (q.price / ref - 1) * 100;
+  return `<td class="dv${Math.abs(d) > 3 ? " out" : ""}" title="HUPX ${nf(ref)} EUR/MWh">${d > 0 ? "+" : ""}${nf(d, 1)}%</td>`;
+};
 const bpFmt = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Budapest", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const bpMs = ms => { const p = Object.fromEntries(bpFmt.formatToParts(new Date(ms)).map(v => [v.type, v.value])); return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) + ((ms % 1000) + 1000) % 1000; };   // real time -> Budapest wall clock as a UTC value (the chart runs in UTC)
 const p2 = n => String(n).padStart(2, "0"), clockUtc = v => { const d = new Date(v); return `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}:${p2(d.getUTCSeconds())}`; };
+// HUPX market price next to the quotes: the 5-minute VWAP of each completed bucket and the rolling 60-minute VWAP, from the first quote to now
+function hupxSeries(x, qs, nowX) {
+  const tr = trend[x.t];
+  if (!tr || !tr.vol.length || !qs.length) return [];
+  const startMs = minutes(x.t) * 60000, from = bpMs(Date.parse(qs[0].t)) - 600000;
+  const five = [], sixty = [];
+  for (let j = tr.vol.length - 1; j >= 0; j--) {
+    const end = startMs - j * 300000;
+    if (end > nowX || end < from) continue;
+    if (tr.vol[j] > 0) five.push([end - 150000, tr.pv[j] / tr.vol[j]]);
+    const r = hupxRef(tr, startMs, end); if (r != null) sixty.push([end, r]);
+  }
+  return [{ name: "HUPX 5-min", type: "line", showSymbol: true, symbolSize: 5, data: five, lineStyle: { color: "#27ae60", width: 1.5 }, itemStyle: { color: "#27ae60" } },
+          { name: "HUPX 60-min VWAP", type: "line", step: "end", showSymbol: false, data: sixty, lineStyle: { color: "#4aa3ff", width: 1.5, type: "dashed" }, itemStyle: { color: "#4aa3ff" } }];
+}
 function paintDetailChart(x, qs, best, chosen) {
   if (!detChart) return;
   if (!qs.length) { detChart.clear(); return; }
@@ -386,14 +430,17 @@ function paintDetailChart(x, qs, best, chosen) {
                 best ? { yAxis: best.price, name: "best", lineStyle: { color: "#1e8449", type: "dotted" }, label: { formatter: "★ best {c}", position: "insideStartBottom", color: "#1e8449" } } : null].filter(Boolean);
   const lastTag = { yAxis: last.price, lineStyle: { color: INK, type: "solid", width: 1 }, label: { formatter: nf(last.price), position: "end", color: ON_INK, backgroundColor: INK, padding: [2, 6], borderRadius: 3 } };
   const pt = q => [bpMs(Date.parse(q.t)), q.price], nowX = bpMs(now);
-  const series = [{ name: "Quote", type: "line", step: "end", showSymbol: false, data: qs.map(pt), lineStyle: { color: "#e84545", width: 2 }, itemStyle: { color: "#e84545" },
+  const series = [{ name: "Axpo quote", type: "line", step: "end", showSymbol: false, data: qs.map(pt), lineStyle: { color: "#e84545", width: 2 }, itemStyle: { color: "#e84545" },
       areaStyle: { color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "rgba(232,69,69,.22)" }, { offset: 1, color: "rgba(232,69,69,0)" }] } },
       markArea: { silent: true, itemStyle: { color: "rgba(39,174,96,.07)" }, label: { show: true, position: "insideTopRight", color: "#27ae60", formatter: "valid now" }, data: [[{ xAxis: nowX - 120000 }, { xAxis: nowX }]] },
       markLine: { silent: true, symbol: "none", data: [...refs, lastTag] } },
+    ...hupxSeries(x, qs, nowX),
     { name: "Accepted", type: "scatter", symbol: "diamond", symbolSize: 15, itemStyle: { color: "#d35400", borderColor: EDGE, borderWidth: 1 }, z: 6, data: qs.filter(q => chosen && q.offer === chosen).map(pt) }];
   detChart.setOption({ backgroundColor: "transparent", animation: false, useUTC: true, grid: { left: 56, right: 70, top: 40, bottom: 34 },
+    legend: { top: 6, right: 70, itemWidth: 18, itemHeight: 8, textStyle: { color: INK, fontSize: 11 }, data: ["Axpo quote", "HUPX 5-min", "HUPX 60-min VWAP"] },
     title: { text: "Rolling quote prices (EUR/MWh)", left: 10, top: 6, textStyle: { fontSize: 13, fontWeight: 500, color: INK } },
-    tooltip: { confine: true, extraCssText: "white-space:normal;max-width:440px;", trigger: "axis", axisPointer: { type: "cross" }, formatter: ps => { const q = ps.find(v => v.seriesName === "Quote"); return q ? `${clockUtc(q.value[0])}<br><b>${nf(q.value[1])}</b> EUR/MWh` : ""; } },
+    tooltip: { confine: true, extraCssText: "white-space:normal;max-width:440px;", trigger: "axis", axisPointer: { type: "cross" }, formatter: ps => { if (!ps.length) return "";
+      return clockUtc(ps[0].value[0]) + ps.filter(v => v.seriesName !== "Accepted").map(v => `<br>${v.marker}${v.seriesName}: <b>${nf(v.value[1])}</b> EUR/MWh`).join(""); } },
     xAxis: { type: "time", max: nowX, axisLabel: { formatter: clockUtc } },
     yAxis: { type: "value", scale: true, position: "right", splitLine: { lineStyle: { color: GRID } }, axisLabel: { formatter: v => nf(v) } }, series }, true);
 }

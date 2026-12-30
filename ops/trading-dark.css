@@ -76,3 +76,4 @@ html[data-theme=dark] .dealtab th, html[data-theme=dark] .dealtab td { border-bo
 html[data-theme=dark] .dealtab th { background: #3d4452; color: #b4bfd0; }
 html[data-theme=dark] .xlink { display: none; }
 html[data-theme=dark] ::-webkit-scrollbar { width: 10px; height: 10px; } html[data-theme=dark] ::-webkit-scrollbar-thumb { background: #55607a; border-radius: 5px; } html[data-theme=dark] ::-webkit-scrollbar-track { background: #2b303b; }
+html[data-theme=dark] .qtab td.dv { color: #aab5c7; } html[data-theme=dark] .qtab td.dv.out { color: #f0a030; font-weight: 700; }

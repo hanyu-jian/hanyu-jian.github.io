@@ -706,6 +706,30 @@ async function handleIdcPrice(url, env) {
   return json({ start, end, from: w.from, to: w.to, unit: "EUR/MWh, volume-weighted average of the HUPX continuous intraday trades from `from` to `to` minutes before delivery start; t = Budapest local time, product start", t, p });
 }
 
+// ── /idc-trend：一个产品的 HUPX 连续日内成交，按 5 分钟分桶的走势（桶 j = 交割前 (5j, 5j+5] 分钟的量和 价×量），Trade 页拿来和 Axpo 报价对比 ──
+// GET ?t=YYYY-MM-DD HH:MM（产品开始，布达佩斯当地）。返回 { t, bucket_min, vol: [72], pv: [72] }；没有这个产品或文件就返回空数组，不报错。
+async function handleIdcTrend(url, env) {
+  const t = url.searchParams.get("t") || "";
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})$/.exec(t);
+  if (!m || Number.isNaN(Date.parse(m[1]))) return json({ error: "t must be YYYY-MM-DD HH:MM" }, 400);
+  if (!env.MARKET) return json({ error: "R2 binding MARKET is not configured" }, 500);
+  const obj = await env.MARKET.get(`enappsys/hupx_id/buckets/${m[1].slice(0, 4)}/${m[1]}.csv`);
+  const out = { t, bucket_min: IDC_BUCKET_MIN, vol: [], pv: [] };
+  if (obj) {
+    let text = await obj.text();
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    for (const line of text.split("\n").slice(1)) {
+      if (!line) continue;
+      const f = line.replace(/\r/g, "").split(",");
+      if (f.length < 3 || f[0].slice(0, 10) + " " + f[0].slice(11, 16) !== t) continue;
+      out.vol = f[1].split(";").map((x) => Number(x) || 0);
+      out.pv = f[2].split(";").map((x) => Number(x) || 0);
+      break;
+    }
+  }
+  return json(out);
+}
+
 // ── /idc-market：Trading 页用，一个交割日每个 15 分钟产品的价格：日前价、IDC 加权平均价（窗口 from~to，默认 90~60）、最新 / 最高 / 最低成交价 ──────
 // 日前价读价格表（market/prices_HU_<年>.csv，和 /imbalance 同一份）；加权平均价读分桶文件（同 /idc-price）；最新 / 最高 / 最低价读 hupx-poller 每分钟更新的
 // R2 enappsys/hupx_id/vwap/<年>/<日期>.csv（列 Last / High / Low price [EUR/MWh]，这个产品到现在为止所有成交）。任何一份没有就是 null，不报错。
@@ -1050,6 +1074,16 @@ async function handleOps(request, env, url, path) {
     if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
     try {
       return await handleResidual(url, env);
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
+    }
+  }
+
+  // Trade 页：一个产品的 HUPX 成交走势（5 分钟桶）
+  if (path === "/ops/api/idc-trend") {
+    if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+    try {
+      return await handleIdcTrend(url, env);
     } catch (e) {
       return json({ error: String(e.message || e) }, 502);
     }

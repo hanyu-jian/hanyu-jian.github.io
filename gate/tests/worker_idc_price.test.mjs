@@ -74,3 +74,15 @@ rs = await (await handleResidual(new URL("https://x/ops/api/residual?date=2026-1
 assert.deepEqual(rs.t, []);
 assert.equal((await handleResidual(new URL("https://x/ops/api/residual?date=x"), resEnv)).status, 400);
 console.log("worker_residual: ok");
+
+// ── /idc-trend（Trade 页）：一个产品的 5 分钟桶 ──
+const { handleIdcTrend } = await import(new URL("data:text/javascript;base64," + Buffer.from(src + "\nexport { handleIdcTrend };").toString("base64")));
+let tr = await (await handleIdcTrend(new URL("https://x/ops/api/idc-trend?t=2026-12-04 16:00"), mkt)).json();
+assert.equal(tr.bucket_min, 5);
+assert.equal(tr.vol.length, 72);
+assert.deepEqual([tr.vol[6], tr.pv[6], tr.vol[13], tr.pv[13], tr.vol[17], tr.pv[17]], [2, 400, 3, 900, 1, 100]);
+tr = await (await handleIdcTrend(new URL("https://x/ops/api/idc-trend?t=2026-12-04 17:00"), mkt)).json();     // 没有这个产品：空数组
+assert.deepEqual(tr.vol, []);
+assert.equal((await handleIdcTrend(new URL("https://x/ops/api/idc-trend?t=nope"), mkt)).status, 400);
+assert.equal((await handleIdcTrend(new URL("https://x/ops/api/idc-trend?t=2026-12-04 16:00"), {})).status, 500);
+console.log("worker_idc_trend: ok");

@@ -6,7 +6,7 @@ const REFRESH_MS = 60000;
 // Shared by the Trade page (/ops/trade) and the Trading analysis page (/ops/trading): each page only contains the elements of its own sections;
 // $() hands out a detached dummy for an id the page does not have, so shared code can fill it harmlessly, and has() tells the sections apart.
 const DARK = document.documentElement.dataset.theme === "dark";          // the trading platform pages are dark; chart colours follow
-const INK = DARK ? "#d7dde6" : "#2c3e50", GRID = DARK ? "#232a36" : "#eef0f3", ON_INK = DARK ? "#0b0e13" : "#fff", EDGE = DARK ? "#0b0e13" : "#fff";
+const INK = DARK ? "#d7dde6" : "#2c3e50", GRID = DARK ? "#4a5365" : "#eef0f3", ON_INK = DARK ? "#2b303b" : "#fff", EDGE = DARK ? "#343a47" : "#fff";
 const GHOST = {};
 const has = id => !!document.getElementById(id);
 const $ = id => document.getElementById(id) || (GHOST[id] || (GHOST[id] = document.createElement("div")));

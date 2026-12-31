@@ -156,7 +156,7 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
         <input type="date" id="date">
       </div></div>
     <div class="control-group" id="siteBox"><label>Site</label><div class="btn-group-inline" id="sites"></div></div>
-    <div class="control-group"><label>Intraday: ahead</label><select id="ahead" title="The intraday volume is the forecast issued this many minutes before each quarter starts"></select></div>
+    <div class="control-group"><label>IDC volume ahead</label><select id="ahead" title="The intraday volume is the forecast issued this many minutes before each quarter starts"></select></div>
     <div class="control-group"><label>DA bid, % of DA forecast</label><input type="text" inputmode="decimal" id="dapct" value="100" autocomplete="off" style="width:90px" title="The DA volume that is actually bid: the DA forecast times this share (0&ndash;150%). Same setting as on the Imbalance page."></div>
     <div class="control-group"><label>Intraday settlement, % of correction</label><input type="text" inputmode="decimal" id="idpct" value="100" autocomplete="off" style="width:90px" title="Share of the correction volume (intraday forecast &minus; DA bid) that is traded intraday: position = DA bid + share &times; correction. It is NOT a share of the final position. 100% = the whole correction is traded; the rest stays in imbalance. Same meaning as the IDC bid % on the Imbalance page."></div>
   </div>

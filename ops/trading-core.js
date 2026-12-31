@@ -423,7 +423,6 @@ function paintDetailChart(x, qs, best, chosen) {
   // time axis up to now; the green band is always the last 2 minutes = the quotes that can still be accepted
   const now = Date.now(), last = qs[qs.length - 1];
   const refs = [x.pda != null ? { yAxis: x.pda, name: "DA", lineStyle: { color: "#8e7cc3", type: "dashed" }, label: { formatter: "DA {c}", position: "insideStartTop", color: "#8e7cc3" } } : null,
-                x.vwap != null ? { yAxis: x.vwap, name: "VWAP", lineStyle: { color: "#27ae60", type: "dashed" }, label: { formatter: "VWAP {c}", position: "insideStartTop", color: "#27ae60" } } : null,
                 best ? { yAxis: best.price, name: "best", lineStyle: { color: "#1e8449", type: "dotted" }, label: { formatter: "★ best {c}", position: "insideStartBottom", color: "#1e8449" } } : null].filter(Boolean);
   const lastTag = { yAxis: last.price, lineStyle: { color: INK, type: "solid", width: 1 }, label: { formatter: nf(last.price), position: "end", color: ON_INK, backgroundColor: INK, padding: [2, 6], borderRadius: 3 } };
   const pt = q => [bpMs(Date.parse(q.t)), q.price], nowX = bpMs(now);

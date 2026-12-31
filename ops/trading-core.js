@@ -253,7 +253,7 @@ function paintTable(rows) {
 }
 // Revenue of the same products (EUR): DA, intraday, imbalance and total, with the day total at the bottom (settled products only, like the head).
 function paintRevenue(rows) {
-  rows = rows.filter(x => x.da != null);                         // products without a DA bid are left out of the revenue table
+  rows = rows.filter(x => x.da != null && x.tr != null && x.tr !== 0);   // only products that were (or are to be) traded: no DA bid or nothing traded = left out
   const sg = v => v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + nf(Math.abs(v), 0);
   const cl = v => v > 0 ? "g" : v < 0 ? "r" : "";
   const pc = v => v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + nf(Math.abs(v), 1) + "%";

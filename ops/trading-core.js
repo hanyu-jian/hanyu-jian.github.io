@@ -386,7 +386,7 @@ function paintDetail() {
     const rows = qs.slice().reverse().map(q => { const left = (Date.parse(q.until) - now) / 1000, valid = left > 0, isBest = best && q.offer === best.offer, isCh = chosen && q.offer === chosen;
       return `<tr class="${isCh ? "chosen" : isBest ? "best" : valid ? "" : "exp"}"><td>${bpTime(q.t)}</td><td>${nf(q.price)}</td>${devCell(x, q)}<td>${nf(Math.abs(q.vol), 3)}</td><td>${bpTime(q.until)}</td><td>${isCh ? "✓ accepted" : isBest ? "★ best now" : valid ? `valid ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}` : "expired"}</td>
       <td>${valid && left > 20 && fits(q) ? (taking === q.offer ? '<span class="m">sent…</span>' : `<button class="tbtn" data-o="${esc(q.offer)}" data-p="${q.price}" data-v="${q.vol}">Trade</button>`) : ""}</td></tr>`; }).join("");
-    $("detQuotes").innerHTML = `<table><thead><tr><th>Requested</th><th>Price EUR/MWh</th><th title="Quote price against the HUPX volume-weighted price of the 60 minutes before the quote was requested (market reference). ✓ = inside the ±3% band, ✗ = outside (amber). Display only: nothing is decided by it">in ±3% band?</th><th>MW covered</th><th>Valid until</th><th>State</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+    $("detQuotes").innerHTML = `<table><thead><tr><th>Requested</th><th>Price EUR/MWh</th><th title="Quote price against the HUPX volume-weighted price of the 60 minutes before the quote was requested (market reference). Red = the quote is above the IDC price, green = below. The ±3% band is shown on the chart. Display only: nothing is decided by it">vs IDC 60 min</th><th>MW covered</th><th>Valid until</th><th>State</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
   }
   paintDetailChart(x, qs, best, chosen);
 
@@ -401,8 +401,7 @@ const devCell = (x, q) => {
   const ref = hupxRef(trend[x.t], Date.parse(q.t));
   if (ref == null) return '<td class="m">–</td>';
   const d = (q.price / ref - 1) * 100;
-  const out = Math.abs(d) > 3;
-  return `<td class="dv${out ? " out" : " in"}" title="HUPX 60-min VWAP ${nf(ref)} EUR/MWh, band ${nf(ref * 0.97)} – ${nf(ref * 1.03)}">${d > 0 ? "+" : ""}${nf(d, 1)}% ${out ? "✗ out" : "✓ in"}</td>`;
+  return `<td class="dv ${d > 0 ? "up" : d < 0 ? "dn" : ""}" title="HUPX 60-min VWAP ${nf(ref)} EUR/MWh, ±3% band ${nf(ref * 0.97)} – ${nf(ref * 1.03)}">${d > 0 ? "+" : ""}${nf(d, 1)}%</td>`;      // above the market price red, below green
 };
 const bpFmt = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Budapest", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const bpMs = ms => { const p = Object.fromEntries(bpFmt.formatToParts(new Date(ms)).map(v => [v.type, v.value])); return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) + ((ms % 1000) + 1000) % 1000; };   // real time -> Budapest wall clock as a UTC value (the chart runs in UTC)

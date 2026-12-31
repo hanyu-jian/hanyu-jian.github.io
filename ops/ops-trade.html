@@ -185,6 +185,17 @@ html, body { margin: 0 !important; padding: 0 !important; min-height: 100vh; }
       <div class="tscroll"><table id="tbl"></table></div>
     </div>
 
+    <div class="term" id="revCard">
+      <div class="term-head">
+        <span class="ttl">Putnok &middot; revenue <small>EUR &middot; per product (15 min) &middot; settled products only in the totals</small></span>
+        <span class="stat" title="Settled contracts only (actual generation and imbalance price known): DA volume x DA price">DA revenue<b id="sRevDa">–</b></span>
+        <span class="stat" title="(Intraday - DA volume) x intraday VWAP: sold = income, bought back = cost">Intraday result<b id="sRevId">–</b></span>
+        <span class="stat" title="(Actual - position) x imbalance price, position = the intraday volume">Imbalance<b id="sRevImb">–</b></span>
+        <span class="stat" title="DA + intraday result + imbalance">Total revenue<b id="sRev">–</b></span>
+      </div>
+      <div class="tscroll"><table id="tblRev"></table></div>
+    </div>
+
   </div>
 </div>
 
